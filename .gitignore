@@ -1,0 +1,7 @@
+.vs/
+x64/
+Builds/
+build/
+*.user
+*.suo
+*.vcxproj.filters

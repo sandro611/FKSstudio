@@ -1,0 +1,640 @@
+#include "ArrangerView.h"
+
+namespace studio
+{
+namespace
+{
+juce::String patternText(int pattern)
+{
+    return juce::String(pattern + 1).paddedLeft('0', 2);
+}
+}
+
+//  ---- Timeline ---------------------------------------------------------------------------------
+
+TimelineCanvas::TimelineCanvas(StudioEngine& engineToUse) : engine(engineToUse)
+{
+    setWantsKeyboardFocus(true);
+    setSize(juce::roundToInt(timelineBeats * pixelsPerBeat), rulerHeight + laneHeight);
+    startTimerHz(30);
+}
+
+void TimelineCanvas::refreshSize()
+{
+    const auto lanes = juce::jmax(1, engine.getNumLanes());
+    setSize(juce::roundToInt(timelineBeats * pixelsPerBeat), rulerHeight + lanes * laneHeight);
+    repaint();
+}
+
+void TimelineCanvas::timerCallback()
+{
+    // Follow the theme, the lane count and the playhead.
+    if (shownTheme != currentColourTheme || shownAccent != accent || shownLaneCount != engine.getNumLanes())
+    {
+        shownTheme = currentColourTheme;
+        shownAccent = accent;
+        shownLaneCount = engine.getNumLanes();
+        repaint();
+        return;
+    }
+
+    const auto x = xForBeat(engine.getPositionBeats());
+    if (x != shownPlayheadX)
+    {
+        repaint(juce::jmax(0, shownPlayheadX - 2), 0, 5, getHeight());
+        repaint(juce::jmax(0, x - 2), 0, 5, getHeight());
+        shownPlayheadX = x;
+
+        // While it plays, keep the playhead in view.
+        if (engine.isPlaying())
+        {
+            if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            {
+                const auto visible = viewport->getViewArea();
+                if (x > visible.getRight() - 30 || x < visible.getX())
+                    viewport->setViewPosition(juce::jmax(0, x - 60), viewport->getViewPositionY());
+            }
+        }
+    }
+}
+
+void TimelineCanvas::paint(juce::Graphics& g)
+{
+    const auto clip = g.getClipBounds();
+    g.fillAll(background);
+
+    const auto laneCount = engine.getNumLanes();
+    const auto firstBeat = juce::jmax(0, static_cast<int>(std::floor(beatAtX(clip.getX()))));
+    const auto lastBeat = juce::jmin(timelineBeats, static_cast<int>(std::ceil(beatAtX(clip.getRight()))) + 1);
+
+    // Ruler.
+    g.setColour(panel);
+    g.fillRect(clip.getX(), 0, clip.getWidth(), rulerHeight);
+    g.setColour(lineColour);
+    g.drawHorizontalLine(rulerHeight - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
+
+    // Lane rows.
+    for (int lane = 0; lane < laneCount; ++lane)
+    {
+        const auto y = rulerHeight + lane * laneHeight;
+        if (lane % 2 == 1)
+        {
+            g.setColour(panel.withAlpha(0.5f));
+            g.fillRect(clip.getX(), y, clip.getWidth(), laneHeight);
+        }
+        g.setColour(lineColour);
+        g.drawHorizontalLine(y + laneHeight - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
+    }
+
+    // Grid: a line per bar, and per beat when zoomed in.
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    for (int beat = firstBeat; beat <= lastBeat; ++beat)
+    {
+        const auto x = xForBeat(beat);
+        const auto isBar = beat % beatsPerBar == 0;
+        if (!isBar && pixelsPerBeat < 14.0)
+            continue;
+
+        g.setColour(isBar ? lineColour.brighter(0.25f) : lineColour.withAlpha(0.6f));
+        g.drawVerticalLine(x, static_cast<float>(isBar ? 0 : rulerHeight - 8),
+                           static_cast<float>(rulerHeight + laneCount * laneHeight));
+
+        if (isBar)
+        {
+            const auto bar = beat / beatsPerBar + 1;
+            if (pixelsPerBeat * beatsPerBar >= 26.0 || bar % 4 == 1)
+            {
+                g.setColour(dimText);
+                g.drawText(juce::String(bar), x + 4, 0, 60, rulerHeight - 6, juce::Justification::centredLeft, false);
+            }
+        }
+    }
+
+    // Clips.
+    for (int lane = 0; lane < laneCount; ++lane)
+    {
+        auto* laneObject = engine.getLane(lane);
+        if (laneObject == nullptr)
+            continue;
+
+        const auto colour = trackColour(lane);
+        for (const auto& c : *laneObject->getClips())
+        {
+            const auto x = xForBeat(c.startBeat);
+            const auto w = juce::jmax(3, xForBeat(c.endBeat()) - x);
+            if (x > clip.getRight() || x + w < clip.getX())
+                continue;
+
+            const auto area = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(rulerHeight + lane * laneHeight + 5),
+                                                     static_cast<float>(w - 1), static_cast<float>(laneHeight - 11));
+            const auto selected = lane == selectedLane && c.id == selectedClipId;
+
+            g.setColour(colour.withAlpha(selected ? 0.42f : 0.24f));
+            g.fillRoundedRectangle(area, 3.0f);
+            g.setColour(selected ? colour : colour.withAlpha(0.7f));
+            g.drawRoundedRectangle(area.reduced(0.5f), 3.0f, selected ? 1.8f : 1.1f);
+
+            g.setColour(colour);
+            g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+            g.drawText("CLIP " + patternText(c.pattern), area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
+
+            // The length in bars, small, at the bottom.
+            g.setColour(colour.withAlpha(0.7f));
+            g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+            const auto bars = static_cast<double>(c.lengthBeats) / beatsPerBar;
+            g.drawText(juce::String(bars, bars == std::floor(bars) ? 0 : 2) + (bars == 1.0 ? " bar" : " bars"),
+                       area.toNearestInt().reduced(7, 4), juce::Justification::bottomLeft, true);
+
+            // The handle on the right edge.
+            if (w > 12)
+            {
+                g.setColour(colour.withAlpha(0.8f));
+                g.fillRect(juce::Rectangle<float>(area.getRight() - 4.0f, area.getY() + 8.0f, 2.0f, area.getHeight() - 16.0f));
+            }
+        }
+    }
+
+    // Playhead.
+    const auto playhead = xForBeat(engine.getPositionBeats());
+    g.setColour(accent);
+    g.drawVerticalLine(playhead, 0.0f, static_cast<float>(getHeight()));
+    juce::Path marker;
+    marker.addTriangle(static_cast<float>(playhead - 6), 0.0f, static_cast<float>(playhead + 6), 0.0f,
+                       static_cast<float>(playhead), 9.0f);
+    g.fillPath(marker);
+}
+
+int TimelineCanvas::laneAtY(int y) const
+{
+    if (y < rulerHeight)
+        return -1;
+    const auto lane = (y - rulerHeight) / laneHeight;
+    return lane < engine.getNumLanes() ? lane : -1;
+}
+
+TimelineCanvas::Hit TimelineCanvas::hitTest(juce::Point<int> position) const
+{
+    Hit hit;
+    hit.lane = laneAtY(position.y);
+    if (hit.lane < 0)
+        return hit;
+
+    if (auto* lane = engine.getLane(hit.lane))
+    {
+        for (const auto& c : *lane->getClips())
+        {
+            const auto x0 = xForBeat(c.startBeat);
+            const auto x1 = xForBeat(c.endBeat());
+            if (position.x >= x0 && position.x < x1)
+            {
+                hit.clipId = c.id;
+                hit.onRightEdge = position.x >= x1 - 7 && (x1 - x0) > 16;
+                break;
+            }
+        }
+    }
+    return hit;
+}
+
+bool TimelineCanvas::overlaps(const ClipList& clips, const Clip& candidate, int ignoreId)
+{
+    for (const auto& c : clips)
+        if (c.id != ignoreId && candidate.startBeat < c.endBeat() && c.startBeat < candidate.endBeat())
+            return true;
+    return false;
+}
+
+void TimelineCanvas::modifyClips(int laneIndex, const std::function<void(ClipList&)>& change)
+{
+    if (auto* lane = engine.getLane(laneIndex))
+    {
+        auto list = *lane->getClips();
+        change(list);
+        lane->setClips(std::move(list));
+        repaint();
+    }
+}
+
+void TimelineCanvas::addClipAt(int laneIndex, int startBeat)
+{
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+
+    Clip clip;
+    clip.id = lane->nextClipId++;
+    clip.startBeat = juce::jlimit(0, timelineBeats - 16, startBeat);
+    clip.lengthBeats = 16;
+    clip.pattern = lane->processor->getCurrentPattern();
+
+    auto list = *lane->getClips();
+    if (overlaps(list, clip, -1))
+        return;
+    list.push_back(clip);
+    lane->setClips(std::move(list));
+
+    selectedLane = laneIndex;
+    selectedClipId = clip.id;
+    repaint();
+}
+
+void TimelineCanvas::deleteSelected()
+{
+    if (selectedLane < 0 || selectedClipId < 0)
+        return;
+    const auto id = selectedClipId;
+    modifyClips(selectedLane, [id](ClipList& list)
+    {
+        list.erase(std::remove_if(list.begin(), list.end(), [id](const Clip& c) { return c.id == id; }), list.end());
+    });
+    selectedClipId = -1;
+}
+
+void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
+{
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+
+    int current = 0;
+    for (const auto& c : *lane->getClips())
+        if (c.id == clipId)
+            current = c.pattern;
+
+    juce::PopupMenu patterns;
+    for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
+        patterns.addItem(100 + pattern, "Clip " + patternText(pattern), true, pattern == current);
+
+    juce::PopupMenu menu;
+    menu.addSubMenu("Play clip", patterns);
+    menu.addItem(1, "Duplicate (to the right)");
+    menu.addSeparator();
+    menu.addItem(2, "Delete");
+
+    juce::Component::SafePointer<TimelineCanvas> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, clipId](int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        safe->modifyClips(laneIndex, [&](ClipList& list)
+        {
+            auto it = std::find_if(list.begin(), list.end(), [clipId](const Clip& c) { return c.id == clipId; });
+            if (it == list.end())
+                return;
+
+            if (result >= 100)
+            {
+                it->pattern = result - 100;
+            }
+            else if (result == 1)
+            {
+                auto copy = *it;
+                copy.startBeat = it->endBeat();
+                if (copy.endBeat() <= timelineBeats && !overlaps(list, copy, -1))
+                {
+                    if (auto* laneObject = safe->engine.getLane(laneIndex))
+                        copy.id = laneObject->nextClipId++;
+                    list.push_back(copy);
+                }
+            }
+            else if (result == 2)
+            {
+                list.erase(it);
+            }
+        });
+    });
+}
+
+void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
+{
+    grabKeyboardFocus();
+    drag = Drag::none;
+
+    if (event.y < rulerHeight)
+    {
+        engine.setPositionBeats(std::round(beatAtX(event.x)));
+        return;
+    }
+
+    const auto hit = hitTest(event.getPosition());
+    if (hit.lane < 0)
+    {
+        selectedLane = -1;
+        selectedClipId = -1;
+        repaint();
+        return;
+    }
+
+    selectedLane = hit.lane;
+    selectedClipId = hit.clipId;
+
+    if (hit.clipId < 0)
+    {
+        repaint();
+        return;
+    }
+
+    if (event.mods.isPopupMenu())
+    {
+        showClipMenu(hit.lane, hit.clipId);
+        repaint();
+        return;
+    }
+
+    if (auto* lane = engine.getLane(hit.lane))
+    {
+        for (const auto& c : *lane->getClips())
+        {
+            if (c.id != hit.clipId)
+                continue;
+            dragOriginal = c;
+            grabOffsetBeats = beatAtX(event.x) - c.startBeat;
+        }
+    }
+
+    drag = hit.onRightEdge ? Drag::resize : Drag::move;
+    dragLane = hit.lane;
+    dragClipId = hit.clipId;
+    repaint();
+}
+
+void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
+{
+    if (drag == Drag::none || event.mods.isPopupMenu())
+        return;
+
+    // One bar is the grid; Alt gives single beats.
+    const auto snap = event.mods.isAltDown() ? 1 : beatsPerBar;
+    const auto beat = beatAtX(event.x);
+
+    modifyClips(dragLane, [&](ClipList& list)
+    {
+        auto it = std::find_if(list.begin(), list.end(), [this](const Clip& c) { return c.id == dragClipId; });
+        if (it == list.end())
+            return;
+
+        auto candidate = *it;
+        if (drag == Drag::move)
+        {
+            const auto start = static_cast<int>(std::round((beat - grabOffsetBeats) / snap)) * snap;
+            candidate.startBeat = juce::jlimit(0, timelineBeats - candidate.lengthBeats, start);
+        }
+        else
+        {
+            const auto end = static_cast<int>(std::round(beat / snap)) * snap;
+            candidate.lengthBeats = juce::jlimit(snap, timelineBeats - candidate.startBeat, end - candidate.startBeat);
+        }
+
+        if (!overlaps(list, candidate, candidate.id))
+            *it = candidate;
+    });
+}
+
+void TimelineCanvas::mouseUp(const juce::MouseEvent&)
+{
+    drag = Drag::none;
+}
+
+void TimelineCanvas::mouseMove(const juce::MouseEvent& event)
+{
+    const auto hit = hitTest(event.getPosition());
+    setMouseCursor(hit.clipId >= 0 && hit.onRightEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                                      : juce::MouseCursor::NormalCursor);
+}
+
+void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
+{
+    if (event.y < rulerHeight)
+        return;
+
+    const auto hit = hitTest(event.getPosition());
+    if (hit.lane < 0)
+        return;
+
+    if (hit.clipId >= 0)
+    {
+        if (auto* lane = engine.getLane(hit.lane))
+            for (const auto& c : *lane->getClips())
+                if (c.id == hit.clipId && onOpenClip)
+                    onOpenClip(hit.lane, c.pattern);
+        return;
+    }
+
+    // An empty place: a new clip, on the bar line before the click.
+    const auto bar = static_cast<int>(std::floor(beatAtX(event.x) / beatsPerBar)) * beatsPerBar;
+    addClipAt(hit.lane, bar);
+}
+
+void TimelineCanvas::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    auto* viewport = findParentComponentOfClass<juce::Viewport>();
+    if (viewport == nullptr)
+        return;
+
+    const auto delta = std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX;
+
+    if (event.mods.isCtrlDown() || event.mods.isCommandDown())
+    {
+        // Zoom around the mouse.
+        const auto beatUnderMouse = beatAtX(event.x);
+        const auto screenOffset = event.x - viewport->getViewPositionX();
+        pixelsPerBeat = juce::jlimit(2.0, 80.0, pixelsPerBeat * (delta > 0.0f ? 1.15 : 1.0 / 1.15));
+        refreshSize();
+        viewport->setViewPosition(juce::jmax(0, xForBeat(beatUnderMouse) - screenOffset), viewport->getViewPositionY());
+        return;
+    }
+
+    viewport->setViewPosition(juce::jmax(0, viewport->getViewPositionX() - juce::roundToInt(delta * 240.0f)),
+                              viewport->getViewPositionY());
+}
+
+bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        deleteSelected();
+        return true;
+    }
+    if (key == juce::KeyPress::spaceKey)
+    {
+        if (engine.isPlaying())
+            engine.stop();
+        else
+            engine.play();
+        return true;
+    }
+    return false;
+}
+
+//  ---- Lane headers -----------------------------------------------------------------------------
+
+LaneHeaders::LaneHeaders(StudioEngine& engineToUse) : engine(engineToUse)
+{
+    addButton.setColour(juce::TextButton::buttonColourId, panelRaised);
+    addButton.setColour(juce::TextButton::textColourOffId, textColour);
+    addButton.setTooltip("Add a tracker lane: a full FKStracker with 8 tracks and 16 clips (up to 8 lanes)");
+    addButton.onClick = [this] { engine.addLane(); };
+    addAndMakeVisible(addButton);
+}
+
+void LaneHeaders::rebuild()
+{
+    headers.clear();
+    removeAllChildren();
+    addAndMakeVisible(addButton);
+
+    for (int i = 0; i < engine.getNumLanes(); ++i)
+    {
+        auto* lane = engine.getLane(i);
+        if (lane == nullptr)
+            continue;
+
+        auto header = std::make_unique<Header>();
+        header->name.setText(lane->name, juce::dontSendNotification);
+        header->name.setEditable(false, true, false);
+        header->name.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        header->name.setColour(juce::Label::textColourId, trackColour(i));
+        header->name.setColour(juce::Label::backgroundWhenEditingColourId, panelRaised);
+        header->name.setColour(juce::Label::textWhenEditingColourId, textColour);
+        header->name.onTextChange = [this, i, h = header.get()]
+        {
+            if (auto* laneObject = engine.getLane(i))
+                laneObject->name = h->name.getText();
+        };
+        addAndMakeVisible(header->name);
+
+        header->mute.setButtonText("M");
+        header->mute.setTooltip("Mute this lane");
+        header->mute.setColour(juce::ToggleButton::textColourId, dimText);
+        header->mute.setColour(juce::ToggleButton::tickColourId, accent);
+        header->mute.setToggleState(lane->mute.load(), juce::dontSendNotification);
+        header->mute.onClick = [this, i, h = header.get()]
+        {
+            if (auto* laneObject = engine.getLane(i))
+                laneObject->mute.store(h->mute.getToggleState());
+        };
+        addAndMakeVisible(header->mute);
+
+        header->solo.setButtonText("S");
+        header->solo.setTooltip("Solo this lane");
+        header->solo.setColour(juce::ToggleButton::textColourId, dimText);
+        header->solo.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffe8c547));
+        header->solo.setToggleState(lane->solo.load(), juce::dontSendNotification);
+        header->solo.onClick = [this, i, h = header.get()]
+        {
+            if (auto* laneObject = engine.getLane(i))
+                laneObject->solo.store(h->solo.getToggleState());
+        };
+        addAndMakeVisible(header->solo);
+
+        header->edit.setTooltip("Open this lane in the tracker");
+        header->edit.setColour(juce::TextButton::buttonColourId, panelRaised);
+        header->edit.setColour(juce::TextButton::textColourOffId, textColour);
+        header->edit.onClick = [this, i] { if (onEditLane) onEditLane(i); };
+        addAndMakeVisible(header->edit);
+
+        header->remove.setTooltip("Remove this lane");
+        header->remove.setColour(juce::TextButton::buttonColourId, panelRaised);
+        header->remove.setColour(juce::TextButton::textColourOffId, dimText);
+        header->remove.onClick = [this, i]
+        {
+            juce::Component::SafePointer<LaneHeaders> safe(this);
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                                             .withIconType(juce::MessageBoxIconType::WarningIcon)
+                                             .withTitle("Remove lane")
+                                             .withMessage("Remove this lane with all its clips and its tracker? This cannot be undone.")
+                                             .withButton("Remove")
+                                             .withButton("Cancel"),
+                                         [safe, i](int result)
+                                         {
+                                             if (safe != nullptr && result == 1)
+                                                 safe->engine.removeLane(i);
+                                         });
+        };
+        addAndMakeVisible(header->remove);
+
+        headers.push_back(std::move(header));
+    }
+
+    resized();
+    repaint();
+}
+
+void LaneHeaders::paint(juce::Graphics& g)
+{
+    g.fillAll(panel);
+    g.setColour(lineColour);
+    g.drawVerticalLine(getWidth() - 1, 0.0f, static_cast<float>(getHeight()));
+    g.drawHorizontalLine(TimelineCanvas::rulerHeight - 1, 0.0f, static_cast<float>(getWidth()));
+
+    g.setColour(dimText);
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.drawText("LANES", 10, 0, getWidth() - 20, TimelineCanvas::rulerHeight - 4, juce::Justification::centredLeft, false);
+
+    for (size_t i = 0; i < headers.size(); ++i)
+    {
+        const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
+        g.setColour(lineColour);
+        g.drawHorizontalLine(y + TimelineCanvas::laneHeight - 1, 0.0f, static_cast<float>(getWidth()));
+        g.setColour(trackColour(static_cast<int>(i)));
+        g.fillRect(0, y + 4, 3, TimelineCanvas::laneHeight - 9);
+    }
+}
+
+void LaneHeaders::resized()
+{
+    for (size_t i = 0; i < headers.size(); ++i)
+    {
+        auto& h = *headers[i];
+        const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
+        h.name.setBounds(10, y + 6, getWidth() - 20, 18);
+        h.mute.setBounds(8, y + 30, 26, 26);
+        h.solo.setBounds(36, y + 30, 26, 26);
+        h.edit.setBounds(70, y + 31, 64, 24);
+        h.remove.setBounds(getWidth() - 40, y + 31, 30, 24);
+    }
+
+    const auto addY = TimelineCanvas::rulerHeight + static_cast<int>(headers.size()) * TimelineCanvas::laneHeight + 10;
+    addButton.setBounds(10, addY, getWidth() - 20, 28);
+    addButton.setVisible(static_cast<int>(headers.size()) < maxLanes);
+}
+
+//  ---- Both -------------------------------------------------------------------------------------
+
+ArrangerView::ArrangerView(StudioEngine& engineToUse)
+    : engine(engineToUse), headers(engineToUse), canvas(engineToUse)
+{
+    addAndMakeVisible(headers);
+
+    viewport.setViewedComponent(&canvas, false);
+    viewport.setScrollBarsShown(false, true);
+    viewport.setSingleStepSizes(48, 48);
+    addAndMakeVisible(viewport);
+
+    canvas.onOpenClip = [this](int lane, int pattern) { if (onOpenClip) onOpenClip(lane, pattern); };
+    headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
+
+    lanesChanged();
+}
+
+void ArrangerView::lanesChanged()
+{
+    headers.rebuild();
+    canvas.refreshSize();
+    resized();
+}
+
+void ArrangerView::paint(juce::Graphics& g)
+{
+    g.fillAll(background);
+}
+
+void ArrangerView::resized()
+{
+    constexpr int headerWidth = 190;
+    headers.setBounds(0, 0, headerWidth, getHeight());
+    viewport.setBounds(headerWidth, 0, getWidth() - headerWidth, getHeight());
+    headers.resized();
+}
+}

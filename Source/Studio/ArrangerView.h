@@ -1,0 +1,121 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "../Shared.h"
+#include "StudioEngine.h"
+
+namespace studio
+{
+//  The timeline: a bar ruler on top and one row per lane. Clips are placed, moved and stretched
+//  with the mouse. Bars and beats run left to right.
+class TimelineCanvas final : public juce::Component, private juce::Timer
+{
+public:
+    static constexpr int rulerHeight = 28;
+    static constexpr int laneHeight = 64;
+
+    explicit TimelineCanvas(StudioEngine& engineToUse);
+    ~TimelineCanvas() override { stopTimer(); }
+
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& event) override;
+    void mouseDrag(const juce::MouseEvent& event) override;
+    void mouseUp(const juce::MouseEvent& event) override;
+    void mouseDoubleClick(const juce::MouseEvent& event) override;
+    void mouseMove(const juce::MouseEvent& event) override;
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
+    bool keyPressed(const juce::KeyPress& key) override;
+
+    void refreshSize();                       // after lanes or the zoom changed
+
+    //  A clip was double-clicked: open its lane in the tracker with that clip selected.
+    std::function<void(int lane, int pattern)> onOpenClip;
+
+private:
+    struct Hit
+    {
+        int lane = -1;
+        int clipId = -1;
+        bool onRightEdge = false;
+    };
+
+    void timerCallback() override;
+    Hit hitTest(juce::Point<int> position) const;
+    int laneAtY(int y) const;
+    double beatAtX(int x) const { return static_cast<double>(x) / pixelsPerBeat; }
+    int xForBeat(double beat) const { return static_cast<int>(std::lround(beat * pixelsPerBeat)); }
+    void modifyClips(int laneIndex, const std::function<void(ClipList&)>& change);
+    static bool overlaps(const ClipList& clips, const Clip& candidate, int ignoreId);
+    void showClipMenu(int laneIndex, int clipId);
+    void addClipAt(int laneIndex, int startBeat);
+    void deleteSelected();
+
+    StudioEngine& engine;
+    double pixelsPerBeat = 12.0;
+
+    int selectedLane = -1;
+    int selectedClipId = -1;
+
+    enum class Drag { none, move, resize };
+    Drag drag = Drag::none;
+    int dragLane = -1;
+    int dragClipId = -1;
+    double grabOffsetBeats = 0.0;
+    Clip dragOriginal;
+
+    int shownPlayheadX = -1;
+    int shownTheme = -1;
+    juce::Colour shownAccent;
+    int shownLaneCount = -1;
+};
+
+//  The left column of lane headers, one per lane: name, mute, solo and remove.
+class LaneHeaders final : public juce::Component
+{
+public:
+    explicit LaneHeaders(StudioEngine& engineToUse);
+
+    void rebuild();
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    std::function<void(int lane)> onEditLane;
+
+private:
+    struct Header
+    {
+        juce::Label name;
+        LetterToggle mute, solo;
+        juce::TextButton edit { "EDIT" };
+        juce::TextButton remove { "X" };
+    };
+
+    StudioEngine& engine;
+    std::vector<std::unique_ptr<Header>> headers;
+    juce::TextButton addButton { "+  ADD TRACKER LANE" };
+};
+
+//  Both together, with scrolling.
+class ArrangerView final : public juce::Component
+{
+public:
+    explicit ArrangerView(StudioEngine& engineToUse);
+
+    void resized() override;
+    void paint(juce::Graphics& g) override;
+    void lanesChanged();
+
+    std::function<void(int lane, int pattern)> onOpenClip;
+    std::function<void(int lane)> onEditLane;
+
+private:
+    StudioEngine& engine;
+    LaneHeaders headers;
+    TimelineCanvas canvas;
+    juce::Viewport viewport;
+};
+}
