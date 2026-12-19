@@ -277,7 +277,7 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
         if (safe == nullptr || result == 0)
             return;
 
-        safe->modifyClips(laneIndex, [&](ClipList& list)
+        safe->modifyClips(laneIndex, [safe, laneIndex, clipId, result](ClipList& list)
         {
             auto it = std::find_if(list.begin(), list.end(), [clipId](const Clip& c) { return c.id == clipId; });
             if (it == list.end())
