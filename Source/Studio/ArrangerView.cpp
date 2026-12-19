@@ -151,6 +151,77 @@ void TimelineCanvas::paint(juce::Graphics& g)
             g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
             g.drawText("CLIP " + patternText(c.pattern), area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
 
+            // Visual preview of the pattern as 8 rows of dots across the clip.
+            const auto preview = area.reduced(6.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(12.0f);
+            if (laneObject->processor != nullptr && preview.getWidth() >= 8.0f && preview.getHeight() >= 10.0f)
+            {
+                const int patLen = juce::jlimit(1, FrankensteinAudioProcessor::lineCount,
+                                                laneObject->processor->getPatternLength());
+                const int clipLines = juce::jmax(1, c.lengthBeats * 4);
+                const float rowH = preview.getHeight() / static_cast<float>(FrankensteinAudioProcessor::channelCount);
+                const float dotR = juce::jlimit(1.1f, 2.2f, rowH * 0.36f);
+
+                std::array<std::array<juce::uint8, FrankensteinAudioProcessor::lineCount>,
+                           FrankensteinAudioProcessor::channelCount> dots {};
+                for (int t = 0; t < FrankensteinAudioProcessor::channelCount; ++t)
+                {
+                    for (int l = 0; l < patLen; ++l)
+                    {
+                        const auto cell = laneObject->processor->getCell(c.pattern, t, l);
+                        if (cell.note >= 0)
+                            dots[static_cast<size_t>(t)][static_cast<size_t>(l)] = 2;
+                        else if (cell.command.command != FrankensteinAudioProcessor::CmdNone)
+                            dots[static_cast<size_t>(t)][static_cast<size_t>(l)] = 1;
+                    }
+                }
+
+                const float pxPerLine = preview.getWidth() / static_cast<float>(clipLines);
+                if (pxPerLine >= 3.2f)
+                {
+                    for (int t = 0; t < FrankensteinAudioProcessor::channelCount; ++t)
+                    {
+                        const float cy = preview.getY() + (static_cast<float>(t) + 0.5f) * rowH;
+                        const auto tCol = trackColour(t);
+                        for (int step = 0; step < clipLines; ++step)
+                        {
+                            const auto kind = dots[static_cast<size_t>(t)][static_cast<size_t>(step % patLen)];
+                            if (kind == 0)
+                                continue;
+                            const float cx = preview.getX() + (static_cast<float>(step) + 0.5f) * pxPerLine;
+                            g.setColour(kind == 2 ? tCol.withAlpha(0.92f) : commandColour.withAlpha(0.55f));
+                            g.fillEllipse(cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+                        }
+                    }
+                }
+                else
+                {
+                    const int cols = juce::jmax(1, static_cast<int>(preview.getWidth() / 3.2f));
+                    const float colW = preview.getWidth() / static_cast<float>(cols);
+                    for (int t = 0; t < FrankensteinAudioProcessor::channelCount; ++t)
+                    {
+                        const float cy = preview.getY() + (static_cast<float>(t) + 0.5f) * rowH;
+                        const auto tCol = trackColour(t);
+                        for (int col = 0; col < cols; ++col)
+                        {
+                            const int startLine = col * clipLines / cols;
+                            const int endLine = juce::jmax(startLine + 1, (col + 1) * clipLines / cols);
+                            juce::uint8 best = 0;
+                            for (int step = startLine; step < endLine; ++step)
+                            {
+                                best = juce::jmax(best, dots[static_cast<size_t>(t)][static_cast<size_t>(step % patLen)]);
+                                if (best == 2)
+                                    break;
+                            }
+                            if (best == 0)
+                                continue;
+                            const float cx = preview.getX() + (static_cast<float>(col) + 0.5f) * colW;
+                            g.setColour(best == 2 ? tCol.withAlpha(0.92f) : commandColour.withAlpha(0.55f));
+                            g.fillEllipse(cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+                        }
+                    }
+                }
+            }
+
             g.setColour(colour.withAlpha(0.7f));
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
             const auto bars = static_cast<double>(c.lengthBeats) / beatsPerBar;
