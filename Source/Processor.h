@@ -19,8 +19,10 @@ public:
     static constexpr int patternCount   = 16;
     static constexpr int maxSlices      = 32;
     static constexpr int ticksPerLine   = 6;
+
     //  Names for the STRETCH dropdown, in StretchAlgorithm order.
     static juce::StringArray stretchAlgorithmNames();
+
     enum Command
     {
         CmdNone = 0,
@@ -354,7 +356,7 @@ private:
         std::atomic<float>* reverbMix = nullptr;
     };
 
-        struct ParameterPointers
+    struct ParameterPointers
     {
         std::atomic<float>* run = nullptr;
         std::atomic<float>* hostSync = nullptr;
@@ -363,9 +365,14 @@ private:
         std::atomic<float>* pattern = nullptr;
         std::atomic<float>* clipMode = nullptr;      // 0 = free, 1 = quantized
         std::atomic<float>* length = nullptr;
-        std::atomic<float>* stretchAlgo = nullptr;   // <--- NEW
+        std::atomic<float>* stretchAlgo = nullptr;
+
         std::array<std::atomic<float>*, channelCount> volume {};
-        …
+        std::array<std::atomic<float>*, channelCount> mute {};
+        std::array<std::atomic<float>*, channelCount> solo {};
+        std::array<std::atomic<float>*, channelCount> direct {};
+        std::array<TrackSampleParamPointers, channelCount> sample {};
+        std::array<TrackFxParamPointers, channelCount> fx {};
     };
     ParameterPointers parameterPointers;
     juce::StringArray registeredTrackParamIds;

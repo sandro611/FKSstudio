@@ -1,12 +1,15 @@
 #pragma once
 
 #include <vector>
+#include <array>
+#include <memory>
+#include <functional>
 
 #include "Processor.h"
 #include "Shared.h"
 #include "FxPanel.h"
-#include <functional>
 
+//==============================================================================
 class TrackerGrid final : public juce::Component, private juce::Timer
 {
 public:
@@ -84,6 +87,7 @@ private:
     int lastPaintedLine = -2;
 };
 
+//==============================================================================
 // Waveform display with editable sample editing: draggable trim handles at the
 // outer edges and draggable slice markers in between.
 class SampleWaveformView final : public juce::Component, private juce::Timer
@@ -121,6 +125,7 @@ private:
     int playingSliceShown = -1;
 };
 
+//==============================================================================
 // The list model for the sample library panel. Rows come straight from the
 // processor; a double-click is reported through a callback so the model does
 // not need the editor's type.
@@ -139,6 +144,7 @@ private:
     FrankensteinAudioProcessor& processor;
 };
 
+//==============================================================================
 //  One colour of one control, as the control was built (the base palette), so a theme
 //  can always be worked out from the original and never from an already tinted colour.
 struct ThemedColour
@@ -148,6 +154,7 @@ struct ThemedColour
     juce::Colour base;
 };
 
+//==============================================================================
 // A small oscilloscope on the selected track's output. It waits for a rising zero crossing
 // so a steady tone holds still on screen.
 class OscilloscopeView final : public juce::Component, private juce::Timer
@@ -172,6 +179,7 @@ private:
     std::array<float, snapshotSize> snapshot {};
 };
 
+//==============================================================================
 //  The logo, tinted with the theme colour: the white of the artwork becomes the accent and the dark
 //  outlines stay dark shades of it. The tinted copy is rebuilt only when the theme changes.
 class ThemedLogo final : public juce::Component
@@ -218,6 +226,7 @@ private:
     juce::Colour tintedFor;
 };
 
+//==============================================================================
 //  An LCD-style counter (seven-segment digits) that shows the line being played and counts up
 //  as the pattern runs.
 class PlayLineLcd final : public juce::Component, private juce::Timer
@@ -236,6 +245,7 @@ private:
     int shownLength = -1;
 };
 
+//==============================================================================
 class FrankensteinAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                                public juce::FileDragAndDropTarget,
                                                private juce::Timer
@@ -383,7 +393,6 @@ private:
     juce::Label stretchAlgoLabel;
     juce::ComboBox stretchAlgoBox;
     juce::ComboBox copyFromBox;
-    juce::ComboBox copyFromBox;
     juce::ComboBox copyToBox;
     juce::TextButton copyPatternButton { "COPY" };
     juce::TextButton undoButton { "UNDO" };
@@ -429,7 +438,7 @@ private:
     std::unique_ptr<ComboAttachment> patternAttachment;
     std::unique_ptr<ComboAttachment> lengthAttachment;
     std::unique_ptr<ComboAttachment> clipModeAttachment;
-    std::unique_ptr<ComboAttachment> stretchAlgoAttachment; 
+    std::unique_ptr<ComboAttachment> stretchAlgoAttachment;
     std::unique_ptr<ButtonAttachment> runAttachment;
     std::unique_ptr<ButtonAttachment> syncAttachment;
     std::unique_ptr<SliderAttachment> tempoAttachment;

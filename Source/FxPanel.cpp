@@ -1,6 +1,9 @@
 #include "FxPanel.h"
 
 #include <utility>
+#include <array>
+#include <cmath>
+#include <initializer_list>
 
 namespace
 {
@@ -20,6 +23,7 @@ const FxPanel::ParamSpec kSatParams[5] = {
     { "MIX", 0.0, 100.0, 1.0, 100.0, 0.0, " %" },
     { "OUTPUT", -24.0, 12.0, 0.1, 0.0, 0.0, " dB" }
 };
+
 const FxPanel::ParamSpec kEchoParams[5] = {
     { "TIME", 5.0, 2000.0, 1.0, 350.0, 300.0, " ms" },
     { "TIME IN LINES", 1.0, 16.0, 1.0, 3.0, 0.0, " lines" },
@@ -27,6 +31,7 @@ const FxPanel::ParamSpec kEchoParams[5] = {
     { "TONE (REPEATS GET DARKER)", 500.0, 20000.0, 1.0, 6000.0, 4000.0, " Hz" },
     { "MIX", 0.0, 100.0, 1.0, 30.0, 0.0, " %" }
 };
+
 const FxPanel::ParamSpec kReverbParams[5] = {
     { "SIZE", 0.0, 100.0, 1.0, 50.0, 0.0, " %" },
     { "DAMPING (HIGHS DIE FASTER)", 0.0, 100.0, 1.0, 50.0, 0.0, " %" },
@@ -66,7 +71,7 @@ void styleFxLabel(juce::Label& label)
     label.setColour(juce::Label::textColourId, dimText);
     label.setJustificationType(juce::Justification::centredLeft);
 }
-}
+} // namespace
 
 //==============================================================================
 //  The EQ curve with a draggable point for each of the eight bands.
@@ -294,7 +299,8 @@ FxPanel::FxPanel(FrankensteinAudioProcessor& processorToUse) : processor(process
         styleFxButton(*button, false);
         addAndMakeVisible(*button);
     }
-        setupLabel(stretchAlgoLabel, "STRETCH");
+
+    setupLabel(stretchAlgoLabel, "STRETCH");
     stretchAlgoBox.addItemList(FrankensteinAudioProcessor::stretchAlgorithmNames(), 1);
     styleCombo(stretchAlgoBox);
     stretchAlgoBox.setTooltip("Time-stretching algorithm used by the S command and the TIME modes");
@@ -302,7 +308,7 @@ FxPanel::FxPanel(FrankensteinAudioProcessor& processorToUse) : processor(process
     addAndMakeVisible(stretchAlgoBox);
     addAndMakeVisible(stretchAlgoLabel);
 
-        stretchAlgoAttachment = std::make_unique<ComboAttachment>(processor.parameters, "stretchAlgo", stretchAlgoBox);
+    stretchAlgoAttachment = std::make_unique<ComboAttachment>(processor.parameters, "stretchAlgo", stretchAlgoBox);
 
     eqOnButton.onClick = [this] { if (!updating) { current.eqOn = eqOnButton.getToggleState(); commit(); } };
     compOnButton.onClick = [this] { if (!updating) { current.compOn = compOnButton.getToggleState(); commit(); } };
@@ -893,7 +899,7 @@ void FxPanel::paint(juce::Graphics& g)
 
 void FxPanel::resized()
 {
-        //  Stretch algorithm selector: centred in the free gap between CLIP CHANGE and UNDO.
+    // Stretch algorithm selector: centred in the free gap between CLIP CHANGE and UNDO.
     {
         constexpr int labelW = 56;
         constexpr int gapW = 6;
@@ -906,7 +912,7 @@ void FxPanel::resized()
         stretchAlgoBox.setBounds(x + (showLabel ? labelW + gapW : 0), 10, comboW, 24);
         stretchAlgoLabel.setVisible(showLabel);
     }
-    
+
     auto bounds = getLocalBounds().reduced(14, 10);
 
     auto top = bounds.removeFromTop(28);
