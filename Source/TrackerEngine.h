@@ -212,7 +212,7 @@ public:
     virtual void render(float& l, float& r) = 0;
 };
 
-class Stretcher final : public StretchEngine
+class Stretcher : public StretchEngine
 {
 public:
     void allocate() override
@@ -528,6 +528,7 @@ class SignalsmithEngine final : public Stretcher {};
 #endif
 
 #endif // !FKS_HAVE_STRETCH_ALGOS
+constexpr int kNumStretchAlgorithms = kAlgoCount;
 
 class Warper
 {
@@ -770,6 +771,7 @@ struct NoteParams
     int startTick = 0;
     double startFraction = 0.0;
     int timeMode = 0;
+    int stretchAlgo = 0;
     int fitLines = 16;
     double sampleBpm = 0.0;
     double hostSampleRate = 44100.0;
@@ -867,7 +869,7 @@ public:
         stretchValue = 0;
         windowIndex = ts.stretch.window;
         eng->stop();
-        selectAlgo(ts.stretch.algo);
+        selectAlgo(np.stretchAlgo);
 
         updateRate();
         if (ts.stretch.amount > 0)

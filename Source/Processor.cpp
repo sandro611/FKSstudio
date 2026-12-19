@@ -1996,8 +1996,8 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
                 params.sampleBpm = static_cast<double>(settings.sampleBpm);
                 params.slicePoints = settings.slicePoints;
                 params.slicePointCount = settings.slicePointCount;
-                                params.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1,
-                    juce::roundToInt(parameterPointers.stretchAlgo->load()));
+                params.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1,
+                                                 juce::roundToInt(parameterPointers.stretchAlgo->load()));
                 hasNote = true;
                 
             }

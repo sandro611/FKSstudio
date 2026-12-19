@@ -213,6 +213,7 @@ void setupLabel(juce::Label& label, const juce::String& text)
     label.setColour(juce::Label::textColourId, dimText);
     label.setJustificationType(juce::Justification::centredLeft);
 }
+} // namespace (file-local helpers)
 //==============================================================================
 TrackerGrid::TrackerGrid(FrankensteinAudioProcessor& processorToUse) : processor(processorToUse)
 {
@@ -2323,5 +2324,4 @@ void PlayLineLcd::paint(juce::Graphics& g)
         const auto cell = juce::Rectangle<float>(area.getX() + static_cast<float>(i) * (digitWidth + gap), area.getY(), digitWidth, area.getHeight());
         drawSevenSegment(g, cell, stopped ? 0x40 : kDigitSegments[digits[i]], on, off);
     }
-}
 }

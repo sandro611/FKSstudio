@@ -644,4 +644,4 @@ void FxPanel::commit(bool refresh)
         refreshControls();
     else
         refreshLabels();
-   
+}
