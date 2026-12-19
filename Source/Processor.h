@@ -146,6 +146,7 @@ public:
     int getPatternLength() const;
     int getPlayingLine() const { return playingLine.load(std::memory_order_relaxed); }
     int getPlayingPattern() const { return playingPattern.load(std::memory_order_relaxed); }
+    bool isRunEnabled() const { return parameterPointers.run != nullptr && parameterPointers.run->load() > 0.5f; }
 
     //  The arranger (FKStracker Studio) decides which clip sounds: 0..15 plays that clip whatever is
     //  selected, -1 gives control back to the clip launcher.
@@ -403,8 +404,8 @@ private:
     std::array<std::atomic<int>, channelCount> scopePublished {};
     std::atomic<int> playingLine { -1 };
     std::atomic<int> arrangerPattern { -1 };
-    double lastPpqEnd = -1.0;                    // where the previous block ended (to notice a jump back)
-    std::atomic<int> playingPattern { 0 };       // the clip that is sounding (differs from the selected one while a quantized change waits)
+    double lastPpqEnd = -1.0;
+    std::atomic<int> playingPattern { 0 };
 
     std::array<std::atomic<int>, channelCount> playingSlices {};
     std::array<std::atomic<float>, channelCount> playingPositions {};
