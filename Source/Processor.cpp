@@ -1,3 +1,4 @@
+```cpp
 #include "Processor.h"
 #include "Editor.h"
 
@@ -49,11 +50,13 @@ juce::StringArray makeTimeModeNames()
 {
     return { "Original speed", "Keep tempo", "Fit to lines" };
 }
+
 juce::StringArray makeStretchAlgorithmNames()
 {
     return { "current (STFT paulstretch)", "WSOLA", "Paulstretch C++",
              "HPSS", "SMS", "Granular Synthesis", "ESOLA" };
 }
+
 juce::StringArray makeSliceChoiceNames()
 {
     return { "1", "2", "4", "8", "16", "32" };
@@ -107,7 +110,7 @@ juce::AudioProcessor::BusesProperties FrankensteinAudioProcessor::makeBusesPrope
 {
     auto buses = BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true);
     for (int channel = 0; channel < channelCount; ++channel)
-        buses = buses.withOutput("Track " + juce::String(channel + 1), juce::AudioChannelSet::stereo(), false);   // off until the host switches it on
+        buses = buses.withOutput("Track " + juce::String(channel + 1), juce::AudioChannelSet::stereo(), false);
     return buses;
 }
 
@@ -165,6 +168,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
     layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { "hostSync", 1 }, "Host sync", true));
     layout.push_back(std::make_unique<AudioParameterChoice>(
         ParameterID { "stretchAlgo", 1 }, "Stretch algorithm", makeStretchAlgorithmNames(), 0));
+
     const std::array<float, fx::kEqBands> eqDefaults { 60.0f, 150.0f, 350.0f, 800.0f, 1800.0f, 4000.0f, 8000.0f, 12000.0f };
     const std::array<float, fx::kCrossovers> xoverDefaults { 120.0f, 1000.0f, 6000.0f };
 
@@ -317,6 +321,7 @@ void FrankensteinAudioProcessor::cacheParameterPointers()
     cache.pattern = parameters.getRawParameterValue("pattern");
     cache.clipMode = parameters.getRawParameterValue("clipMode");
     cache.length = parameters.getRawParameterValue("length");
+    cache.stretchAlgo = parameters.getRawParameterValue("stretchAlgo");
 
     for (int channel = 0; channel < channelCount; ++channel)
     {
@@ -966,7 +971,6 @@ void FrankensteinAudioProcessor::noteEditForUndo(int pattern, int channel, int l
         return;
     }
 
-    // Repeated edits of one cell in quick succession (turning the wheel on it) are one step.
     const auto now = juce::Time::getMillisecondCounter();
     const auto sameCell = pattern == lastEditPattern && channel == lastEditChannel && line == lastEditLine
                           && now - lastEditTime < 800;
@@ -1553,7 +1557,7 @@ bool FrankensteinAudioProcessor::loadPatternFromFile(const juce::File& file, juc
             trackLines.add(line.fromFirstOccurrenceOf("track=", false, false));
     }
 
-    clearUndoHistory();   // loading a pattern file replaces everything
+    clearUndoHistory();
 
     {
         const juce::SpinLock::ScopedLockType lock(patternLock);
@@ -1872,8 +1876,6 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
     const auto length = getPatternLength();
     const auto line = ((absoluteLine % length) + length) % length;
 
-    // Quantized clip change: the clip that was playing has just finished (this is line 1 of the
-    // next pass), so the selected clip takes over here.
     if (line == 0 && parameterPointers.clipMode->load() > 0.5f && arrangerPattern.load(std::memory_order_relaxed) < 0)
     {
         const auto selected = getCurrentPattern();
@@ -1996,10 +1998,11 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
                 params.sampleBpm = static_cast<double>(settings.sampleBpm);
                 params.slicePoints = settings.slicePoints;
                 params.slicePointCount = settings.slicePointCount;
+                const float algoVal = parameterPointers.stretchAlgo != nullptr
+                                        ? parameterPointers.stretchAlgo->load() : 0.0f;
                 params.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1,
-                                                 juce::roundToInt(parameterPointers.stretchAlgo->load()));
+                                                 juce::roundToInt(algoVal));
                 hasNote = true;
-                
             }
         }
 
@@ -2133,7 +2136,6 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     buffer.clear();
     juce::MidiBuffer generatedMidi;
 
-    //  The standalone app has no host to follow, so it always runs on its own transport and tempo.
     const auto hostSync = parameterPointers.hostSync->load() > 0.5f && wrapperType != wrapperType_Standalone;
     const auto isRunning = parameterPointers.run->load() > 0.5f;
     const auto master = parameterPointers.master->load();
@@ -2160,23 +2162,22 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     auto bpm = static_cast<double>(tempoParameter);
     auto ppqStart = internalPpq;
     auto running = isRunning;
+    bool hostPlaying = false;
     if (hostSync)
     {
-        running = false;
         if (auto* transport = getPlayHead())
         {
             if (const auto position = transport->getPosition())
             {
-                running = position->getIsPlaying();
+                hostPlaying = position->getIsPlaying();
                 bpm = position->getBpm().orFallback(bpm);
-                ppqStart = position->getPpqPosition().orFallback(0.0);
+                if (hostPlaying)
+                    ppqStart = position->getPpqPosition().orFallback(0.0);
             }
         }
+        running = hostPlaying || isRunning;
     }
 
-    // Which clip sounds. Free: the selected one, at once. Quantized: while running, a newly
-    // selected clip is picked up when the clip that plays has finished (see beginLine); while
-    // stopped the playing clip simply follows the selection.
     const auto arranged = arrangerPattern.load(std::memory_order_relaxed);
     if (arranged >= 0)
         playingPattern.store(juce::jlimit(0, patternCount - 1, arranged), std::memory_order_relaxed);
@@ -2221,7 +2222,6 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     const auto ppqAtEnd = ppqStart + static_cast<double>(sampleCount) / samplesPerQuarter;
     const auto lastLineInBlock = lineForPpq(ppqAtEnd);
 
-    // The position jumped back (a loop, or the arranger starting the next clip): begin the lines again.
     if (ppqStart < lastPpqEnd - 1.0e-6)
         lastAbsoluteLine = -1;
     lastPpqEnd = ppqAtEnd;
@@ -2294,7 +2294,7 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
         }
     }
 
-    if (!hostSync)
+    if (!hostSync || !hostPlaying)
         internalPpq = ppqAtEnd;
 
     midiMessages.swapWith(generatedMidi);
@@ -2548,7 +2548,9 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
 
     if (onStateRestored)
         onStateRestored();
-}juce::StringArray FrankensteinAudioProcessor::stretchAlgorithmNames()
+}
+
+juce::StringArray FrankensteinAudioProcessor::stretchAlgorithmNames()
 {
     return makeStretchAlgorithmNames();
 }
@@ -2557,3 +2559,4 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new FrankensteinAudioProcessor();
 }
+``
