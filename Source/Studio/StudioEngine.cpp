@@ -160,6 +160,16 @@ void StudioEngine::play()
 {
     if (playing.load())
         return;
+    // Transport must not start before the device and lane buffers are prepared.
+    {
+        const juce::ScopedLock lock(lanesLock);
+        if (sampleRate <= 0.0 || maxChunk <= 0 || lanes.empty())
+            return;
+        for (const auto& lane : lanes)
+            if (lane == nullptr || lane->processor == nullptr ||
+                lane->buffer.getNumChannels() < 2 || lane->buffer.getNumSamples() < maxChunk)
+                return;
+    }
     if (!followingClock.load())
         pendingMidiTransport.store(position.load() < 1.0e-6 ? 1 : 2);
     playing.store(true);
@@ -306,8 +316,13 @@ void StudioEngine::audioDeviceStopped()
 void StudioEngine::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* out, int numOut,
                                                     int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
+    if (numSamples <= 0 || numOut <= 0 || out == nullptr)
+        return;
     for (int channel = 0; channel < numOut; ++channel)
-        juce::FloatVectorOperations::clear(out[channel], numSamples);
+        if (out[channel] != nullptr)
+            juce::FloatVectorOperations::clear(out[channel], numSamples);
+        else
+            return;
 
     const juce::ScopedTryLock scoped(lanesLock);
     if (!scoped.isLocked() || sampleRate <= 0.0 || maxChunk <= 0)
@@ -377,7 +392,11 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
     for (auto& lane : lanes)
     {
+        if (lane == nullptr || lane->processor == nullptr)
+            continue;
         const auto clips = lane->getClips();
+        if (clips == nullptr)
+            continue;
         const auto audible = !lane->mute.load() && (!anySolo || lane->solo.load());
         const auto channels = lane->buffer.getNumChannels();
 
