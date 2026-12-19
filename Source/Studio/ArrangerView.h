@@ -52,7 +52,8 @@ private:
     void modifyClips(int laneIndex, const std::function<void(ClipList&)>& change);
     static bool overlaps(const ClipList& clips, const Clip& candidate, int ignoreId);
     void showClipMenu(int laneIndex, int clipId);
-    void addClipAt(int laneIndex, int startBeat);
+    void showPlaceClipMenu(int laneIndex, int startBeat);
+    void addClipAt(int laneIndex, int startBeat, int pattern = -1);
     void deleteSelected();
 
     StudioEngine& engine;
