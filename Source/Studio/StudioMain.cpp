@@ -58,6 +58,129 @@ private:
     int shownLane = -1;
 };
 
+//  Preferences: output driver, device, sample rate, buffer, channels and MIDI clock.
+//  The JUCE device selector lists only options supported by the active driver.
+class PreferencesPanel final : public juce::Component, private juce::Timer
+{
+public:
+    explicit PreferencesPanel(StudioEngine& engineToUse)
+      : engine(engineToUse),
+        audioSelector(engineToUse.deviceManager, 0, 0, 2, 2, false, false, true, false)
+    {
+        setSize(620, 685);
+        for (auto* label : { &audioTitle, &midiTitle, &deviceStatus, &midiHelp })
+        {
+            label->setColour(juce::Label::textColourId, textColour);
+            addAndMakeVisible(*label);
+        }
+        audioTitle.setText("AUDIO DEVICE / DRIVER / SAMPLE RATE / BUFFER", juce::dontSendNotification);
+        audioTitle.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        midiTitle.setText("MIDI CLOCK SYNC", juce::dontSendNotification);
+        midiTitle.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        midiHelp.setText("Receive or transmit MIDI clock, Start, Stop and Continue.", juce::dontSendNotification);
+        midiHelp.setColour(juce::Label::textColourId, dimText);
+        for (auto* box : { &clockInput, &clockOutput })
+        {
+            box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            box->setColour(juce::ComboBox::textColourId, textColour);
+            box->setColour(juce::ComboBox::outlineColourId, lineColour);
+            addAndMakeVisible(*box);
+        }
+        clockInput.onChange = [this]
+        {
+            if (updating) return;
+            const int i = clockInput.getSelectedId() - 2;
+            engine.setClockInput(i >= 0 && i < static_cast<int>(inputs.size()) ? inputs[static_cast<size_t>(i)].identifier : juce::String());
+        };
+        clockOutput.onChange = [this]
+        {
+            if (updating) return;
+            const int i = clockOutput.getSelectedId() - 2;
+            engine.setClockOutput(i >= 0 && i < static_cast<int>(outputs.size()) ? outputs[static_cast<size_t>(i)].identifier : juce::String());
+        };
+        refreshMidi.setButtonText("REFRESH MIDI DEVICES");
+        refreshMidi.onClick = [this] { reloadMidiDevices(); };
+        refreshMidi.setColour(juce::TextButton::buttonColourId, panelRaised);
+        addAndMakeVisible(refreshMidi);
+        resetAudio.setButtonText("RESET AUDIO TO DEFAULTS");
+        resetAudio.setColour(juce::TextButton::buttonColourId, panelRaised);
+        resetAudio.onClick = [this]
+        {
+            engine.stop();
+            const auto error = engine.deviceManager.initialiseWithDefaultDevices(0, 2);
+            if (error.isNotEmpty())
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                        "Audio device", error);
+            updateDeviceStatus();
+        };
+        addAndMakeVisible(resetAudio);
+        addAndMakeVisible(audioSelector);
+        reloadMidiDevices();
+        startTimerHz(2);
+    }
+    ~PreferencesPanel() override { stopTimer(); }
+
+    void resized() override
+    {
+        const auto width = getWidth() - 32;
+        audioTitle.setBounds(16, 10, width, 24);
+        audioSelector.setBounds(16, 40, width, 405);
+        deviceStatus.setBounds(16, 450, width, 22);
+        midiTitle.setBounds(16, 482, width, 24);
+        midiHelp.setBounds(16, 508, width, 22);
+        clockInput.setBounds(16, 538, (width - 12) / 2, 30);
+        clockOutput.setBounds(28 + (width - 12) / 2, 538, (width - 12) / 2, 30);
+        refreshMidi.setBounds(16, 590, (width - 12) / 2, 30);
+        resetAudio.setBounds(28 + (width - 12) / 2, 590, (width - 12) / 2, 30);
+    }
+    void paint(juce::Graphics& g) override { g.fillAll(background); }
+
+private:
+    void timerCallback() override { updateDeviceStatus(); }
+    void updateDeviceStatus()
+    {
+        if (const auto* device = engine.deviceManager.getCurrentAudioDevice())
+            deviceStatus.setText("ACTIVE: " + device->getName()
+                                     + "  |  " + juce::String(device->getCurrentSampleRate(), 0) + " Hz"
+                                     + "  |  " + juce::String(device->getCurrentBufferSizeSamples()) + " samples",
+                                 juce::dontSendNotification);
+        else
+            deviceStatus.setText("NO AUDIO DEVICE ACTIVE", juce::dontSendNotification);
+    }
+    void reloadMidiDevices()
+    {
+        updating = true;
+        inputs = juce::MidiInput::getAvailableDevices();
+        outputs = juce::MidiOutput::getAvailableDevices();
+        clockInput.clear(juce::dontSendNotification);
+        clockOutput.clear(juce::dontSendNotification);
+        clockInput.addItem("MIDI CLOCK IN: OFF", 1);
+        clockOutput.addItem("MIDI CLOCK OUT: OFF", 1);
+        int selectedIn = 1, selectedOut = 1;
+        for (int i = 0; i < inputs.size(); ++i)
+        {
+            clockInput.addItem(inputs[i].name, i + 2);
+            if (inputs[i].identifier == engine.getClockInputId()) selectedIn = i + 2;
+        }
+        for (int i = 0; i < outputs.size(); ++i)
+        {
+            clockOutput.addItem(outputs[i].name, i + 2);
+            if (outputs[i].identifier == engine.getClockOutputId()) selectedOut = i + 2;
+        }
+        clockInput.setSelectedId(selectedIn, juce::dontSendNotification);
+        clockOutput.setSelectedId(selectedOut, juce::dontSendNotification);
+        updating = false;
+        updateDeviceStatus();
+    }
+    StudioEngine& engine;
+    juce::AudioDeviceSelectorComponent audioSelector;
+    juce::Label audioTitle, midiTitle, midiHelp, deviceStatus;
+    juce::ComboBox clockInput, clockOutput;
+    juce::TextButton refreshMidi, resetAudio;
+    juce::Array<juce::MidiDeviceInfo> inputs, outputs;
+    bool updating = false;
+};
+
 class MainComponent final : public juce::Component, private juce::Timer
 {
 public:
@@ -88,7 +211,8 @@ public:
         syncButton.onClick = [this] { showSyncMenu(); };
         syncButton.setTooltip("MIDI clock: follow another device, or send the clock, start and stop to one");
         audioButton.onClick = [this] { showAudioSettings(); };
-        audioButton.setTooltip("Audio device, sample rate and buffer size (ASIO where the app was built with it)");
+        audioButton.setButtonText("PREFS");
+        audioButton.setTooltip("Preferences: audio driver, device, channels, sample rate, buffer and MIDI clock");
         newButton.onClick = [this] { engine.newProject(); };
         openButton.onClick = [this] { openProject(); };
         saveButton.onClick = [this] { saveProject(); };
@@ -339,10 +463,11 @@ private:
 
     void showAudioSettings()
     {
+        // Changing drivers and buffer sizes while rolling risks a device restart mid-render.
+        engine.stop();
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(new juce::AudioDeviceSelectorComponent(engine.deviceManager, 0, 0, 0, 2, false, false, true, false));
-        options.content->setSize(540, 420);
-        options.dialogTitle = "Audio settings";
+        options.content.setOwned(new PreferencesPanel(engine));
+        options.dialogTitle = "FKStracker Studio - Preferences";
         options.dialogBackgroundColour = panel;
         options.componentToCentreAround = this;
         options.escapeKeyTriggersCloseButton = true;
