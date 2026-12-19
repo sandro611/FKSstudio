@@ -645,3 +645,255 @@ void FxPanel::commit(bool refresh)
     else
         refreshLabels();
 }
+
+double FxPanel::sampleRate() const
+{
+    return juce::jmax(1.0, processor.getSampleRate());
+}
+
+juce::String FxPanel::bandName(int band) const
+{
+    static const char* names[] = { "LOW", "LOW MID", "HIGH MID", "HIGH" };
+    return names[juce::jlimit(0, 3, band)];
+}
+
+juce::String FxPanel::panText(float pan)
+{
+    if (std::abs(pan) < 0.005f) return "PAN: CENTRE";
+    return "PAN: " + juce::String(juce::roundToInt(std::abs(pan) * 100.0f)) + (pan < 0 ? "% L" : "% R");
+}
+
+void FxPanel::syncSoloButton()
+{
+    if (auto* p = processor.parameters.getParameter("solo" + juce::String(track + 1)))
+        soloButton.setToggleState(p->getValue() >= 0.5f, juce::dontSendNotification);
+}
+
+void FxPanel::refreshOutputStatus(bool force)
+{
+    const auto* bus = processor.getBus(false, track + 1);
+    const bool enabled = bus != nullptr && bus->isEnabled();
+    if (force || enabled != outputWasActive)
+    {
+        outputWasActive = enabled;
+        outputStatusLabel.setText(enabled ? "OUTPUT ACTIVE" : "OUTPUT DISABLED IN HOST", juce::dontSendNotification);
+        outputStatusLabel.setColour(juce::Label::textColourId, enabled ? accent : dimText);
+    }
+    const bool newUpdating = updating;
+    updating = true;
+    if (auto* p = processor.parameters.getParameter("direct" + juce::String(track + 1)))
+        ownOutputButton.setToggleState(p->getValue() >= 0.5f, juce::dontSendNotification);
+    syncSoloButton();
+    updating = newUpdating;
+}
+
+void FxPanel::refreshControls()
+{
+    const bool oldUpdating = updating;
+    updating = true;
+    trackBox.setSelectedId(track + 1, juce::dontSendNotification);
+    eqOnButton.setToggleState(current.eqOn, juce::dontSendNotification);
+    compOnButton.setToggleState(current.compOn, juce::dontSendNotification);
+    hpfOnButton.setToggleState(current.hpf.on, juce::dontSendNotification);
+    lpfOnButton.setToggleState(current.lpf.on, juce::dontSendNotification);
+    hpfFreqSlider.setValue(current.hpf.freq, juce::dontSendNotification);
+    hpfQSlider.setValue(current.hpf.q, juce::dontSendNotification);
+    lpfFreqSlider.setValue(current.lpf.freq, juce::dontSendNotification);
+    lpfQSlider.setValue(current.lpf.q, juce::dontSendNotification);
+    const auto& eq = current.eq[static_cast<size_t>(juce::jlimit(0, fx::kEqBands - 1, graph->selectedBand))];
+    freqSlider.setValue(eq.freq, juce::dontSendNotification);
+    gainSlider.setValue(eq.gain, juce::dontSendNotification);
+    qSlider.setValue(eq.q, juce::dontSendNotification);
+    for (size_t i = 0; i < crossoverSliders.size(); ++i)
+        crossoverSliders[i].setValue(current.crossover[i], juce::dontSendNotification);
+    for (size_t band = 0; band < compSliders.size(); ++band)
+    {
+        const auto& b = current.comp[band];
+        const double values[5] { b.threshold, b.ratio, b.attack, b.release, b.makeup };
+        for (size_t i = 0; i < paramsPerBand; ++i)
+            compSliders[band][i].setValue(values[i], juce::dontSendNotification);
+        bypassButtons[band].setToggleState(b.bypass, juce::dontSendNotification);
+    }
+    monoButton.setToggleState(current.mono, juce::dontSendNotification);
+    monoButton.setButtonText(current.mono ? "MONO" : "STEREO");
+    panSlider.setValue(current.pan, juce::dontSendNotification);
+    satOnButton.setToggleState(current.sat.on, juce::dontSendNotification);
+    echoOnButton.setToggleState(current.echo.on, juce::dontSendNotification);
+    reverbOnButton.setToggleState(current.reverb.on, juce::dontSendNotification);
+    echoSyncButton.setToggleState(current.echo.sync, juce::dontSendNotification);
+    echoPingPongButton.setToggleState(current.echo.pingPong, juce::dontSendNotification);
+    const double s[5] { current.sat.drive, current.sat.warmth, current.sat.tone, current.sat.mix, current.sat.output };
+    const double e[5] { current.echo.timeMs, static_cast<double>(current.echo.lines), current.echo.feedback, current.echo.tone, current.echo.mix };
+    const double r[5] { current.reverb.size, current.reverb.damping, current.reverb.preDelay, current.reverb.width, current.reverb.mix };
+    for (size_t i = 0; i < effectParams; ++i)
+    {
+        satSliders[i].setValue(s[i], juce::dontSendNotification);
+        echoSliders[i].setValue(e[i], juce::dontSendNotification);
+        reverbSliders[i].setValue(r[i], juce::dontSendNotification);
+        echoSliders[i].setVisible(page == 1 && (i != 0 || !current.echo.sync) && (i != 1 || current.echo.sync));
+        echoLabels[i].setVisible(echoSliders[i].isVisible());
+    }
+    refreshOutputStatus(false);
+    refreshLabels();
+    graph->repaint();
+    updating = oldUpdating;
+}
+
+void FxPanel::refreshLabels()
+{
+    const auto band = juce::jlimit(0, fx::kEqBands - 1, graph->selectedBand);
+    bandLabel.setText("EQ BAND " + juce::String(band + 1), juce::dontSendNotification);
+    const auto& b = current.eq[static_cast<size_t>(band)];
+    freqLabel.setText("FREQ  " + formatFreq(b.freq), juce::dontSendNotification);
+    gainLabel.setText("GAIN  " + juce::String(b.gain, 1) + " dB", juce::dontSendNotification);
+    qLabel.setText("Q  " + juce::String(b.q, 2), juce::dontSendNotification);
+    hpfFreqLabel.setText("HPF  " + formatFreq(current.hpf.freq), juce::dontSendNotification);
+    hpfQLabel.setText("Q " + juce::String(current.hpf.q, 2), juce::dontSendNotification);
+    lpfFreqLabel.setText("LPF  " + formatFreq(current.lpf.freq), juce::dontSendNotification);
+    lpfQLabel.setText("Q " + juce::String(current.lpf.q, 2), juce::dontSendNotification);
+    for (size_t i = 0; i < crossoverLabels.size(); ++i)
+        crossoverLabels[i].setText("XOVER " + juce::String(i + 1) + "  " + formatFreq(current.crossover[i]), juce::dontSendNotification);
+    for (size_t bandIndex = 0; bandIndex < compLabels.size(); ++bandIndex)
+        for (size_t i = 0; i < paramsPerBand; ++i)
+            compLabels[bandIndex][i].setText(juce::String(kParams[i].name) + "  " + juce::String(compSliders[bandIndex][i].getValue(), i == 0 || i == 4 ? 1 : 0) + kParams[i].suffix, juce::dontSendNotification);
+    panLabel.setText(panText(current.pan), juce::dontSendNotification);
+    for (size_t i = 0; i < effectParams; ++i)
+    {
+        satLabels[i].setText(juce::String(kSatParams[i].name) + "  " + juce::String(satSliders[i].getValue(), 1) + kSatParams[i].suffix, juce::dontSendNotification);
+        echoLabels[i].setText(juce::String(kEchoParams[i].name) + "  " + juce::String(echoSliders[i].getValue(), 1) + kEchoParams[i].suffix, juce::dontSendNotification);
+        reverbLabels[i].setText(juce::String(kReverbParams[i].name) + "  " + juce::String(reverbSliders[i].getValue(), 1) + kReverbParams[i].suffix, juce::dontSendNotification);
+    }
+    graph->repaint();
+}
+
+void FxPanel::timerCallback()
+{
+    if (!isShowing()) return;
+    if (processor.consumeFxUiDirty(track))
+    {
+        current = processor.getTrackFx(track);
+        refreshControls();
+    }
+    refreshOutputStatus(false);
+}
+
+void FxPanel::paint(juce::Graphics& g)
+{
+    g.fillAll(background);
+    g.setColour(lineColour);
+    g.drawRect(getLocalBounds(), 1);
+    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+    g.setColour(textColour);
+    if (page == 0)
+    {
+        g.drawText("EQUALIZER", eqTitleArea, juce::Justification::centredLeft);
+        g.drawText("4-BAND COMPRESSOR", compTitleArea, juce::Justification::centredLeft);
+        for (size_t i = 0; i < bandHeaders.size(); ++i)
+            g.drawText(bandName(static_cast<int>(i)), bandHeaders[i], juce::Justification::centredLeft);
+    }
+    else
+    {
+        const char* titles[3] { "SATURATION", "ECHO", "REVERB" };
+        for (size_t i = 0; i < effectHeaders.size(); ++i)
+            g.drawText(titles[i], effectHeaders[i], juce::Justification::centredLeft);
+        g.setColour(dimText);
+        g.drawFittedText("SIGNAL: EQ > SATURATION > COMPRESSOR > ECHO > REVERB", orderNoteArea, juce::Justification::centredLeft, 1);
+    }
+}
+
+void FxPanel::resized()
+{
+    const int w = getWidth(), h = getHeight();
+    const int margin = 12, gap = 8;
+    const int field = juce::jmax(70, (w - margin * 2 - gap * 7) / 8);
+    int x = margin;
+    trackBox.setBounds(x, 10, juce::jmax(80, field), 26); x += field + gap;
+    eqPageButton.setBounds(x, 10, juce::jmax(100, field * 2), 26); x += field * 2 + gap;
+    fxPageButton.setBounds(x, 10, juce::jmax(110, field * 2), 26); x += field * 2 + gap;
+    closeButton.setBounds(juce::jmax(margin, w - 78), 10, 66, 26);
+    int ux = margin;
+    const int controlW = juce::jmax(54, (w - margin * 2 - gap * 6) / 7);
+    for (auto* control : { &ownOutputButton, &monoButton, &soloButton, &testToneButton })
+    {
+        control->setBounds(ux, 44, controlW, 25);
+        ux += controlW + gap;
+    }
+    panLabel.setBounds(ux, 44, controlW, 12);
+    panSlider.setBounds(ux, 56, controlW, 14); ux += controlW + gap;
+    outputStatusLabel.setBounds(ux, 44, juce::jmax(90, w - ux - margin), 25);
+    const int y = 80;
+    const int leftW = juce::jmax(160, w * 44 / 100);
+    eqTitleArea = {margin, y, leftW, 20};
+    graph->setBounds(margin, y + 23, leftW, juce::jmax(75, h / 3));
+    const int below = graph->getBottom() + 8;
+    const int row = 24;
+    bandLabel.setBounds(margin, below, leftW, row);
+    std::array<juce::Label*, 3> eqLabs { &freqLabel, &gainLabel, &qLabel };
+    std::array<WheelSlider*, 3> eqSliders { &freqSlider, &gainSlider, &qSlider };
+    for (int i = 0; i < 3; ++i)
+    {
+        const int col = margin + i * leftW / 3;
+        eqLabs[static_cast<size_t>(i)]->setBounds(col, below + 25, leftW / 3 - 4, 18);
+        eqSliders[static_cast<size_t>(i)]->setBounds(col, below + 44, leftW / 3 - 4, row);
+    }
+    int filterY = below + 74;
+    hpfOnButton.setBounds(margin, filterY, 62, 22);
+    lpfOnButton.setBounds(margin + leftW / 2, filterY, 62, 22);
+    for (int i = 0; i < 4; ++i)
+    {
+        auto* lab = std::array<juce::Label*, 4> { &hpfFreqLabel, &hpfQLabel, &lpfFreqLabel, &lpfQLabel }[static_cast<size_t>(i)];
+        auto* slider = std::array<WheelSlider*, 4> { &hpfFreqSlider, &hpfQSlider, &lpfFreqSlider, &lpfQSlider }[static_cast<size_t>(i)];
+        const int cx = margin + i * leftW / 4;
+        lab->setBounds(cx, filterY + 25, leftW / 4 - 4, 16);
+        slider->setBounds(cx, filterY + 43, leftW / 4 - 4, 20);
+    }
+    filterY += 74;
+    eqOnButton.setBounds(margin, filterY, 80, 23);
+    resetEqButton.setBounds(margin + 87, filterY, 90, 23);
+    const int rx = margin + leftW + gap * 2;
+    const int rightW = juce::jmax(170, w - rx - margin);
+    compTitleArea = {rx, y, rightW, 20};
+    compOnButton.setBounds(rx, y + 24, rightW / 2 - 4, 23);
+    resetCompButton.setBounds(rx + rightW / 2 + 4, y + 24, rightW / 2 - 4, 23);
+    for (size_t i = 0; i < crossoverSliders.size(); ++i)
+    {
+        const int cx = rx + static_cast<int>(i) * rightW / 3;
+        crossoverLabels[i].setBounds(cx, y + 54, rightW / 3 - 5, 16);
+        crossoverSliders[i].setBounds(cx, y + 73, rightW / 3 - 5, 20);
+    }
+    const int compStart = y + 103;
+    const int bandWidth = juce::jmax(40, rightW / fx::kCompBands);
+    for (int band = 0; band < fx::kCompBands; ++band)
+    {
+        const int cx = rx + band * bandWidth;
+        bandHeaders[static_cast<size_t>(band)] = {cx, compStart, bandWidth - 5, 20};
+        bypassButtons[static_cast<size_t>(band)].setBounds(cx, compStart + 23, bandWidth - 5, 22);
+        for (int i = 0; i < paramsPerBand; ++i)
+        {
+            const int cy = compStart + 52 + i * 42;
+            compLabels[static_cast<size_t>(band)][static_cast<size_t>(i)].setBounds(cx, cy, bandWidth - 5, 16);
+            compSliders[static_cast<size_t>(band)][static_cast<size_t>(i)].setBounds(cx, cy + 17, bandWidth - 5, 20);
+        }
+    }
+    // Effects share three responsive columns on page two.
+    const int third = juce::jmax(100, (w - margin * 2 - gap * 2) / 3);
+    std::array<juce::TextButton*, 3> effectOn { &satOnButton, &echoOnButton, &reverbOnButton };
+    for (int col = 0; col < 3; ++col)
+    {
+        const int cx = margin + col * (third + gap);
+        effectHeaders[static_cast<size_t>(col)] = {cx, 90, third, 24};
+        effectOn[static_cast<size_t>(col)]->setBounds(cx, 118, third, 25);
+        for (int i = 0; i < effectParams; ++i)
+        {
+            auto* lab = col == 0 ? &satLabels[static_cast<size_t>(i)] : (col == 1 ? &echoLabels[static_cast<size_t>(i)] : &reverbLabels[static_cast<size_t>(i)]);
+            auto* slider = col == 0 ? &satSliders[static_cast<size_t>(i)] : (col == 1 ? &echoSliders[static_cast<size_t>(i)] : &reverbSliders[static_cast<size_t>(i)]);
+            const int cy = 157 + i * 52;
+            lab->setBounds(cx, cy, third, 18);
+            slider->setBounds(cx, cy + 19, third, 25);
+        }
+    }
+    echoSyncButton.setBounds(margin + third + gap, 435, third / 2 - 3, 25);
+    echoPingPongButton.setBounds(margin + third + gap + third / 2, 435, third / 2, 25);
+    resetEffectsButton.setBounds(margin, 435, third, 25);
+    orderNoteArea = {margin, juce::jmax(468, h - 32), w - margin * 2, 20};
+}
