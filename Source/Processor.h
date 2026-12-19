@@ -20,7 +20,6 @@ public:
     static constexpr int maxSlices      = 32;
     static constexpr int ticksPerLine   = 6;
 
-    //  Names for the STRETCH dropdown, in StretchAlgorithm order.
     static juce::StringArray stretchAlgorithmNames();
 
     enum Command
@@ -108,7 +107,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "FKStracker"; }
-    bool acceptsMidi() const override { return true; }      // incoming notes are ignored; some hosts want an instrument to have MIDI in
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 5.0; }
@@ -133,8 +132,6 @@ public:
     void setCell(int pattern, int channel, int line, Cell cell);
     void clearCurrentPattern();
 
-    //  Undo / redo of pattern edits (notes and their effects): the last 15 steps.
-    //  A group makes several setCell calls count as one step (copy pattern, moving a note).
     static constexpr int undoLimit = 15;
     void beginUndoGroup();
     void endUndoGroup();
@@ -148,8 +145,7 @@ public:
     int getPlayingPattern() const { return playingPattern.load(std::memory_order_relaxed); }
     bool isRunEnabled() const { return parameterPointers.run != nullptr && parameterPointers.run->load() > 0.5f; }
 
-    //  The arranger (FKStracker Studio) decides which clip sounds: 0..15 plays that clip whatever is
-    //  selected, -1 gives control back to the clip launcher.
+    void setStudioMode(bool enabled) { studioMode.store(enabled, std::memory_order_relaxed); }
     void setArrangerPattern(int pattern) { arrangerPattern.store(pattern, std::memory_order_relaxed); }
     bool isClipChangeQuantized() const { return parameterPointers.clipMode->load() > 0.5f; }
 
@@ -209,11 +205,9 @@ public:
     static constexpr int scopeSize = 4096;
     void copyScope(int channel, float* destination, int count) const;
 
-    //  Track FX (synced with DAW-automatable APVTS parameters)
     fx::TrackFxSettings getTrackFx(int channel) const;
     void setTrackFx(int channel, const fx::TrackFxSettings& settings);
 
-    //  DAW automation gesture helpers for dynamic per-track UI controls
     void beginTrackGesture(int channel, const juce::String& suffix);
     void endTrackGesture(int channel, const juce::String& suffix);
     bool consumeFxUiDirty(int channel);
@@ -274,7 +268,7 @@ private:
         int pattern = 0;
         std::shared_ptr<Pattern> data;
     };
-    std::deque<UndoStep> undoSteps, redoSteps;       // message thread only
+    std::deque<UndoStep> undoSteps, redoSteps;
     int undoGroupDepth = 0;
     std::vector<int> undoGroupPatterns;
     int lastEditPattern = -1, lastEditChannel = -1, lastEditLine = -1;
@@ -364,7 +358,7 @@ private:
         std::atomic<float>* master = nullptr;
         std::atomic<float>* tempo = nullptr;
         std::atomic<float>* pattern = nullptr;
-        std::atomic<float>* clipMode = nullptr;      // 0 = free, 1 = quantized
+        std::atomic<float>* clipMode = nullptr;
         std::atomic<float>* length = nullptr;
         std::atomic<float>* stretchAlgo = nullptr;
 
@@ -403,7 +397,9 @@ private:
     std::array<int, channelCount> scopeHead {};
     std::array<std::atomic<int>, channelCount> scopePublished {};
     std::atomic<int> playingLine { -1 };
+    std::atomic<bool> studioMode { false };
     std::atomic<int> arrangerPattern { -1 };
+    int lastArrangedPattern = -1;
     double lastPpqEnd = -1.0;
     std::atomic<int> playingPattern { 0 };
 
