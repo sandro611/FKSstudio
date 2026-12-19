@@ -8,6 +8,21 @@ juce::String patternText(int pattern)
 {
     return juce::String(pattern + 1).paddedLeft('0', 2);
 }
+
+bool patternHasContent(FrankensteinAudioProcessor& processor, int pattern)
+{
+    const int length = processor.getPatternLength();
+    for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
+    {
+        for (int line = 0; line < length; ++line)
+        {
+            const auto cell = processor.getCell(pattern, track, line);
+            if (cell.note >= 0 || cell.command.command != FrankensteinAudioProcessor::CmdNone)
+                return true;
+        }
+    }
+    return false;
+}
 }
 
 //  ---- Timeline ---------------------------------------------------------------------------------
@@ -28,7 +43,6 @@ void TimelineCanvas::refreshSize()
 
 void TimelineCanvas::timerCallback()
 {
-    // Follow the theme, the lane count and the playhead.
     if (shownTheme != currentColourTheme || shownAccent != accent || shownLaneCount != engine.getNumLanes())
     {
         shownTheme = currentColourTheme;
@@ -45,7 +59,6 @@ void TimelineCanvas::timerCallback()
         repaint(juce::jmax(0, x - 2), 0, 5, getHeight());
         shownPlayheadX = x;
 
-        // While it plays, keep the playhead in view.
         if (engine.isPlaying())
         {
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
@@ -138,14 +151,12 @@ void TimelineCanvas::paint(juce::Graphics& g)
             g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
             g.drawText("CLIP " + patternText(c.pattern), area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
 
-            // The length in bars, small, at the bottom.
             g.setColour(colour.withAlpha(0.7f));
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
             const auto bars = static_cast<double>(c.lengthBeats) / beatsPerBar;
             g.drawText(juce::String(bars, bars == std::floor(bars) ? 0 : 2) + (bars == 1.0 ? " bar" : " bars"),
                        area.toNearestInt().reduced(7, 4), juce::Justification::bottomLeft, true);
 
-            // The handle on the right edge.
             if (w > 12)
             {
                 g.setColour(colour.withAlpha(0.8f));
@@ -215,19 +226,35 @@ void TimelineCanvas::modifyClips(int laneIndex, const std::function<void(ClipLis
     }
 }
 
-void TimelineCanvas::addClipAt(int laneIndex, int startBeat)
+void TimelineCanvas::addClipAt(int laneIndex, int startBeat, int pattern)
 {
     auto* lane = engine.getLane(laneIndex);
-    if (lane == nullptr)
+    if (lane == nullptr || lane->processor == nullptr)
+        return;
+
+    startBeat = juce::jlimit(0, timelineBeats - 1, startBeat);
+    auto list = *lane->getClips();
+
+    int maxLength = timelineBeats - startBeat;
+    for (const auto& c : list)
+    {
+        if (startBeat >= c.startBeat && startBeat < c.endBeat())
+            return;
+        if (c.startBeat > startBeat)
+            maxLength = juce::jmin(maxLength, c.startBeat - startBeat);
+    }
+
+    if (maxLength <= 0)
         return;
 
     Clip clip;
     clip.id = lane->nextClipId++;
-    clip.startBeat = juce::jlimit(0, timelineBeats - 16, startBeat);
-    clip.lengthBeats = 16;
-    clip.pattern = lane->processor->getCurrentPattern();
+    clip.startBeat = startBeat;
+    clip.lengthBeats = juce::jlimit(1, maxLength, juce::jmin(16, maxLength));
+    clip.pattern = (pattern >= 0 && pattern < FrankensteinAudioProcessor::patternCount)
+                       ? pattern
+                       : lane->processor->getCurrentPattern();
 
-    auto list = *lane->getClips();
     if (overlaps(list, clip, -1))
         return;
     list.push_back(clip);
@@ -248,6 +275,34 @@ void TimelineCanvas::deleteSelected()
         list.erase(std::remove_if(list.begin(), list.end(), [id](const Clip& c) { return c.id == id; }), list.end());
     });
     selectedClipId = -1;
+}
+
+void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
+{
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr || lane->processor == nullptr)
+        return;
+
+    juce::PopupMenu menu;
+    int addedCount = 0;
+    for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
+    {
+        if (!patternHasContent(*lane->processor, pattern))
+            continue;
+        menu.addItem(100 + pattern, "Place Clip " + patternText(pattern));
+        ++addedCount;
+    }
+
+    if (addedCount == 0)
+        menu.addItem(1, "No clips with pattern info", false);
+
+    juce::Component::SafePointer<TimelineCanvas> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, startBeat](int result)
+    {
+        if (safe == nullptr || result < 100)
+            return;
+        safe->addClipAt(laneIndex, startBeat, result - 100);
+    });
 }
 
 void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
@@ -332,6 +387,26 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
     if (hit.clipId < 0)
     {
         repaint();
+        if (event.mods.isPopupMenu())
+        {
+            const int snap = event.mods.isAltDown() ? 1 : beatsPerBar;
+            int startBeat = juce::jlimit(0, timelineBeats - 1,
+                                         static_cast<int>(std::floor(beatAtX(event.x) / snap)) * snap);
+            if (auto* lane = engine.getLane(hit.lane))
+            {
+                const auto clips = lane->getClips();
+                const auto insideAny = [&](int b)
+                {
+                    for (const auto& c : *clips)
+                        if (b >= c.startBeat && b < c.endBeat())
+                            return true;
+                    return false;
+                };
+                if (insideAny(startBeat))
+                    startBeat = juce::jlimit(0, timelineBeats - 1, static_cast<int>(std::floor(beatAtX(event.x))));
+            }
+            showPlaceClipMenu(hit.lane, startBeat);
+        }
         return;
     }
 
@@ -364,7 +439,6 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
     if (drag == Drag::none || event.mods.isPopupMenu())
         return;
 
-    // One bar is the grid; Alt gives single beats.
     const auto snap = event.mods.isAltDown() ? 1 : beatsPerBar;
     const auto beat = beatAtX(event.x);
 
@@ -421,7 +495,6 @@ void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
         return;
     }
 
-    // An empty place: a new clip, on the bar line before the click.
     const auto bar = static_cast<int>(std::floor(beatAtX(event.x) / beatsPerBar)) * beatsPerBar;
     addClipAt(hit.lane, bar);
 }
@@ -436,7 +509,6 @@ void TimelineCanvas::mouseWheelMove(const juce::MouseEvent& event, const juce::M
 
     if (event.mods.isCtrlDown() || event.mods.isCommandDown())
     {
-        // Zoom around the mouse.
         const auto beatUnderMouse = beatAtX(event.x);
         const auto screenOffset = event.x - viewport->getViewPositionX();
         pixelsPerBeat = juce::jlimit(2.0, 80.0, pixelsPerBeat * (delta > 0.0f ? 1.15 : 1.0 / 1.15));
