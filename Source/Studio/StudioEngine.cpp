@@ -399,6 +399,8 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             continue;
         const auto audible = !lane->mute.load() && (!anySolo || lane->solo.load());
         const auto channels = lane->buffer.getNumChannels();
+        const bool hasAnyClips = !clips->empty();
+        const bool trackerRun = lane->processor->isRunEnabled();
 
         int done = 0;
         while (done < count)
@@ -430,9 +432,12 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             lane->processor->setArrangerPattern(active != nullptr ? active->pattern : -1);
 
             auto& info = lane->playHead.info;
-            info.setIsPlaying(isPlaying && active != nullptr);
+            const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
+            info.setIsPlaying(lanePlaying);
             info.setBpm(bpm);
-            info.setPpqPosition(active != nullptr ? beat - static_cast<double>(active->startBeat) : 0.0);
+            info.setPpqPosition(active != nullptr
+                                    ? beat - static_cast<double>(active->startBeat)
+                                    : (lanePlaying ? beat : 0.0));
 
             juce::AudioBuffer<float> part(lane->buffer.getArrayOfWritePointers(), channels, done, segment);
             part.clear();
