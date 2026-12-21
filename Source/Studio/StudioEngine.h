@@ -130,6 +130,14 @@ public:
     bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
 
+    //  ---- Arranger Undo / Redo (message thread) ---------------------------------------------
+    void pushUndoSnapshot();
+    void clearUndoHistory();
+    bool canUndo() const { return !undoStack.empty(); }
+    bool canRedo() const { return !redoStack.empty(); }
+    bool undo();
+    bool redo();
+
     //  ---- Transport --------------------------------------------------------------------------
     void play();
     void stop();
@@ -212,6 +220,30 @@ private:
     juce::KnownPluginList knownPlugins;
     juce::AudioFormatManager audioFormatManager;
     juce::StringArray vst3Directories;
+
+    struct LaneSnapshot
+    {
+        LaneType type = LaneType::tracker;
+        juce::String name;
+        bool mute = false;
+        bool solo = false;
+        float gain = 1.0f;
+        float pan = 0.0f;
+        int nextClipId = 1;
+        ClipList clips;
+    };
+    struct UndoSnapshot
+    {
+        double tempo = 120.0;
+        float masterGain = 1.0f;
+        std::vector<LaneSnapshot> lanes;
+    };
+    static constexpr size_t maxUndoSteps = 40;
+    UndoSnapshot captureSnapshot() const;
+    void restoreSnapshot(const UndoSnapshot& snap);
+    std::vector<UndoSnapshot> undoStack;
+    std::vector<UndoSnapshot> redoStack;
+    bool restoringUndo = false;
 
     double sampleRate = 0.0;
     int maxChunk = 0;

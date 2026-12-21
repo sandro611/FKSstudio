@@ -364,7 +364,11 @@ public:
             mixer.refreshTheme();
             pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
             audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            scaleBox.addItem("AUTO", 1);
+            applyTopBarColours();
+            repaint();
+        };
+
+        scaleBox.addItem("AUTO", 1);
         scaleBox.addItem("65%", 2);
         scaleBox.addItem("75%", 3);
         scaleBox.addItem("85%", 4);
@@ -376,11 +380,13 @@ public:
         scaleBox.setSelectedId(1, juce::dontSendNotification);
         scaleBox.onChange = [this] { applyStudioScale(scaleBox.getSelectedId()); };
         addAndMakeVisible(scaleBox);
+        undoBtn.setTooltip("Undo last arranger action (Ctrl+Z)");
+        redoBtn.setTooltip("Redo arranger action (Ctrl+Y / Ctrl+Shift+Z)");
+        undoBtn.onClick = [this] { performUndo(); };
+        redoBtn.onClick = [this] { performRedo(); };
+        addAndMakeVisible(undoBtn);
+        addAndMakeVisible(redoBtn);
         applyStudioScale(1);
-
-        applyTopBarColours();
-            repaint();
-        };
 
         for (auto* c : std::initializer_list<juce::Component*> {
                  &arrangerBtn, &trackerBtn, &mixerBtn, &laneBox, &rewindBtn, &playBtn, &posLabel,
@@ -474,6 +480,10 @@ public:
         mixerBtn.setBounds(top.removeFromLeft(68));
         top.removeFromLeft(6);
         scaleBox.setBounds(top.removeFromLeft(70));
+        top.removeFromLeft(6);
+        undoBtn.setBounds(top.removeFromLeft(48));
+        top.removeFromLeft(3);
+        redoBtn.setBounds(top.removeFromLeft(48));
         top.removeFromLeft(8);
         laneBox.setBounds(top.removeFromLeft(110));
         top.removeFromLeft(14);
@@ -522,6 +532,11 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (key == juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+            return performUndo();
+        if (key == juce::KeyPress('y', juce::ModifierKeys::commandModifier, 0)
+            || key == juce::KeyPress('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+            return performRedo();
         if (key == juce::KeyPress::spaceKey)
         {
             if (engine.isPlaying()) engine.stop(); else engine.play();
@@ -531,6 +546,26 @@ public:
     }
 
 private:
+    bool performUndo()
+    {
+        if (!engine.undo())
+            return false;
+        arranger.repaint();
+        pianoRoll.repaint();
+        audioClipPanel.repaint();
+        return true;
+    }
+
+    bool performRedo()
+    {
+        if (!engine.redo())
+            return false;
+        arranger.repaint();
+        pianoRoll.repaint();
+        audioClipPanel.repaint();
+        return true;
+    }
+
     void timerCallback() override
     {
         const bool playing = engine.isPlaying();
@@ -542,6 +577,8 @@ private:
         const int beat = static_cast<int>(std::floor(totalBeats)) % studio::beatsPerBar + 1;
         posLabel.setText(juce::String(bar).paddedLeft('0', 3) + ":" + juce::String(beat), juce::dontSendNotification);
 
+        undoBtn.setEnabled(engine.canUndo());
+        redoBtn.setEnabled(engine.canRedo());
         if (!tempoSlider.isMouseButtonDown())
             tempoSlider.setValue(engine.getTempo(), juce::dontSendNotification);
     }
@@ -685,7 +722,7 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<juce::TextButton*> {
-                 &arrangerBtn, &trackerBtn, &mixerBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &audioBtn })
+                 &arrangerBtn, &trackerBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &audioBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
             b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
@@ -702,7 +739,9 @@ private:
         tempoSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
         tempoSlider.setColour(juce::Slider::textBoxBackgroundColourId, panelRaised);
         tempoSlider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
-        for (auto* box : { &laneBox, &themeBox })
+        pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        for (auto* box : { &laneBox, &themeBox, &scaleBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
             box->setColour(juce::ComboBox::textColourId, textColour);
@@ -729,6 +768,8 @@ private:
     juce::TextButton playBtn     { "PLAY" };
     juce::Label posLabel;
     juce::Slider tempoSlider;
+    juce::TextButton undoBtn     { "UNDO" };
+    juce::TextButton redoBtn     { "REDO" };
     juce::TextButton newBtn      { "NEW" };
     juce::TextButton openBtn     { "OPEN" };
     juce::TextButton saveBtn     { "SAVE" };

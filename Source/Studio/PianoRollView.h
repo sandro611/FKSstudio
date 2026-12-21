@@ -90,7 +90,11 @@ private:
     juce::Colour dimColour    { 0xff8b93a1 };
     juce::Colour lineColour   { 0xff2d323c };
 
+    void showInstrumentMenu();
+
     juce::Label titleLabel;
+    juce::TextButton instBtn { "INST: NONE" };
+    std::unique_ptr<juce::FileChooser> vstChooser;
     juce::Label snapLabel;
     juce::ComboBox snapBox;
     juce::Label velLabel;

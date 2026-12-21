@@ -419,6 +419,8 @@ void TimelineCanvas::modifyClips(int laneIndex, const std::function<void(ClipLis
 {
     if (auto* lane = engine.getLane(laneIndex))
     {
+        if (drag == Drag::none)
+            engine.pushUndoSnapshot();
         auto list = *lane->getClips();
         change(list);
         lane->setClips(std::move(list));
@@ -844,6 +846,7 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
         }
     }
 
+    engine.pushUndoSnapshot();
     drag = hit.onRightEdge ? Drag::resize : Drag::move;
     dragLane = hit.lane;
     dragClipId = hit.clipId;

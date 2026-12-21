@@ -95,6 +95,7 @@ void PianoRollView::Grid::deleteSelectedNote()
         return;
     const int toDelete = selectedNoteId;
     selectedNoteId = -1;
+    owner.engine.pushUndoSnapshot();
     owner.modifyTargetClip([toDelete](Clip& c)
     {
         c.midiNotes.erase(
@@ -127,12 +128,7 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
         const bool isBar = std::abs(std::fmod(b, static_cast<double>(beatsPerBar))) < 1.0e-5;
         if (isBar)
         {
-            g.setColour(owner.panelColour.withAlpha(0.72f));
-            g.fillRect(x, 0, w, getHeight());
-        }
-        else if (static_cast<int>(std::round(b)) % 2 == 0)
-        {
-            g.setColour(owner.panelColour.withAlpha(0.30f));
+            g.setColour(owner.panelColour.withAlpha(0.28f));
             g.fillRect(x, 0, w, getHeight());
         }
     }
@@ -303,6 +299,7 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
                 break;
             }
         }
+        owner.engine.pushUndoSnapshot();
         dragMode = onEdge ? DragMode::resize : DragMode::move;
         repaint();
         return;
@@ -318,6 +315,7 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
     if (len <= 0.0)
         return;
 
+    owner.engine.pushUndoSnapshot();
     int createdId = -1;
     owner.modifyTargetClip([&](Clip& c)
     {
@@ -403,6 +401,10 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     titleLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(titleLabel);
 
+    instBtn.setTooltip("Select, open, or remove VST3 instrument for this lane");
+    instBtn.onClick = [this] { showInstrumentMenu(); };
+    addAndMakeVisible(instBtn);
+
     snapLabel.setText("SNAP", juce::dontSendNotification);
     snapLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     addAndMakeVisible(snapLabel);
@@ -460,6 +462,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
 
     clearBtn.onClick = [this]
     {
+        engine.pushUndoSnapshot();
         grid.selectedNoteId = -1;
         modifyTargetClip([](Clip& c) { c.midiNotes.clear(); });
         grid.repaint();
@@ -524,12 +527,13 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     velSlider.setColour(juce::Slider::backgroundColourId, raisedColour);
     velSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
 
-    for (auto* b : { &clearBtn, &closeBtn })
+    for (auto* b : { &instBtn, &clearBtn, &closeBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, raisedColour);
         b->setColour(juce::TextButton::textColourOffId, textColour);
     }
 
+    instBtn.setColour(juce::TextButton::textColourOffId, accentColour);
     repaint();
     grid.repaint();
 }
@@ -550,6 +554,119 @@ void PianoRollView::refreshHeader()
                        + "  ·  Bar " + juce::String(bar)
                        + "  (" + juce::String(clip.lengthBeats) + " beats)",
                        juce::dontSendNotification);
+    if (lane->fxRack.getNumSlots() > 0)
+        instBtn.setButtonText("INST: " + lane->fxRack.getPluginName(0));
+    else
+        instBtn.setButtonText("INST: SELECT VST...");
+}
+
+void PianoRollView::showInstrumentMenu()
+{
+    auto* lane = engine.getLane(targetLane);
+    if (lane == nullptr)
+        return;
+
+    const bool hasPlugin = lane->fxRack.getNumSlots() > 0;
+    const auto types = engine.getKnownPlugins().getTypes();
+
+    juce::PopupMenu menu;
+    menu.addItem(1, "Open Instrument Editor", hasPlugin);
+    menu.addItem(2, "Remove Instrument", hasPlugin);
+    menu.addSeparator();
+    menu.addItem(3, "Browse .vst3 file...");
+    menu.addSeparator();
+
+    if (types.isEmpty())
+    {
+        menu.addItem(99, "(No VST3 scanned - open Preferences -> PLUGINS)", false);
+    }
+    else
+    {
+        bool addedAnyInst = false;
+        for (int i = 0; i < types.size(); ++i)
+        {
+            if (types[i].isInstrument)
+            {
+                menu.addItem(100 + i, types[i].name);
+                addedAnyInst = true;
+            }
+        }
+        if (addedAnyInst)
+            menu.addSeparator();
+        for (int i = 0; i < types.size(); ++i)
+        {
+            if (!types[i].isInstrument)
+                menu.addItem(100 + i, types[i].name + " (FX)");
+        }
+    }
+
+    juce::Component::SafePointer<PianoRollView> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(instBtn),
+                       [safe, types](int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+        auto* l = safe->engine.getLane(safe->targetLane);
+        if (l == nullptr)
+            return;
+
+        if (result == 1)
+        {
+            l->fxRack.openEditor(0);
+            return;
+        }
+        if (result == 2)
+        {
+            l->fxRack.removePlugin(0);
+            safe->refreshHeader();
+            return;
+        }
+        if (result == 3)
+        {
+            safe->vstChooser = std::make_unique<juce::FileChooser>(
+                "Select VST3 Instrument", juce::File(), "*.vst3");
+            safe->vstChooser->launchAsync(
+                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                    | juce::FileBrowserComponent::canSelectDirectories,
+                [safe](const juce::FileChooser& fc)
+            {
+                if (safe == nullptr) return;
+                const auto f = fc.getResult();
+                if (!f.exists()) return;
+                juce::String err;
+                if (safe->engine.addVst3File(f, err))
+                {
+                    const auto list = safe->engine.getKnownPlugins().getTypes();
+                    if (!list.isEmpty())
+                    {
+                        if (auto* ln = safe->engine.getLane(safe->targetLane))
+                        {
+                            if (ln->fxRack.getNumSlots() > 0)
+                                ln->fxRack.removePlugin(0);
+                            juce::String loadErr;
+                            if (safe->engine.addLaneEffect(safe->targetLane, list.getLast(), loadErr))
+                                ln->fxRack.openEditor(0);
+                        }
+                    }
+                    safe->refreshHeader();
+                }
+            });
+            return;
+        }
+        if (result >= 100)
+        {
+            const int idx = result - 100;
+            if (idx >= 0 && idx < types.size())
+            {
+                if (l->fxRack.getNumSlots() > 0)
+                    l->fxRack.removePlugin(0);
+                juce::String err;
+                if (safe->engine.addLaneEffect(safe->targetLane, types[idx], err))
+                    l->fxRack.openEditor(0);
+                safe->refreshHeader();
+            }
+        }
+    });
 }
 
 const Clip* PianoRollView::findClipCopy(Clip& outClip) const
@@ -621,6 +738,8 @@ void PianoRollView::resized()
     snapBox.setBounds(bar.removeFromRight(66));
     bar.removeFromRight(4);
     snapLabel.setBounds(bar.removeFromRight(36));
+    bar.removeFromRight(10);
+    instBtn.setBounds(bar.removeFromRight(175));
     bar.removeFromRight(8);
     titleLabel.setBounds(bar);
 

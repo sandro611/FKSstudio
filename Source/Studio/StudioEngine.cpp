@@ -348,6 +348,7 @@ void StudioEngine::prepareLane(Lane& lane) const
 
 Lane* StudioEngine::addLane(LaneType type)
 {
+    if (!restoringUndo) pushUndoSnapshot();
     Lane* added = nullptr;
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -470,6 +471,7 @@ bool StudioEngine::consolidateAudioLane(int laneIndex)
 
 void StudioEngine::removeLane(int index)
 {
+    if (!restoringUndo) pushUndoSnapshot();
     {
         const juce::ScopedLock scoped(lanesLock);
         if (index < 0 || index >= static_cast<int>(lanes.size()))
@@ -478,6 +480,109 @@ void StudioEngine::removeLane(int index)
     }
     if (onLanesChanged)
         onLanesChanged();
+}
+
+
+//  ---- Arranger Undo / Redo ---------------------------------------------------------------------
+
+StudioEngine::UndoSnapshot StudioEngine::captureSnapshot() const
+{
+    UndoSnapshot snap;
+    snap.tempo = getTempo();
+    snap.masterGain = masterGain.load();
+    const juce::ScopedLock scoped(lanesLock);
+    snap.lanes.reserve(lanes.size());
+    for (const auto& lane : lanes)
+    {
+        LaneSnapshot ls;
+        ls.type = lane->type;
+        ls.name = lane->name;
+        ls.mute = lane->mute.load();
+        ls.solo = lane->solo.load();
+        ls.gain = lane->gain.load();
+        ls.pan = lane->pan.load();
+        ls.nextClipId = lane->nextClipId;
+        ls.clips = *lane->getClips();
+        snap.lanes.push_back(std::move(ls));
+    }
+    return snap;
+}
+
+void StudioEngine::restoreSnapshot(const UndoSnapshot& snap)
+{
+    restoringUndo = true;
+    setTempo(snap.tempo);
+    setMasterGain(snap.masterGain);
+
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        // Adjust lane count if a lane was added/removed.
+        while (lanes.size() > snap.lanes.size())
+            lanes.pop_back();
+        while (lanes.size() < snap.lanes.size())
+        {
+            const auto& ls = snap.lanes[lanes.size()];
+            auto lane = std::make_unique<Lane>(ls.type);
+            prepareLane(*lane);
+            lanes.push_back(std::move(lane));
+        }
+
+        for (size_t i = 0; i < snap.lanes.size(); ++i)
+        {
+            const auto& ls = snap.lanes[i];
+            auto& lane = *lanes[i];
+            lane.type = ls.type;
+            lane.name = ls.name;
+            lane.mute.store(ls.mute);
+            lane.solo.store(ls.solo);
+            lane.gain.store(ls.gain);
+            lane.pan.store(ls.pan);
+            lane.nextClipId = ls.nextClipId;
+            lane.setClips(ls.clips);
+        }
+    }
+
+    restoringUndo = false;
+    if (onLanesChanged)
+        onLanesChanged();
+}
+
+void StudioEngine::pushUndoSnapshot()
+{
+    if (restoringUndo)
+        return;
+    undoStack.push_back(captureSnapshot());
+    if (undoStack.size() > maxUndoSteps)
+        undoStack.erase(undoStack.begin());
+    redoStack.clear();
+}
+
+void StudioEngine::clearUndoHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+}
+
+bool StudioEngine::undo()
+{
+    if (undoStack.empty())
+        return false;
+    redoStack.push_back(captureSnapshot());
+    auto snap = std::move(undoStack.back());
+    undoStack.pop_back();
+    restoreSnapshot(snap);
+    return true;
+}
+
+bool StudioEngine::redo()
+{
+    if (redoStack.empty())
+        return false;
+    undoStack.push_back(captureSnapshot());
+    auto snap = std::move(redoStack.back());
+    redoStack.pop_back();
+    restoreSnapshot(snap);
+    return true;
 }
 
 //  ---- Transport --------------------------------------------------------------------------------
@@ -1099,6 +1204,7 @@ bool StudioEngine::saveProject(const juce::File& file) const
 void StudioEngine::newProject()
 {
     stop();
+    clearUndoHistory();
     masterRack.clear();
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -1119,6 +1225,7 @@ bool StudioEngine::loadProject(const juce::File& file)
         return false;
 
     stop();
+    clearUndoHistory();
     {
         const juce::ScopedLock scoped(lanesLock);
         lanes.clear();
@@ -1134,7 +1241,9 @@ bool StudioEngine::loadProject(const juce::File& file)
             break;
 
         const auto laneType = static_cast<LaneType>(juce::jlimit(0, 3, element->getIntAttribute("type", 0)));
+        restoringUndo = true;
         auto* lane = addLane(laneType);
+        restoringUndo = false;
         if (lane == nullptr)
             break;
 

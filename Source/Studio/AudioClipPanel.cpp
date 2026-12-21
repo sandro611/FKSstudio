@@ -66,6 +66,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
         auto* lane = engine.getLane(targetLane);
         if (lane == nullptr)
             return;
+        engine.pushUndoSnapshot();
         ClipList list = *lane->getClips();
         for (size_t i = 0; i < list.size(); ++i)
         {
@@ -125,6 +126,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     consolidateBtn.setTooltip("Join / consolidate all clips on this audio lane");
     consolidateBtn.onClick = [this]
     {
+        engine.pushUndoSnapshot();
         if (engine.consolidateAudioLane(targetLane))
         {
             if (auto* lane = engine.getLane(targetLane))
@@ -145,6 +147,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
         auto* lane = engine.getLane(targetLane);
         if (lane == nullptr)
             return;
+        engine.pushUndoSnapshot();
         ClipList list = *lane->getClips();
         list.erase(std::remove_if(list.begin(), list.end(),
                                   [this](const Clip& c) { return c.id == targetClipId; }),
@@ -178,6 +181,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
         sl.setSliderStyle(juce::Slider::LinearHorizontal);
         sl.setTextBoxStyle(juce::Slider::TextBoxRight, false, 58, 18);
         sl.setTextValueSuffix(suffix);
+        sl.onDragStart = [this] { if (!updating) engine.pushUndoSnapshot(); };
         addAndMakeVisible(sl);
     };
 
@@ -210,6 +214,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     reverseBtn.onClick = [this]
     {
         if (updating) return;
+        engine.pushUndoSnapshot();
         const bool v = reverseBtn.getToggleState();
         modifyTargetClip([v](Clip& c) { c.reverse = v; });
         repaint();
@@ -219,6 +224,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     syncBtn.onClick = [this]
     {
         if (updating) return;
+        engine.pushUndoSnapshot();
         const bool v = syncBtn.getToggleState();
         modifyTargetClip([v](Clip& c) { c.syncToTempo = v; });
         repaint();
