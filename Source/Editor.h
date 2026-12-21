@@ -279,6 +279,8 @@ private:
     static void styleCombo(juce::ComboBox& combo);
     void refreshSampleControls();
     void refreshClipButtons();
+    void refreshClipIterations();
+    void showClipIterationMenu(int clip, int iter);
     void refreshCellSelection(int line, int track);
     void refreshSampleEditLabels();
     void commitSampleSettings();
@@ -337,6 +339,8 @@ private:
     juce::ToggleButton hostSyncButton { "HOST SYNC" };
     juce::ComboBox patternBox;
     std::array<juce::TextButton, FrankensteinAudioProcessor::patternCount> clipButtons;
+    std::array<std::array<juce::TextButton, FrankensteinAudioProcessor::iterationCount>,
+               FrankensteinAudioProcessor::patternCount> clipIterButtons;
     juce::ComboBox lengthBox;
     juce::ComboBox selectedTrackBox;
     juce::ComboBox sliceBox;
