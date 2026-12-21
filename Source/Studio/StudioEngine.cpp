@@ -4,15 +4,17 @@ namespace studio
 {
 //  ---- Lane -------------------------------------------------------------------------------------
 
-Lane::Lane()
+Lane::Lane(LaneType laneType) : type(laneType)
 {
-    processor = std::make_unique<FrankensteinAudioProcessor>();
-    processor->setPlayHead(&playHead);
     clips = std::make_shared<const ClipList>();
-
-    // The arranger is the host here: the lane follows its transport.
-    if (auto* sync = processor->parameters.getParameter("hostSync"))
-        sync->setValueNotifyingHost(1.0f);
+    if (type == LaneType::tracker)
+    {
+        processor = std::make_unique<FrankensteinAudioProcessor>();
+        processor->setPlayHead(&playHead);
+        // The arranger is the host here: the lane follows its transport.
+        if (auto* sync = processor->parameters.getParameter("hostSync"))
+            sync->setValueNotifyingHost(1.0f);
+    }
 }
 
 std::shared_ptr<const ClipList> Lane::getClips() const
@@ -33,6 +35,7 @@ void Lane::setClips(ClipList list)
 
 StudioEngine::StudioEngine()
 {
+    audioFormatManager.registerBasicFormats();
     pluginFormatManager.addDefaultFormats();
     loadKnownPlugins();
     loadSettings();
@@ -88,6 +91,22 @@ void StudioEngine::saveKnownPlugins() const
     }
 }
 
+void StudioEngine::addVst3Directory(const juce::String& path)
+{
+    if (path.isEmpty() || vst3Directories.contains(path))
+        return;
+    vst3Directories.add(path);
+    saveSettings();
+}
+
+void StudioEngine::removeVst3Directory(int index)
+{
+    if (index < 0 || index >= vst3Directories.size())
+        return;
+    vst3Directories.remove(index);
+    saveSettings();
+}
+
 int StudioEngine::scanDefaultVst3Plugins()
 {
     int found = 0;
@@ -97,7 +116,10 @@ int StudioEngine::scanDefaultVst3Plugins()
         if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
             continue;
 
-        const auto searchPaths = format->getDefaultLocationsToSearch();
+        auto searchPaths = format->getDefaultLocationsToSearch();
+        for (const auto& custom : vst3Directories)
+            searchPaths.addIfNotAlreadyThere(juce::File(custom));
+
         juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, juce::File());
         juce::String pluginName;
         while (scanner.scanNextFile(true, pluginName))
@@ -172,6 +194,13 @@ void StudioEngine::loadSettings()
     {
         setClockInput(xml->getStringAttribute("clockIn"));
         setClockOutput(xml->getStringAttribute("clockOut"));
+        vst3Directories.clear();
+        for (auto* dirXml : xml->getChildWithTagNameIterator("VST3DIR"))
+        {
+            const auto path = dirXml->getStringAttribute("path");
+            if (path.isNotEmpty() && !vst3Directories.contains(path))
+                vst3Directories.add(path);
+        }
     }
 }
 
@@ -185,6 +214,8 @@ void StudioEngine::saveSettings() const
         root.addChildElement(audio.release());
     root.setAttribute("clockIn", clockInId);
     root.setAttribute("clockOut", clockOutId);
+    for (const auto& dir : vst3Directories)
+        root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
     const auto file = settingsFile();
     file.getParentDirectory().createDirectory();
@@ -216,21 +247,27 @@ void StudioEngine::prepareLane(Lane& lane) const
 {
     if (sampleRate <= 0.0)
         return;
-    lane.processor->setRateAndBufferSizeDetails(sampleRate, maxChunk);
-    lane.processor->prepareToPlay(sampleRate, maxChunk);
+    int ch = 2;
+    if (lane.processor != nullptr)
+    {
+        lane.processor->setRateAndBufferSizeDetails(sampleRate, maxChunk);
+        lane.processor->prepareToPlay(sampleRate, maxChunk);
+        ch = juce::jmax(2, lane.processor->getTotalNumOutputChannels());
+    }
     lane.fxRack.prepare(sampleRate, maxChunk);
-    lane.buffer.setSize(juce::jmax(2, lane.processor->getTotalNumOutputChannels()), maxChunk, false, true, false);
+    lane.buffer.setSize(ch, maxChunk, false, true, false);
 }
 
-Lane* StudioEngine::addLane()
+Lane* StudioEngine::addLane(LaneType type)
 {
     Lane* added = nullptr;
     {
         const juce::ScopedLock scoped(lanesLock);
         if (static_cast<int>(lanes.size()) >= maxLanes)
             return nullptr;
-        auto lane = std::make_unique<Lane>();
-        lane->name = "LANE " + juce::String(lanes.size() + 1);
+        auto lane = std::make_unique<Lane>(type);
+        const char* prefix = type == LaneType::audio ? "AUDIO " : (type == LaneType::midi ? "MIDI " : "LANE ");
+        lane->name = juce::String(prefix) + juce::String(lanes.size() + 1);
         prepareLane(*lane);
         added = lane.get();
         lanes.push_back(std::move(lane));
@@ -238,6 +275,109 @@ Lane* StudioEngine::addLane()
     if (onLanesChanged)
         onLanesChanged();
     return added;
+}
+
+bool StudioEngine::loadAudioClip(int laneIndex, int startBeat, const juce::File& file)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || lane->type != LaneType::audio || !file.existsAsFile())
+        return false;
+
+    std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return false;
+
+    const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+    const int numSamples = static_cast<int>(juce::jmin<juce::int64>(reader->lengthInSamples, 48000 * 60 * 10));
+    auto buf = std::make_shared<juce::AudioBuffer<float>>(numCh, numSamples);
+    reader->read(buf.get(), 0, numSamples, 0, true, numCh > 1);
+
+    const double seconds = static_cast<double>(numSamples) / juce::jmax(1.0, reader->sampleRate);
+    const double beats = seconds * getTempo() / 60.0;
+
+    Clip clip;
+    clip.id = lane->nextClipId++;
+    clip.startBeat = juce::jlimit(0, timelineBeats - 1, startBeat);
+    clip.lengthBeats = juce::jlimit(1, timelineBeats - clip.startBeat, juce::roundToInt(std::ceil(beats)));
+    clip.audioFile = file;
+    clip.audioSampleRate = reader->sampleRate;
+    clip.audioData = buf;
+
+    auto list = *lane->getClips();
+    list.push_back(std::move(clip));
+    lane->setClips(std::move(list));
+    return true;
+}
+
+bool StudioEngine::consolidateAudioLane(int laneIndex)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || lane->type != LaneType::audio)
+        return false;
+
+    const auto clips = lane->getClips();
+    if (clips == nullptr || clips->size() < 2)
+        return false;
+
+    int minBeat = timelineBeats;
+    int maxBeat = 0;
+    for (const auto& c : *clips)
+    {
+        minBeat = juce::jmin(minBeat, c.startBeat);
+        maxBeat = juce::jmax(maxBeat, c.endBeat());
+    }
+    if (maxBeat <= minBeat)
+        return false;
+
+    const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+    const double bpm = getTempo();
+    const double secPerBeat = 60.0 / juce::jmax(1.0, bpm);
+    const int totalSamples = juce::jlimit(1, static_cast<int>(sr * 60.0 * 10.0),
+                                          static_cast<int>(std::ceil((maxBeat - minBeat) * secPerBeat * sr)));
+
+    auto merged = std::make_shared<juce::AudioBuffer<float>>(2, totalSamples);
+    merged->clear();
+
+    for (const auto& c : *clips)
+    {
+        if (c.audioData == nullptr || c.audioData->getNumSamples() <= 0)
+            continue;
+        const int srcLen = c.audioData->getNumSamples();
+        const int srcCh = c.audioData->getNumChannels();
+        const int dstStart = static_cast<int>((c.startBeat - minBeat) * secPerBeat * sr);
+        const int dstLen = static_cast<int>(c.lengthBeats * secPerBeat * sr);
+        const double rateRatio = (c.audioSampleRate / sr) / juce::jmax(0.1f, c.stretchRatio);
+        const double offsetSamples = c.audioOffsetSeconds * c.audioSampleRate;
+
+        for (int i = 0; i < dstLen; ++i)
+        {
+            const int dstIdx = dstStart + i;
+            if (dstIdx < 0 || dstIdx >= totalSamples)
+                continue;
+            double srcPos = offsetSamples + i * rateRatio;
+            if (c.reverse)
+                srcPos = (srcLen - 1) - srcPos;
+            const int s0 = static_cast<int>(std::floor(srcPos));
+            if (s0 < 0 || s0 >= srcLen)
+                continue;
+            const float vL = c.audioData->getSample(0, s0) * c.gain;
+            const float vR = c.audioData->getSample(srcCh > 1 ? 1 : 0, s0) * c.gain;
+            merged->addSample(0, dstIdx, vL);
+            merged->addSample(1, dstIdx, vR);
+        }
+    }
+
+    Clip joined;
+    joined.id = lane->nextClipId++;
+    joined.startBeat = minBeat;
+    joined.lengthBeats = maxBeat - minBeat;
+    joined.audioSampleRate = sr;
+    joined.audioData = merged;
+
+    ClipList next;
+    next.push_back(std::move(joined));
+    lane->setClips(std::move(next));
+    return true;
 }
 
 void StudioEngine::removeLane(int index)
@@ -264,7 +404,8 @@ void StudioEngine::play()
         if (sampleRate <= 0.0 || maxChunk <= 0 || lanes.empty())
             return;
         for (const auto& lane : lanes)
-            if (lane == nullptr || lane->processor == nullptr ||
+            if (lane == nullptr ||
+                (lane->type == LaneType::tracker && lane->processor == nullptr) ||
                 lane->buffer.getNumChannels() < 2 || lane->buffer.getNumSamples() < maxChunk)
                 return;
     }
@@ -417,7 +558,7 @@ void StudioEngine::audioDeviceStopped()
     for (auto& lane : lanes)
     {
         lane->fxRack.release();
-        lane->processor->releaseResources();
+        if (lane->processor != nullptr) lane->processor->releaseResources();
     }
     sampleRate = 0.0;
 }
@@ -544,13 +685,100 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
     for (auto& lane : lanes)
     {
-        if (lane == nullptr || lane->processor == nullptr)
+        if (lane == nullptr)
             continue;
         const auto clips = lane->getClips();
         if (clips == nullptr)
             continue;
+
         const auto audible = !lane->mute.load() && (!anySolo || lane->solo.load());
         const auto channels = lane->buffer.getNumChannels();
+
+        if (lane->type == LaneType::audio)
+        {
+            juce::AudioBuffer<float> part(lane->buffer.getArrayOfWritePointers(), channels, 0, count);
+            part.clear();
+
+            if (isPlaying)
+            {
+                const double secPerBeat = 60.0 / juce::jmax(1.0, bpm);
+                for (const auto& c : *clips)
+                {
+                    if (c.audioData == nullptr || c.audioData->getNumSamples() <= 0)
+                        continue;
+                    const int srcLen = c.audioData->getNumSamples();
+                    const int srcCh = c.audioData->getNumChannels();
+                    const double clipStart = static_cast<double>(c.startBeat);
+                    const double clipEnd = static_cast<double>(c.endBeat());
+                    const double clipLenSec = static_cast<double>(c.lengthBeats) * secPerBeat;
+                    const double srcDurSec = static_cast<double>(srcLen) / juce::jmax(1.0, c.audioSampleRate);
+                    const double ratio = c.syncToTempo && clipLenSec > 0.001
+                                           ? (srcDurSec / clipLenSec)
+                                           : (1.0 / juce::jmax(0.1f, c.stretchRatio));
+                    const double srcRateRatio = (c.audioSampleRate / sampleRate) * ratio;
+
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const double b = startBeat + beatsPerSample * i;
+                        if (b < clipStart - 1.0e-9 || b >= clipEnd - 1.0e-9)
+                            continue;
+                        const double relSec = (b - clipStart) * secPerBeat;
+                        double srcPos = (c.audioOffsetSeconds + relSec * ratio) * c.audioSampleRate;
+                        if (c.reverse)
+                            srcPos = static_cast<double>(srcLen - 1) - srcPos;
+                        const int s0 = static_cast<int>(std::floor(srcPos));
+                        if (s0 >= 0 && s0 < srcLen)
+                        {
+                            const int s1 = juce::jmin(srcLen - 1, s0 + 1);
+                            const float frac = static_cast<float>(srcPos - static_cast<double>(s0));
+                            const float l0 = c.audioData->getSample(0, s0);
+                            const float l1 = c.audioData->getSample(0, s1);
+                            const float r0 = c.audioData->getSample(srcCh > 1 ? 1 : 0, s0);
+                            const float r1 = c.audioData->getSample(srcCh > 1 ? 1 : 0, s1);
+                            part.addSample(0, i, (l0 + (l1 - l0) * frac) * c.gain);
+                            if (channels > 1)
+                                part.addSample(1, i, (r0 + (r1 - r0) * frac) * c.gain);
+                        }
+                    }
+                    juce::ignoreUnused(srcRateRatio);
+                }
+            }
+
+            lane->fxRack.process(part);
+            if (audible)
+            {
+                const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
+                const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
+                const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+                const float gainL = g * std::cos(angle) * juce::MathConstants<float>::sqrt2;
+                const float gainR = g * std::sin(angle) * juce::MathConstants<float>::sqrt2;
+                const float magL = part.getMagnitude(0, 0, count) * gainL;
+                const float magR = part.getMagnitude(channels > 1 ? 1 : 0, 0, count) * gainR;
+                float prevL = lane->peakL.load();
+                while (magL > prevL && !lane->peakL.compare_exchange_weak(prevL, magL)) {}
+                float prevR = lane->peakR.load();
+                while (magR > prevR && !lane->peakR.compare_exchange_weak(prevR, magR)) {}
+                if (numOut >= 2)
+                {
+                    juce::FloatVectorOperations::addWithMultiply(out[0] + offset, part.getReadPointer(0), gainL, count);
+                    juce::FloatVectorOperations::addWithMultiply(out[1] + offset, part.getReadPointer(channels > 1 ? 1 : 0), gainR, count);
+                }
+                else if (numOut == 1)
+                {
+                    juce::FloatVectorOperations::addWithMultiply(out[0] + offset, part.getReadPointer(0), gainL * 0.5f, count);
+                    juce::FloatVectorOperations::addWithMultiply(out[0] + offset, part.getReadPointer(channels > 1 ? 1 : 0), gainR * 0.5f, count);
+                }
+            }
+            continue;
+        }
+
+        if (lane->type == LaneType::midi || lane->processor == nullptr)
+        {
+            juce::AudioBuffer<float> part(lane->buffer.getArrayOfWritePointers(), channels, 0, count);
+            part.clear();
+            lane->fxRack.process(part);
+            continue;
+        }
         const bool hasAnyClips = !clips->empty();
         const bool trackerRun = lane->processor->isRunEnabled();
 
@@ -660,6 +888,7 @@ bool StudioEngine::saveProject(const juce::File& file) const
         for (const auto& lane : lanes)
         {
             auto* element = root.createNewChildElement("LANE");
+            element->setAttribute("type", static_cast<int>(lane->type));
             element->setAttribute("name", lane->name);
             element->setAttribute("mute", lane->mute.load());
             element->setAttribute("solo", lane->solo.load());
@@ -672,13 +901,23 @@ bool StudioEngine::saveProject(const juce::File& file) const
                 c->setAttribute("start", clip.startBeat);
                 c->setAttribute("length", clip.lengthBeats);
                 c->setAttribute("pattern", clip.pattern);
+                if (clip.audioFile.existsAsFile())
+                    c->setAttribute("audioFile", clip.audioFile.getFullPathName());
+                c->setAttribute("audioOffset", clip.audioOffsetSeconds);
+                c->setAttribute("clipGain", clip.gain);
+                c->setAttribute("reverse", clip.reverse);
+                c->setAttribute("stretch", clip.stretchRatio);
+                c->setAttribute("sync", clip.syncToTempo);
                 for (int it = 0; it < Clip::iterationCount; ++it)
                     c->setAttribute("iter" + juce::String(it), clip.iterations[static_cast<size_t>(it)]);
             }
 
-            juce::MemoryBlock state;
-            lane->processor->getStateInformation(state);
-            element->createNewChildElement("STATE")->addTextElement(state.toBase64Encoding());
+            if (lane->processor != nullptr)
+            {
+                juce::MemoryBlock state;
+                lane->processor->getStateInformation(state);
+                element->createNewChildElement("STATE")->addTextElement(state.toBase64Encoding());
+            }
             lane->fxRack.saveToXml(*element);
         }
     }
@@ -724,7 +963,8 @@ bool StudioEngine::loadProject(const juce::File& file)
         if (getNumLanes() >= maxLanes)
             break;
 
-        auto* lane = addLane();
+        const auto laneType = static_cast<LaneType>(juce::jlimit(0, 2, element->getIntAttribute("type", 0)));
+        auto* lane = addLane(laneType);
         if (lane == nullptr)
             break;
 
@@ -748,20 +988,46 @@ bool StudioEngine::loadProject(const juce::File& file)
                 clip.iterations[static_cast<size_t>(it)] =
                     (val >= 0 && val < FrankensteinAudioProcessor::patternCount) ? val : -1;
             }
+            clip.audioOffsetSeconds = c->getDoubleAttribute("audioOffset", 0.0);
+            clip.gain = juce::jlimit(0.0f, 4.0f, static_cast<float>(c->getDoubleAttribute("clipGain", 1.0)));
+            clip.reverse = c->getBoolAttribute("reverse", false);
+            clip.stretchRatio = juce::jlimit(0.25f, 4.0f, static_cast<float>(c->getDoubleAttribute("stretch", 1.0)));
+            clip.syncToTempo = c->getBoolAttribute("sync", false);
+            const auto audioPath = c->getStringAttribute("audioFile");
+            if (audioPath.isNotEmpty())
+            {
+                juce::File af(audioPath);
+                if (af.existsAsFile())
+                {
+                    std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(af));
+                    if (reader != nullptr && reader->lengthInSamples > 0)
+                    {
+                        const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+                        const int numSamples = static_cast<int>(juce::jmin<juce::int64>(reader->lengthInSamples, 48000 * 60 * 10));
+                        auto buf = std::make_shared<juce::AudioBuffer<float>>(numCh, numSamples);
+                        reader->read(buf.get(), 0, numSamples, 0, true, numCh > 1);
+                        clip.audioFile = af;
+                        clip.audioSampleRate = reader->sampleRate;
+                        clip.audioData = buf;
+                    }
+                }
+            }
             list.push_back(clip);
         }
         lane->setClips(std::move(list));
 
-        if (auto* state = element->getChildByName("STATE"))
+        if (lane->processor != nullptr)
         {
-            juce::MemoryBlock block;
-            if (block.fromBase64Encoding(state->getAllSubText()) && block.getSize() > 0)
-                lane->processor->setStateInformation(block.getData(), static_cast<int>(block.getSize()));
+            if (auto* state = element->getChildByName("STATE"))
+            {
+                juce::MemoryBlock block;
+                if (block.fromBase64Encoding(state->getAllSubText()) && block.getSize() > 0)
+                    lane->processor->setStateInformation(block.getData(), static_cast<int>(block.getSize()));
+            }
+            // The arranger is the host: keep the lane following it, whatever the saved state says.
+            if (auto* sync = lane->processor->parameters.getParameter("hostSync"))
+                sync->setValueNotifyingHost(1.0f);
         }
-
-        // The arranger is the host: keep the lane following it, whatever the saved state says.
-        if (auto* sync = lane->processor->parameters.getParameter("hostSync"))
-            sync->setValueNotifyingHost(1.0f);
 
         lane->fxRack.loadFromXml(*element, pluginFormatManager, sampleRate, maxChunk);
     }

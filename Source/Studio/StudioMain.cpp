@@ -8,15 +8,51 @@
 
 namespace
 {
-class AudioMidiSettingsPanel final : public juce::Component
+class StringListModel final : public juce::ListBoxModel
 {
 public:
-    explicit AudioMidiSettingsPanel(studio::StudioEngine& engineToUse)
-        : engine(engineToUse),
-          selector(engine.deviceManager, 0, 0, 2, 2, false, false, true, false)
+    explicit StringListModel(std::function<const juce::StringArray&()> getter) : getItems(std::move(getter)) {}
+    int getNumRows() override { return getItems().size(); }
+    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override
+    {
+        if (selected)
+        {
+            g.setColour(accent.withAlpha(0.25f));
+            g.fillRect(0, 0, width, height);
+        }
+        const auto& items = getItems();
+        if (row >= 0 && row < items.size())
+        {
+            g.setColour(selected ? accent : textColour);
+            g.setFont(juce::Font(juce::FontOptions(12.0f)));
+            g.drawText(items[row], 8, 0, width - 16, height, juce::Justification::centredLeft, true);
+        }
+    }
+
+private:
+    std::function<const juce::StringArray&()> getItems;
+};
+
+class AudioPrefsTab final : public juce::Component
+{
+public:
+    explicit AudioPrefsTab(studio::StudioEngine& engineToUse)
+        : selector(engineToUse.deviceManager, 0, 0, 2, 2, false, false, true, false)
     {
         addAndMakeVisible(selector);
+    }
+    void paint(juce::Graphics& g) override { g.fillAll(panel); }
+    void resized() override { selector.setBounds(getLocalBounds().reduced(12)); }
 
+private:
+    juce::AudioDeviceSelectorComponent selector;
+};
+
+class MidiPrefsTab final : public juce::Component
+{
+public:
+    explicit MidiPrefsTab(studio::StudioEngine& engineToUse) : engine(engineToUse)
+    {
         clockInLabel.setText("MIDI CLOCK IN", juce::dontSendNotification);
         clockInLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
         clockInLabel.setColour(juce::Label::textColourId, textColour);
@@ -26,6 +62,13 @@ public:
         clockOutLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
         clockOutLabel.setColour(juce::Label::textColourId, textColour);
         addAndMakeVisible(clockOutLabel);
+
+        hintLabel.setText("Select a MIDI Clock In device to slave tempo and transport to external hardware/software. "
+                          "Select a MIDI Clock Out device to send 24 PPQN clock, Start, Continue, and Stop.",
+                          juce::dontSendNotification);
+        hintLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
+        hintLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(hintLabel);
 
         clockInBox.addItem("None (internal tempo)", 1);
         const auto inputs = juce::MidiInput::getAvailableDevices();
@@ -60,34 +103,181 @@ public:
             engine.setClockOutput(id >= 2 ? outputs[id - 2].identifier : juce::String());
         };
         addAndMakeVisible(clockOutBox);
-
-        setSize(520, 480);
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(panel); }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(12);
-        auto midiRow = area.removeFromBottom(52);
-        area.removeFromBottom(8);
-        selector.setBounds(area);
-
-        auto left = midiRow.removeFromLeft(midiRow.getWidth() / 2 - 6);
-        midiRow.removeFromLeft(12);
-        auto right = midiRow;
-
-        clockInLabel.setBounds(left.removeFromTop(18));
-        clockInBox.setBounds(left);
-        clockOutLabel.setBounds(right.removeFromTop(18));
-        clockOutBox.setBounds(right);
+        auto area = getLocalBounds().reduced(18);
+        clockInLabel.setBounds(area.removeFromTop(18));
+        clockInBox.setBounds(area.removeFromTop(28));
+        area.removeFromTop(16);
+        clockOutLabel.setBounds(area.removeFromTop(18));
+        clockOutBox.setBounds(area.removeFromTop(28));
+        area.removeFromTop(18);
+        hintLabel.setBounds(area.removeFromTop(48));
     }
 
 private:
     studio::StudioEngine& engine;
-    juce::AudioDeviceSelectorComponent selector;
-    juce::Label clockInLabel, clockOutLabel;
+    juce::Label clockInLabel, clockOutLabel, hintLabel;
     juce::ComboBox clockInBox, clockOutBox;
+};
+
+class PluginsPrefsTab final : public juce::Component
+{
+public:
+    explicit PluginsPrefsTab(studio::StudioEngine& engineToUse)
+        : engine(engineToUse),
+          dirModel([this]() -> const juce::StringArray& { return dirs; }),
+          pluginModel([this]() -> const juce::StringArray& { return pluginNames; })
+    {
+        dirsLabel.setText("VST3 PLUGIN DIRECTORIES (plus OS default folders)", juce::dontSendNotification);
+        dirsLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        dirsLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(dirsLabel);
+
+        dirList.setModel(&dirModel);
+        dirList.setColour(juce::ListBox::backgroundColourId, background);
+        addAndMakeVisible(dirList);
+
+        addBtn.onClick = [this] { chooseDirectory(); };
+        removeBtn.onClick = [this]
+        {
+            const int row = dirList.getSelectedRow();
+            if (row >= 0)
+            {
+                engine.removeVst3Directory(row);
+                refresh();
+            }
+        };
+        scanBtn.onClick = [this]
+        {
+            const int count = engine.scanDefaultVst3Plugins();
+            refresh();
+            statusLabel.setText("Scanned " + juce::String(count) + " file(s). "
+                                + juce::String(pluginNames.size()) + " known VST3 plugin(s).",
+                                juce::dontSendNotification);
+        };
+        for (auto* b : { &addBtn, &removeBtn, &scanBtn })
+        {
+            b->setColour(juce::TextButton::buttonColourId, panelRaised);
+            b->setColour(juce::TextButton::textColourOffId, textColour);
+            addAndMakeVisible(*b);
+        }
+        scanBtn.setColour(juce::TextButton::textColourOffId, accent);
+
+        pluginsLabel.setText("DISCOVERED VST3 PLUGINS", juce::dontSendNotification);
+        pluginsLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        pluginsLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(pluginsLabel);
+
+        pluginList.setModel(&pluginModel);
+        pluginList.setColour(juce::ListBox::backgroundColourId, background);
+        addAndMakeVisible(pluginList);
+
+        statusLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
+        statusLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(statusLabel);
+
+        refresh();
+    }
+
+    ~PluginsPrefsTab() override
+    {
+        dirList.setModel(nullptr);
+        pluginList.setModel(nullptr);
+    }
+
+    void paint(juce::Graphics& g) override { g.fillAll(panel); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(14);
+        dirsLabel.setBounds(area.removeFromTop(18));
+        area.removeFromTop(4);
+        dirList.setBounds(area.removeFromTop(120));
+        area.removeFromTop(8);
+
+        auto btnRow = area.removeFromTop(26);
+        addBtn.setBounds(btnRow.removeFromLeft(110));
+        btnRow.removeFromLeft(6);
+        removeBtn.setBounds(btnRow.removeFromLeft(120));
+        scanBtn.setBounds(btnRow.removeFromRight(140));
+
+        area.removeFromTop(12);
+        pluginsLabel.setBounds(area.removeFromTop(18));
+        area.removeFromTop(4);
+        statusLabel.setBounds(area.removeFromBottom(18));
+        area.removeFromBottom(4);
+        pluginList.setBounds(area);
+    }
+
+private:
+    void refresh()
+    {
+        dirs = engine.getVst3Directories();
+        dirList.updateContent();
+
+        pluginNames.clear();
+        for (const auto& desc : engine.getKnownPlugins().getTypes())
+            pluginNames.add(desc.name + "  —  " + desc.manufacturerName);
+        pluginList.updateContent();
+        statusLabel.setText(juce::String(pluginNames.size()) + " known VST3 plugin(s).", juce::dontSendNotification);
+    }
+
+    void chooseDirectory()
+    {
+        chooser = std::make_unique<juce::FileChooser>("Add VST3 Plugin Directory", juce::File());
+        juce::Component::SafePointer<PluginsPrefsTab> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                             [safe](const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+            const auto dir = fc.getResult();
+            if (dir.isDirectory())
+            {
+                safe->engine.addVst3Directory(dir.getFullPathName());
+                safe->refresh();
+            }
+        });
+    }
+
+    studio::StudioEngine& engine;
+    juce::StringArray dirs;
+    juce::StringArray pluginNames;
+    StringListModel dirModel;
+    StringListModel pluginModel;
+    juce::Label dirsLabel, pluginsLabel, statusLabel;
+    juce::ListBox dirList, pluginList;
+    juce::TextButton addBtn { "ADD FOLDER..." };
+    juce::TextButton removeBtn { "REMOVE" };
+    juce::TextButton scanBtn { "SCAN ALL FOLDERS" };
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+class PreferencesPanel final : public juce::Component
+{
+public:
+    explicit PreferencesPanel(studio::StudioEngine& engineToUse)
+        : tabs(juce::TabbedButtonBar::TabsAtTop)
+    {
+        tabs.setColour(juce::TabbedComponent::backgroundColourId, panel);
+        tabs.setColour(juce::TabbedComponent::outlineColourId, lineColour);
+        tabs.addTab("AUDIO", panelRaised, new AudioPrefsTab(engineToUse), true);
+        tabs.addTab("MIDI", panelRaised, new MidiPrefsTab(engineToUse), true);
+        tabs.addTab("PLUGINS", panelRaised, new PluginsPrefsTab(engineToUse), true);
+        addAndMakeVisible(tabs);
+        setSize(580, 500);
+    }
+
+    void paint(juce::Graphics& g) override { g.fillAll(panel); }
+    void resized() override { tabs.setBounds(getLocalBounds()); }
+
+private:
+    juce::TabbedComponent tabs;
 };
 
 class StudioMainComponent final : public juce::Component, private juce::Timer
@@ -373,8 +563,8 @@ private:
     void openAudioSettings()
     {
         juce::DialogWindow::LaunchOptions opts;
-        opts.content.setOwned(new AudioMidiSettingsPanel(engine));
-        opts.dialogTitle = "Audio & MIDI Settings";
+        opts.content.setOwned(new PreferencesPanel(engine));
+        opts.dialogTitle = "Preferences";
         opts.dialogBackgroundColour = panel;
         opts.escapeKeyTriggersCloseButton = true;
         opts.useNativeTitleBar = true;
@@ -426,7 +616,7 @@ private:
     juce::TextButton newBtn      { "NEW" };
     juce::TextButton openBtn     { "OPEN" };
     juce::TextButton saveBtn     { "SAVE" };
-    juce::TextButton audioBtn    { "AUDIO / MIDI" };
+    juce::TextButton audioBtn    { "PREFERENCES" };
     juce::ComboBox themeBox;
 
     int currentLane = 0;

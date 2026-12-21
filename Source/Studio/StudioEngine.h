@@ -19,7 +19,14 @@ constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
 
-//  A clip placed on a lane: pattern number 0..15 from the lane's clip launcher.
+enum class LaneType
+{
+    tracker = 0,
+    audio   = 1,
+    midi    = 2
+};
+
+//  A clip placed on a lane: pattern number 0..15 (tracker), audio file region (audio), or MIDI clip.
 struct Clip
 {
     static constexpr int iterationCount = 4;
@@ -39,6 +46,16 @@ struct Clip
         const int p = iterations[static_cast<size_t>(iter)];
         return p >= 0 ? p : pattern;
     }
+
+    // Audio clip properties (used on LaneType::audio).
+    juce::File audioFile;
+    double audioOffsetSeconds = 0.0;
+    double audioSampleRate = 44100.0;
+    float gain = 1.0f;
+    bool reverse = false;
+    float stretchRatio = 1.0f;
+    bool syncToTempo = false;
+    std::shared_ptr<const juce::AudioBuffer<float>> audioData;
 };
 
 using ClipList = std::vector<Clip>;
@@ -55,8 +72,9 @@ public:
 class Lane
 {
 public:
-    Lane();
+    explicit Lane(LaneType laneType = LaneType::tracker);
 
+    LaneType type = LaneType::tracker;
     juce::String name;
     std::unique_ptr<FrankensteinAudioProcessor> processor;
     LanePlayHead playHead;
@@ -92,7 +110,9 @@ public:
     //  ---- Lanes (message thread) ------------------------------------------------------------
     int getNumLanes() const;
     Lane* getLane(int index) const;
-    Lane* addLane();                       // nullptr when all 8 lanes are in use
+    Lane* addLane(LaneType type = LaneType::tracker); // nullptr when all 8 lanes are in use
+    bool loadAudioClip(int laneIndex, int startBeat, const juce::File& file);
+    bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
 
     //  ---- Transport --------------------------------------------------------------------------
@@ -114,6 +134,9 @@ public:
     PluginRack& getMasterRack() { return masterRack; }
     juce::AudioPluginFormatManager& getPluginFormatManager() { return pluginFormatManager; }
     juce::KnownPluginList& getKnownPlugins() { return knownPlugins; }
+    juce::StringArray getVst3Directories() const { return vst3Directories; }
+    void addVst3Directory(const juce::String& path);
+    void removeVst3Directory(int index);
     int scanDefaultVst3Plugins();
     bool addVst3File(const juce::File& file, juce::String& errorOut);
     bool addLaneEffect(int laneIndex, const juce::PluginDescription& desc, juce::String& errorOut);
@@ -172,6 +195,8 @@ private:
     juce::AudioBuffer<float> masterBuffer;
     juce::AudioPluginFormatManager pluginFormatManager;
     juce::KnownPluginList knownPlugins;
+    juce::AudioFormatManager audioFormatManager;
+    juce::StringArray vst3Directories;
 
     double sampleRate = 0.0;
     int maxChunk = 0;

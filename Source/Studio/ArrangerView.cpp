@@ -148,7 +148,42 @@ void TimelineCanvas::paint(juce::Graphics& g)
 
             g.setColour(colour);
             g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-            g.drawText("CLIP " + patternText(c.pattern), area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
+            juce::String title;
+            if (laneObject->type == LaneType::audio)
+            {
+                title = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : "AUDIO CLIP";
+                if (c.reverse) title += " [REV]";
+                if (c.syncToTempo) title += " [SYNC]";
+                else if (std::abs(c.stretchRatio - 1.0f) > 0.01f) title += " [" + juce::String(c.stretchRatio, 2) + "x]";
+                if (std::abs(c.gain - 1.0f) > 0.01f) title += " G:" + juce::String(c.gain, 2);
+            }
+            else if (laneObject->type == LaneType::midi)
+            {
+                title = "MIDI CLIP";
+            }
+            else
+            {
+                title = "CLIP " + patternText(c.pattern);
+            }
+            g.drawText(title, area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
+
+            if (laneObject->type == LaneType::audio && c.audioData != nullptr && c.audioData->getNumSamples() > 0)
+            {
+                const auto waveArea = area.reduced(4.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(11.0f);
+                const int total = c.audioData->getNumSamples();
+                const float midY = waveArea.getCentreY();
+                const float halfH = waveArea.getHeight() * 0.45f;
+                const int cols = juce::jmax(1, static_cast<int>(waveArea.getWidth()));
+                g.setColour(colour.withAlpha(0.85f));
+                for (int col = 0; col < cols; ++col)
+                {
+                    int sIdx = (col * total) / cols;
+                    if (c.reverse) sIdx = total - 1 - sIdx;
+                    const float smp = juce::jlimit(-1.0f, 1.0f, c.audioData->getSample(0, juce::jlimit(0, total - 1, sIdx)) * c.gain);
+                    const float wy = midY - smp * halfH;
+                    g.drawVerticalLine(static_cast<int>(waveArea.getX()) + col, juce::jmin(midY, wy), juce::jmax(midY, wy) + 1.0f);
+                }
+            }
 
             // Visual preview of the pattern as 8 rows of dots across the clip.
             const auto preview = area.reduced(6.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(12.0f);
@@ -233,7 +268,9 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 g.fillRect(juce::Rectangle<float>(area.getRight() - 4.0f, area.getY() + 8.0f, 2.0f, area.getHeight() - 16.0f));
             }
 
-            // 4 Clip Iteration squares underneath the clip rectangle.
+            // 4 Clip Iteration squares underneath tracker clip rectangles.
+            if (laneObject->type != LaneType::tracker)
+                continue;
             const double playBeat = engine.getPositionBeats();
             const bool isPlayingClip = engine.isPlaying()
                 && playBeat >= static_cast<double>(c.startBeat) - 1.0e-9
@@ -321,6 +358,7 @@ TimelineCanvas::Hit TimelineCanvas::hitTest(juce::Point<int> position) const
     {
         for (const auto& c : *lane->getClips())
         {
+            if (lane->type == LaneType::tracker)
             for (int iter = 0; iter < Clip::iterationCount; ++iter)
             {
                 if (iterationRectFor(hit.lane, c, iter).contains(pt))
@@ -413,10 +451,53 @@ void TimelineCanvas::deleteSelected()
     selectedClipId = -1;
 }
 
+void TimelineCanvas::chooseAudioFileForLane(int laneIndex, int startBeat)
+{
+    audioChooser = std::make_unique<juce::FileChooser>("Load Audio Clip", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
+    juce::Component::SafePointer<TimelineCanvas> safe(this);
+    audioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe, laneIndex, startBeat](const juce::FileChooser& fc)
+    {
+        if (safe == nullptr)
+            return;
+        const auto f = fc.getResult();
+        if (f.existsAsFile())
+        {
+            safe->engine.loadAudioClip(laneIndex, startBeat, f);
+            safe->repaint();
+        }
+    });
+}
+
 void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
 {
     auto* lane = engine.getLane(laneIndex);
-    if (lane == nullptr || lane->processor == nullptr)
+    if (lane == nullptr)
+        return;
+
+    if (lane->type == LaneType::audio)
+    {
+        chooseAudioFileForLane(laneIndex, startBeat);
+        return;
+    }
+
+    if (lane->type == LaneType::midi)
+    {
+        Clip clip;
+        clip.id = lane->nextClipId++;
+        clip.startBeat = startBeat;
+        clip.lengthBeats = 16;
+        auto list = *lane->getClips();
+        if (!overlaps(list, clip, -1))
+        {
+            list.push_back(clip);
+            lane->setClips(std::move(list));
+            repaint();
+        }
+        return;
+    }
+
+    if (lane->processor == nullptr)
         return;
 
     juce::PopupMenu menu;
@@ -441,11 +522,118 @@ void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
     });
 }
 
+void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
+{
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+
+    Clip currentClip;
+    bool found = false;
+    for (const auto& c : *lane->getClips())
+        if (c.id == clipId) { currentClip = c; found = true; break; }
+    if (!found)
+        return;
+
+    juce::PopupMenu gainMenu;
+    const float gains[] = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
+    for (int i = 0; i < 7; ++i)
+        gainMenu.addItem(200 + i, juce::String(gains[i], 2) + "x", true, std::abs(currentClip.gain - gains[i]) < 0.02f);
+
+    juce::PopupMenu stretchMenu;
+    const float stretches[] = { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
+    for (int i = 0; i < 6; ++i)
+        stretchMenu.addItem(300 + i, juce::String(stretches[i], 2) + "x", true, std::abs(currentClip.stretchRatio - stretches[i]) < 0.02f);
+
+    juce::PopupMenu menu;
+    menu.addItem(1, "Sync to Tempo", true, currentClip.syncToTempo);
+    menu.addItem(2, "Split (at playhead / center)");
+    menu.addItem(3, "Copy (to the right)");
+    menu.addItem(4, "Reverse", true, currentClip.reverse);
+    menu.addSubMenu("Gain", gainMenu);
+    menu.addSubMenu("Stretch", stretchMenu);
+    menu.addItem(5, "Join / Consolidate Lane");
+    menu.addSeparator();
+    menu.addItem(6, "Delete");
+
+    juce::Component::SafePointer<TimelineCanvas> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, clipId](int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+        if (result == 5)
+        {
+            safe->engine.consolidateAudioLane(laneIndex);
+            safe->repaint();
+            return;
+        }
+        const float gainsArr[] = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
+        const float stretchesArr[] = { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
+        safe->modifyClips(laneIndex, [safe, laneIndex, clipId, result, &gainsArr, &stretchesArr](ClipList& list)
+        {
+            auto it = std::find_if(list.begin(), list.end(), [clipId](const Clip& c) { return c.id == clipId; });
+            if (it == list.end())
+                return;
+            if (result == 1)
+                it->syncToTempo = !it->syncToTempo;
+            else if (result == 2)
+            {
+                if (it->lengthBeats < 2)
+                    return;
+                const double pb = safe->engine.getPositionBeats();
+                int splitBeat = (pb > it->startBeat + 0.5 && pb < it->endBeat() - 0.5)
+                                    ? juce::roundToInt(pb)
+                                    : (it->startBeat + it->lengthBeats / 2);
+                splitBeat = juce::jlimit(it->startBeat + 1, it->endBeat() - 1, splitBeat);
+                const int leftLen = splitBeat - it->startBeat;
+                const int rightLen = it->endBeat() - splitBeat;
+                const double secPerBeat = 60.0 / juce::jmax(1.0, safe->engine.getTempo());
+
+                Clip right = *it;
+                if (auto* laneObj = safe->engine.getLane(laneIndex))
+                    right.id = laneObj->nextClipId++;
+                right.startBeat = splitBeat;
+                right.lengthBeats = rightLen;
+                right.audioOffsetSeconds += leftLen * secPerBeat / juce::jmax(0.1f, it->stretchRatio);
+                it->lengthBeats = leftLen;
+                list.push_back(std::move(right));
+            }
+            else if (result == 3)
+            {
+                auto copy = *it;
+                copy.startBeat = it->endBeat();
+                if (copy.endBeat() <= timelineBeats && !overlaps(list, copy, -1))
+                {
+                    if (auto* laneObj = safe->engine.getLane(laneIndex))
+                        copy.id = laneObj->nextClipId++;
+                    list.push_back(std::move(copy));
+                }
+            }
+            else if (result == 4)
+                it->reverse = !it->reverse;
+            else if (result >= 200 && result < 207)
+                it->gain = gainsArr[result - 200];
+            else if (result >= 300 && result < 306)
+            {
+                it->syncToTempo = false;
+                it->stretchRatio = stretchesArr[result - 300];
+            }
+            else if (result == 6)
+                list.erase(it);
+        });
+    });
+}
+
 void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
 {
     auto* lane = engine.getLane(laneIndex);
     if (lane == nullptr)
         return;
+    if (lane->type == LaneType::audio)
+    {
+        showAudioClipMenu(laneIndex, clipId);
+        return;
+    }
 
     int current = 0;
     for (const auto& c : *lane->getClips())
@@ -741,7 +929,23 @@ LaneHeaders::LaneHeaders(StudioEngine& engineToUse) : engine(engineToUse)
     addButton.setColour(juce::TextButton::buttonColourId, panelRaised);
     addButton.setColour(juce::TextButton::textColourOffId, textColour);
     addButton.setTooltip("Add a tracker lane: a full FKStracker with 8 tracks and 16 clips (up to 8 lanes)");
-    addButton.onClick = [this] { engine.addLane(); };
+    addButton.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Tracker Lane (8 tracks, 16 clips)");
+        menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
+        menu.addItem(3, "MIDI Lane (VST3 / MIDI routing)");
+        juce::Component::SafePointer<LaneHeaders> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addButton),
+                           [safe](int result)
+        {
+            if (safe == nullptr || result == 0)
+                return;
+            if (result == 1) safe->engine.addLane(LaneType::tracker);
+            else if (result == 2) safe->engine.addLane(LaneType::audio);
+            else if (result == 3) safe->engine.addLane(LaneType::midi);
+        });
+    };
     addAndMakeVisible(addButton);
 }
 
@@ -795,10 +999,37 @@ void LaneHeaders::rebuild()
         };
         addAndMakeVisible(header->solo);
 
-        header->edit.setTooltip("Open this lane in the tracker");
+        if (lane->type == LaneType::audio)
+        {
+            header->edit.setButtonText("LOAD");
+            header->edit.setTooltip("Load an audio file onto this lane");
+            header->edit.onClick = [this, i]
+            {
+                audioChooser = std::make_unique<juce::FileChooser>("Load Audio Clip", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
+                juce::Component::SafePointer<LaneHeaders> safe(this);
+                audioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                          [safe, i](const juce::FileChooser& fc)
+                {
+                    if (safe == nullptr) return;
+                    const auto f = fc.getResult();
+                    if (f.existsAsFile())
+                        safe->engine.loadAudioClip(i, static_cast<int>(safe->engine.getPositionBeats()), f);
+                });
+            };
+        }
+        else if (lane->type == LaneType::midi)
+        {
+            header->edit.setButtonText("MIDI");
+            header->edit.setEnabled(false);
+        }
+        else
+        {
+            header->edit.setButtonText("EDIT");
+            header->edit.setTooltip("Open this lane in the tracker");
+            header->edit.onClick = [this, i] { if (onEditLane) onEditLane(i); };
+        }
         header->edit.setColour(juce::TextButton::buttonColourId, panelRaised);
         header->edit.setColour(juce::TextButton::textColourOffId, textColour);
-        header->edit.onClick = [this, i] { if (onEditLane) onEditLane(i); };
         addAndMakeVisible(header->edit);
 
         header->remove.setTooltip("Remove this lane");

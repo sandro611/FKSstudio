@@ -57,6 +57,8 @@ private:
     void showClipMenu(int laneIndex, int clipId);
     void showIterationMenu(int laneIndex, int clipId, int iterIndex);
     void showPlaceClipMenu(int laneIndex, int startBeat);
+    void showAudioClipMenu(int laneIndex, int clipId);
+    void chooseAudioFileForLane(int laneIndex, int startBeat);
     void addClipAt(int laneIndex, int startBeat, int pattern = -1);
     void deleteSelected();
 
@@ -77,6 +79,7 @@ private:
     int shownTheme = -1;
     juce::Colour shownAccent;
     int shownLaneCount = -1;
+    std::unique_ptr<juce::FileChooser> audioChooser;
 };
 
 //  The left column of lane headers, one per lane: name, mute, solo and remove.
@@ -101,7 +104,8 @@ private:
 
     StudioEngine& engine;
     std::vector<std::unique_ptr<Header>> headers;
-    juce::TextButton addButton { "+  ADD TRACKER LANE" };
+    juce::TextButton addButton { "+  ADD LANE" };
+    std::unique_ptr<juce::FileChooser> audioChooser;
 };
 
 //  Both together, with scrolling.
