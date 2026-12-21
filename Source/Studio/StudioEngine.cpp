@@ -989,6 +989,12 @@ void StudioEngine::setTempo(double bpm)
     tempo.store(juce::jlimit(20.0, 300.0, bpm));
 }
 
+void StudioEngine::setMasterMono(bool shouldBeMono)
+{
+    dirty.store(true);
+    masterMono.store(shouldBeMono);
+}
+
 void StudioEngine::setMasterGain(float linearGain)
 {
     dirty.store(true);
@@ -1206,6 +1212,16 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
         masterRack.process(masterSlice);
     }
 
+    if (masterMono.load() && numOut >= 2)
+    {
+        for (int s = 0; s < numSamples; ++s)
+        {
+            const float m = (out[0][s] + out[1][s]) * 0.5f;
+            out[0][s] = m;
+            out[1][s] = m;
+        }
+    }
+
     // Apply master gain and update master peak meters.
     const float mGain = juce::jlimit(0.0f, 2.0f, masterGain.load());
     if (mGain != 1.0f)
@@ -1390,6 +1406,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             lane->fxRack.process(part);
             if (audible)
             {
+                if (lane->mono.load() && channels > 1)
+                {
+                    float* pL = part.getWritePointer(0);
+                    float* pR = part.getWritePointer(1);
+                    for (int s = 0; s < count; ++s)
+                    {
+                        const float m = (pL[s] + pR[s]) * 0.5f;
+                        pL[s] = m;
+                        pR[s] = m;
+                    }
+                }
                 const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
                 const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
                 const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
@@ -1516,6 +1543,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
             if (audible)
             {
+                if (lane->mono.load() && channels > 1)
+                {
+                    float* pL = part.getWritePointer(0);
+                    float* pR = part.getWritePointer(1);
+                    for (int s = 0; s < count; ++s)
+                    {
+                        const float m = (pL[s] + pR[s]) * 0.5f;
+                        pL[s] = m;
+                        pR[s] = m;
+                    }
+                }
                 const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
                 const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
                 const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
@@ -1606,6 +1644,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
             if (audible)
             {
+                if (lane->mono.load() && channels > 1)
+                {
+                    float* pL = part.getWritePointer(0);
+                    float* pR = part.getWritePointer(1);
+                    for (int s = 0; s < count; ++s)
+                    {
+                        const float m = (pL[s] + pR[s]) * 0.5f;
+                        pL[s] = m;
+                        pR[s] = m;
+                    }
+                }
                 const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
                 const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
                 const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
@@ -1649,6 +1698,7 @@ bool StudioEngine::saveProject(const juce::File& file)
     root.setAttribute("version", 1);
     root.setAttribute("tempo", tempo.load());
     root.setAttribute("masterGain", masterGain.load());
+    root.setAttribute("masterMono", masterMono.load());
     root.setAttribute("loopEnabled", loopEnabled.load());
     root.setAttribute("loopStart", loopStartBeat.load());
     root.setAttribute("loopEnd", loopEndBeat.load());
@@ -1662,6 +1712,7 @@ bool StudioEngine::saveProject(const juce::File& file)
             element->setAttribute("name", lane->name);
             element->setAttribute("mute", lane->mute.load());
             element->setAttribute("solo", lane->solo.load());
+            element->setAttribute("mono", lane->mono.load());
             element->setAttribute("gain", lane->gain.load());
             element->setAttribute("pan", lane->pan.load());
             if (lane->midiInId.isNotEmpty())
@@ -1781,6 +1832,7 @@ bool StudioEngine::loadProject(const juce::File& file)
 
     setTempo(xml->getDoubleAttribute("tempo", 120.0));
     setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", 1.0)));
+    setMasterMono(xml->getBoolAttribute("masterMono", false));
     setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));
     setLoopRange(xml->getDoubleAttribute("loopStart", 0.0), xml->getDoubleAttribute("loopEnd", 16.0));
     setPositionBeats(0.0);
@@ -1800,6 +1852,7 @@ bool StudioEngine::loadProject(const juce::File& file)
         lane->name = element->getStringAttribute("name", lane->name);
         lane->mute.store(element->getBoolAttribute("mute"));
         lane->solo.store(element->getBoolAttribute("solo"));
+        lane->mono.store(element->getBoolAttribute("mono", false));
         lane->gain.store(juce::jlimit(0.0f, 2.0f, static_cast<float>(element->getDoubleAttribute("gain", 1.0))));
         lane->pan.store(juce::jlimit(-1.0f, 1.0f, static_cast<float>(element->getDoubleAttribute("pan", 0.0))));
         const int laneIdx = getNumLanes() - 1;
@@ -2023,6 +2076,15 @@ BakeResult StudioEngine::bakeArrangement(const BakeOptions& options, const juce:
             {
                 juce::AudioBuffer<float> slice(outPtrs, 2, count);
                 masterRack.process(slice);
+            }
+            if (masterMono.load())
+            {
+                for (int s = 0; s < count; ++s)
+                {
+                    const float m = (outPtrs[0][s] + outPtrs[1][s]) * 0.5f;
+                    outPtrs[0][s] = m;
+                    outPtrs[1][s] = m;
+                }
             }
 
             if (mGain != 1.0f)

@@ -53,6 +53,8 @@ private:
     {
         juce::TextButton bypassBtn { "B" };
         juce::TextButton nameBtn;
+        juce::TextButton upBtn { "^" };
+        juce::TextButton downBtn { "v" };
         juce::TextButton removeBtn { "x" };
     };
 
@@ -69,6 +71,7 @@ private:
     juce::Label gainLabel;
     LevelMeter meter;
     juce::Slider panKnob;
+    juce::TextButton monoBtn { "ST" };
     juce::TextButton muteBtn { "M" };
     juce::TextButton soloBtn { "S" };
 

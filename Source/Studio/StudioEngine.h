@@ -179,6 +179,7 @@ public:
     LanePlayHead playHead;
     std::atomic<bool> mute { false };
     std::atomic<bool> solo { false };
+    std::atomic<bool> mono { false };
     std::atomic<float> gain { 1.0f };        // linear (0.0 .. 2.0, approx -inf .. +6 dB)
     std::atomic<float> pan { 0.0f };         // -1.0 (left) .. 0.0 (centre) .. +1.0 (right)
     std::atomic<float> peakL { 0.0f };       // audio thread writes max; UI consumes via exchange(0)
@@ -283,6 +284,8 @@ public:
     //  ---- Mixer ------------------------------------------------------------------------------
     float getMasterGain() const { return masterGain.load(); }
     void setMasterGain(float linearGain);
+    bool isMasterMono() const { return masterMono.load(); }
+    void setMasterMono(bool shouldBeMono);
     float consumeMasterPeakL() { return masterPeakL.exchange(0.0f); }
     float consumeMasterPeakR() { return masterPeakR.exchange(0.0f); }
 
@@ -389,6 +392,7 @@ private:
     std::atomic<int> pendingMidiTransport { 0 };     // 1 start, 2 continue, 3 stop (to send)
     std::atomic<bool> followingClock { false };
     std::atomic<float> masterGain { 1.0f };
+    std::atomic<bool> masterMono { false };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
     PluginRack masterRack;

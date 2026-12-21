@@ -6,8 +6,8 @@ namespace studio
 {
 namespace
 {
-constexpr int stripWidth = 128;
-constexpr int masterStripWidth = 132;
+constexpr int stripWidth = 152;
+constexpr int masterStripWidth = 156;
 constexpr int slotRowHeight = 19;
 constexpr int slotRowGap = 2;
 
@@ -133,6 +133,19 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
 
     addAndMakeVisible(meter);
 
+    monoBtn.setClickingTogglesState(true);
+    monoBtn.setTooltip("Toggle Stereo (ST) / Mono (MO) mode");
+    monoBtn.onClick = [this]
+    {
+        const bool isMono = monoBtn.getToggleState();
+        monoBtn.setButtonText(isMono ? "MO" : "ST");
+        if (isMaster())
+            engine.setMasterMono(isMono);
+        else if (auto* lane = engine.getLane(laneIndex))
+            lane->mono.store(isMono);
+    };
+    addAndMakeVisible(monoBtn);
+
     if (!isMaster())
     {
         panKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -190,6 +203,9 @@ void ChannelStrip::syncFromEngine()
         nameLabel.setText("MASTER", juce::dontSendNotification);
         if (!fader.isMouseButtonDown())
             fader.setValue(engine.getMasterGain(), juce::dontSendNotification);
+        const bool mMono = engine.isMasterMono();
+        monoBtn.setToggleState(mMono, juce::dontSendNotification);
+        monoBtn.setButtonText(mMono ? "MO" : "ST");
         updateGainLabel();
         return;
     }
@@ -201,6 +217,9 @@ void ChannelStrip::syncFromEngine()
             fader.setValue(lane->gain.load(), juce::dontSendNotification);
         if (!panKnob.isMouseButtonDown())
             panKnob.setValue(lane->pan.load(), juce::dontSendNotification);
+        const bool lMono = lane->mono.load();
+        monoBtn.setToggleState(lMono, juce::dontSendNotification);
+        monoBtn.setButtonText(lMono ? "MO" : "ST");
         muteBtn.setToggleState(lane->mute.load(), juce::dontSendNotification);
         soloBtn.setToggleState(lane->solo.load(), juce::dontSendNotification);
         updateGainLabel();
@@ -266,6 +285,32 @@ void ChannelStrip::rebuildSlots()
                 r->openEditor(i);
         };
 
+        row->upBtn.setTooltip("Move effect up");
+        row->upBtn.setEnabled(i > 0);
+        row->upBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        row->upBtn.setColour(juce::TextButton::textColourOffId, i > 0 ? textColour : dimText.withAlpha(0.4f));
+        row->upBtn.onClick = [this, i]
+        {
+            if (auto* r = getRack())
+            {
+                r->movePlugin(i, i - 1);
+                rebuildSlots();
+            }
+        };
+
+        row->downBtn.setTooltip("Move effect down");
+        row->downBtn.setEnabled(i + 1 < count);
+        row->downBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        row->downBtn.setColour(juce::TextButton::textColourOffId, (i + 1 < count) ? textColour : dimText.withAlpha(0.4f));
+        row->downBtn.onClick = [this, i]
+        {
+            if (auto* r = getRack())
+            {
+                r->movePlugin(i, i + 1);
+                rebuildSlots();
+            }
+        };
+
         row->removeBtn.setTooltip("Remove effect");
         row->removeBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         row->removeBtn.setColour(juce::TextButton::textColourOffId, dimText);
@@ -279,12 +324,16 @@ void ChannelStrip::rebuildSlots()
         };
 
         const int y = i * (slotRowHeight + slotRowGap);
-        row->bypassBtn.setBounds(0, y, 18, slotRowHeight);
-        row->removeBtn.setBounds(contentW - 18, y, 18, slotRowHeight);
-        row->nameBtn.setBounds(19, y, contentW - 38, slotRowHeight);
+        row->bypassBtn.setBounds(0, y, 16, slotRowHeight);
+        row->removeBtn.setBounds(contentW - 15, y, 15, slotRowHeight);
+        row->downBtn.setBounds(contentW - 30, y, 14, slotRowHeight);
+        row->upBtn.setBounds(contentW - 45, y, 14, slotRowHeight);
+        row->nameBtn.setBounds(17, y, juce::jmax(20, contentW - 63), slotRowHeight);
 
         fxListContent.addAndMakeVisible(row->bypassBtn);
         fxListContent.addAndMakeVisible(row->nameBtn);
+        fxListContent.addAndMakeVisible(row->upBtn);
+        fxListContent.addAndMakeVisible(row->downBtn);
         fxListContent.addAndMakeVisible(row->removeBtn);
         slotRows.push_back(std::move(row));
     }
@@ -455,6 +504,11 @@ void ChannelStrip::refreshTheme()
     fader.setColour(juce::Slider::thumbColourId, textColour);
     fader.setColour(juce::Slider::backgroundColourId, background.darker(0.25f));
 
+    monoBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+    monoBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
+    monoBtn.setColour(juce::TextButton::textColourOffId, dimText);
+    monoBtn.setColour(juce::TextButton::textColourOnId, textColour);
+
     if (!isMaster())
     {
         panKnob.setColour(juce::Slider::rotarySliderFillColourId, accent);
@@ -504,23 +558,34 @@ void ChannelStrip::resized()
     area.removeFromTop(6);
 
     gainLabel.setBounds(area.removeFromBottom(14));
-    area.removeFromBottom(2);
+    area.removeFromBottom(3);
+
+    // Compact bottom row: M / S buttons (on lanes) and ST / MO mode toggle (on every channel).
+    if (!isMaster())
+    {
+        auto msRow = area.removeFromBottom(18);
+        const int halfW = (msRow.getWidth() - 4) / 2;
+        muteBtn.setBounds(msRow.removeFromLeft(halfW));
+        msRow.removeFromLeft(4);
+        soloBtn.setBounds(msRow);
+        area.removeFromBottom(3);
+    }
+
+    auto modeRow = area.removeFromBottom(17);
+    monoBtn.setBounds(modeRow);
+    area.removeFromBottom(5);
 
     auto faderCol = area.removeFromLeft(28);
     fader.setBounds(faderCol);
 
-    area.removeFromLeft(4);
+    area.removeFromLeft(6);
     auto meterCol = area.removeFromLeft(22);
     meter.setBounds(meterCol);
 
     if (!isMaster())
     {
-        area.removeFromLeft(6);
-        panKnob.setBounds(area.removeFromTop(36).withSizeKeepingCentre(36, 36));
-        area.removeFromTop(6);
-        muteBtn.setBounds(area.removeFromTop(22));
-        area.removeFromTop(4);
-        soloBtn.setBounds(area.removeFromTop(22));
+        area.removeFromLeft(8);
+        panKnob.setBounds(area.removeFromTop(40).withSizeKeepingCentre(40, 40));
     }
 
     rebuildSlots();
