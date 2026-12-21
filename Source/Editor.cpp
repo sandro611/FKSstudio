@@ -702,7 +702,7 @@ void TrackerGrid::mouseDoubleClick(const juce::MouseEvent& event)
 
 void TrackerGrid::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
-    if (!(event.mods.isCtrlDown() || event.mods.isCommandDown() || event.mods.isShiftDown()))
+    if (!(event.mods.isCtrlDown() || event.mods.isCommandDown() || event.mods.isShiftDown() || event.mods.isAltDown()))
     {
         if (const auto key = heldEffectKey(); key != 0) { editEffectParameter(event, wheel, effectCommandForKey(key)); return; }
         resetEffectEdit();
@@ -716,7 +716,8 @@ void TrackerGrid::mouseWheelMove(const juce::MouseEvent& event, const juce::Mous
     const auto direction = wheel.deltaY > 0.0f ? 1 : -1;
     if (cell.note >= 0)
     {
-        if (event.mods.isShiftDown()) cell.note = juce::jlimit(0, 127, cell.note + direction);
+        if (event.mods.isAltDown()) cell.velocity = juce::jlimit(1, 127, cell.velocity + direction * 5);
+        else if (event.mods.isShiftDown()) cell.note = juce::jlimit(0, 127, cell.note + direction);
         else cell.slice = (cell.slice + direction + processor.getSliceCount(track)) % processor.getSliceCount(track);
         processor.setCell(processor.getCurrentPattern(), track, line, cell);
     }
