@@ -1,0 +1,758 @@
+#include "StudioEngine.h"
+
+namespace studio
+{
+//  ---- Lane -------------------------------------------------------------------------------------
+
+Lane::Lane()
+{
+    processor = std::make_unique<FrankensteinAudioProcessor>();
+    processor->setPlayHead(&playHead);
+    clips = std::make_shared<const ClipList>();
+
+    // The arranger is the host here: the lane follows its transport.
+    if (auto* sync = processor->parameters.getParameter("hostSync"))
+        sync->setValueNotifyingHost(1.0f);
+}
+
+std::shared_ptr<const ClipList> Lane::getClips() const
+{
+    const juce::SpinLock::ScopedLockType scoped(lock);
+    return clips;
+}
+
+void Lane::setClips(ClipList list)
+{
+    std::sort(list.begin(), list.end(), [](const Clip& a, const Clip& b) { return a.startBeat < b.startBeat; });
+    auto fresh = std::make_shared<const ClipList>(std::move(list));
+    const juce::SpinLock::ScopedLockType scoped(lock);
+    clips = std::move(fresh);
+}
+
+//  ---- Engine -----------------------------------------------------------------------------------
+
+StudioEngine::StudioEngine()
+{
+    pluginFormatManager.addDefaultFormats();
+    loadKnownPlugins();
+    loadSettings();
+    deviceManager.addChangeListener(this);
+    deviceManager.addAudioCallback(this);
+}
+
+StudioEngine::~StudioEngine()
+{
+    deviceManager.removeAudioCallback(this);
+    deviceManager.removeChangeListener(this);
+    saveSettings();
+
+    if (clockIn != nullptr)
+        clockIn->stop();
+    clockIn.reset();
+    clockOut.reset();
+
+    masterRack.clear();
+    const juce::ScopedLock scoped(lanesLock);
+    lanes.clear();
+}
+
+juce::File StudioEngine::settingsFile()
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+             .getChildFile("FKStracker")
+             .getChildFile("studio-settings.xml");
+}
+
+juce::File StudioEngine::pluginsFile()
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+             .getChildFile("FKStracker")
+             .getChildFile("vst3-plugins.xml");
+}
+
+void StudioEngine::loadKnownPlugins()
+{
+    const auto file = pluginsFile();
+    if (file.existsAsFile())
+        if (auto xml = juce::XmlDocument::parse(file))
+            knownPlugins.recreateFromXml(*xml);
+}
+
+void StudioEngine::saveKnownPlugins() const
+{
+    if (auto xml = knownPlugins.createXml())
+    {
+        const auto file = pluginsFile();
+        file.getParentDirectory().createDirectory();
+        xml->writeTo(file);
+    }
+}
+
+int StudioEngine::scanDefaultVst3Plugins()
+{
+    int found = 0;
+    for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i)
+    {
+        auto* format = pluginFormatManager.getFormat(i);
+        if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
+            continue;
+
+        const auto searchPaths = format->getDefaultLocationsToSearch();
+        juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, juce::File());
+        juce::String pluginName;
+        while (scanner.scanNextFile(true, pluginName))
+            ++found;
+    }
+    saveKnownPlugins();
+    return found;
+}
+
+bool StudioEngine::addVst3File(const juce::File& file, juce::String& errorOut)
+{
+    if (!file.exists())
+    {
+        errorOut = "Selected VST3 file does not exist.";
+        return false;
+    }
+
+    bool added = false;
+    for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i)
+    {
+        auto* format = pluginFormatManager.getFormat(i);
+        if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
+            continue;
+
+        if (!format->fileMightContainThisPluginType(file.getFullPathName()))
+            continue;
+
+        juce::OwnedArray<juce::PluginDescription> results;
+        format->findAllTypesForFile(results, file.getFullPathName());
+        for (auto* desc : results)
+        {
+            knownPlugins.addType(*desc);
+            added = true;
+        }
+    }
+
+    if (added)
+        saveKnownPlugins();
+    else
+        errorOut = "No VST3 effect found in " + file.getFileName();
+    return added;
+}
+
+bool StudioEngine::addLaneEffect(int laneIndex, const juce::PluginDescription& desc, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+    {
+        errorOut = "Lane not found.";
+        return false;
+    }
+    return lane->fxRack.addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::addMasterEffect(const juce::PluginDescription& desc, juce::String& errorOut)
+{
+    return masterRack.addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+}
+
+void StudioEngine::loadSettings()
+{
+    std::unique_ptr<juce::XmlElement> xml;
+    const auto file = settingsFile();
+    if (file.existsAsFile())
+        xml = juce::XmlDocument::parse(file);
+
+    const juce::XmlElement* audio = xml != nullptr ? xml->getChildByName("AUDIO") : nullptr;
+    deviceManager.initialise(0, 2, audio, true);
+    settingsLoaded = true;
+
+    if (xml != nullptr)
+    {
+        setClockInput(xml->getStringAttribute("clockIn"));
+        setClockOutput(xml->getStringAttribute("clockOut"));
+    }
+}
+
+void StudioEngine::saveSettings() const
+{
+    if (!settingsLoaded)
+        return;
+
+    juce::XmlElement root("STUDIO");
+    if (auto audio = deviceManager.createStateXml())
+        root.addChildElement(audio.release());
+    root.setAttribute("clockIn", clockInId);
+    root.setAttribute("clockOut", clockOutId);
+
+    const auto file = settingsFile();
+    file.getParentDirectory().createDirectory();
+    root.writeTo(file);
+}
+
+void StudioEngine::changeListenerCallback(juce::ChangeBroadcaster*)
+{
+    saveSettings();
+}
+
+//  ---- Lanes ------------------------------------------------------------------------------------
+
+int StudioEngine::getNumLanes() const
+{
+    const juce::ScopedLock scoped(lanesLock);
+    return static_cast<int>(lanes.size());
+}
+
+Lane* StudioEngine::getLane(int index) const
+{
+    const juce::ScopedLock scoped(lanesLock);
+    if (index < 0 || index >= static_cast<int>(lanes.size()))
+        return nullptr;
+    return lanes[static_cast<size_t>(index)].get();
+}
+
+void StudioEngine::prepareLane(Lane& lane) const
+{
+    if (sampleRate <= 0.0)
+        return;
+    lane.processor->setRateAndBufferSizeDetails(sampleRate, maxChunk);
+    lane.processor->prepareToPlay(sampleRate, maxChunk);
+    lane.fxRack.prepare(sampleRate, maxChunk);
+    lane.buffer.setSize(juce::jmax(2, lane.processor->getTotalNumOutputChannels()), maxChunk, false, true, false);
+}
+
+Lane* StudioEngine::addLane()
+{
+    Lane* added = nullptr;
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        if (static_cast<int>(lanes.size()) >= maxLanes)
+            return nullptr;
+        auto lane = std::make_unique<Lane>();
+        lane->name = "LANE " + juce::String(lanes.size() + 1);
+        prepareLane(*lane);
+        added = lane.get();
+        lanes.push_back(std::move(lane));
+    }
+    if (onLanesChanged)
+        onLanesChanged();
+    return added;
+}
+
+void StudioEngine::removeLane(int index)
+{
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        if (index < 0 || index >= static_cast<int>(lanes.size()))
+            return;
+        lanes.erase(lanes.begin() + index);
+    }
+    if (onLanesChanged)
+        onLanesChanged();
+}
+
+//  ---- Transport --------------------------------------------------------------------------------
+
+void StudioEngine::play()
+{
+    if (playing.load())
+        return;
+    // Transport must not start before the device and lane buffers are prepared.
+    {
+        const juce::ScopedLock lock(lanesLock);
+        if (sampleRate <= 0.0 || maxChunk <= 0 || lanes.empty())
+            return;
+        for (const auto& lane : lanes)
+            if (lane == nullptr || lane->processor == nullptr ||
+                lane->buffer.getNumChannels() < 2 || lane->buffer.getNumSamples() < maxChunk)
+                return;
+    }
+    if (!followingClock.load())
+        pendingMidiTransport.store(position.load() < 1.0e-6 ? 1 : 2);
+    playing.store(true);
+}
+
+void StudioEngine::stop()
+{
+    if (!playing.load())
+        return;
+    if (!followingClock.load())
+        pendingMidiTransport.store(3);
+    playing.store(false);
+}
+
+void StudioEngine::setPositionBeats(double beats)
+{
+    beats = juce::jlimit(0.0, static_cast<double>(timelineBeats), beats);
+    pendingPosition.store(beats);
+    if (!playing.load())
+        position.store(beats);
+}
+
+double StudioEngine::getTempo() const
+{
+    if (followingClock.load() && externalTempo.load() > 0.0)
+        return externalTempo.load();
+    return tempo.load();
+}
+
+void StudioEngine::setTempo(double bpm)
+{
+    tempo.store(juce::jlimit(20.0, 300.0, bpm));
+}
+
+void StudioEngine::setMasterGain(float linearGain)
+{
+    masterGain.store(juce::jlimit(0.0f, 2.0f, linearGain));
+}
+
+//  ---- MIDI sync --------------------------------------------------------------------------------
+
+void StudioEngine::setClockInput(const juce::String& deviceIdentifier)
+{
+    if (clockIn != nullptr)
+        clockIn->stop();
+    clockIn.reset();
+    clockInId = {};
+    followingClock.store(false);
+    externalTempo.store(0.0);
+    clockIntervalCount = 0;
+    clockIntervalIndex = 0;
+    lastClockTime = 0.0;
+
+    if (deviceIdentifier.isEmpty())
+        return;
+
+    clockIn = juce::MidiInput::openDevice(deviceIdentifier, this);
+    if (clockIn != nullptr)
+    {
+        clockInId = deviceIdentifier;
+        clockIn->start();
+        followingClock.store(true);
+    }
+}
+
+void StudioEngine::setClockOutput(const juce::String& deviceIdentifier)
+{
+    clockOut.reset();
+    clockOutId = {};
+    if (deviceIdentifier.isEmpty())
+        return;
+
+    clockOut = juce::MidiOutput::openDevice(deviceIdentifier);
+    if (clockOut != nullptr)
+    {
+        clockOutId = deviceIdentifier;
+        clockOut->startBackgroundThread();
+    }
+}
+
+void StudioEngine::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message)
+{
+    if (!followingClock.load())
+        return;
+
+    if (message.isMidiClock())
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        if (lastClockTime > 0.0)
+        {
+            const auto interval = now - lastClockTime;
+            if (interval > 0.0005 && interval < 0.25)
+            {
+                clockIntervals[static_cast<size_t>(clockIntervalIndex)] = interval;
+                clockIntervalIndex = (clockIntervalIndex + 1) % static_cast<int>(clockIntervals.size());
+                clockIntervalCount = juce::jmin(clockIntervalCount + 1, static_cast<int>(clockIntervals.size()));
+
+                if (clockIntervalCount >= 6)
+                {
+                    double sum = 0.0;
+                    for (int i = 0; i < clockIntervalCount; ++i)
+                        sum += clockIntervals[static_cast<size_t>(i)];
+                    const auto average = sum / clockIntervalCount;     // seconds per 1/24 beat
+                    externalTempo.store(juce::jlimit(20.0, 300.0, 60.0 / (average * 24.0)));
+                }
+            }
+        }
+        lastClockTime = now;
+    }
+    else if (message.isMidiStart())
+    {
+        pendingPosition.store(0.0);
+        playing.store(true);
+    }
+    else if (message.isMidiContinue())
+    {
+        playing.store(true);
+    }
+    else if (message.isMidiStop())
+    {
+        playing.store(false);
+    }
+    else if (message.isSongPositionPointer())
+    {
+        // One MIDI beat is a sixteenth note: four of them make a quarter note.
+        pendingPosition.store(static_cast<double>(message.getSongPositionPointerMidiBeat()) / 4.0);
+    }
+}
+
+//  ---- Audio ------------------------------------------------------------------------------------
+
+void StudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
+{
+    const juce::ScopedLock scoped(lanesLock);
+    sampleRate = device->getCurrentSampleRate();
+    maxChunk = juce::jmax(4096, device->getCurrentBufferSizeSamples());
+    masterBuffer.setSize(2, maxChunk, false, true, false);
+    masterRack.prepare(sampleRate, maxChunk);
+    for (auto& lane : lanes)
+        prepareLane(*lane);
+}
+
+void StudioEngine::audioDeviceStopped()
+{
+    const juce::ScopedLock scoped(lanesLock);
+    masterRack.release();
+    for (auto& lane : lanes)
+    {
+        lane->fxRack.release();
+        lane->processor->releaseResources();
+    }
+    sampleRate = 0.0;
+}
+
+void StudioEngine::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* out, int numOut,
+                                                    int numSamples, const juce::AudioIODeviceCallbackContext&)
+{
+    if (numSamples <= 0 || numOut <= 0 || out == nullptr)
+        return;
+    for (int channel = 0; channel < numOut; ++channel)
+        if (out[channel] != nullptr)
+            juce::FloatVectorOperations::clear(out[channel], numSamples);
+        else
+            return;
+
+    const juce::ScopedTryLock scoped(lanesLock);
+    if (!scoped.isLocked() || sampleRate <= 0.0 || maxChunk <= 0)
+        return;
+
+    const auto bpm = getTempo();
+    const auto beatsPerSample = bpm / 60.0 / sampleRate;
+
+    auto beat = position.load();
+    const auto jump = pendingPosition.exchange(-1.0);
+    if (jump >= 0.0)
+        beat = jump;
+
+    bool isPlaying = playing.load();
+
+    // Transport messages for a device that follows us.
+    clockBuffer.clear();
+    if (const auto request = pendingMidiTransport.exchange(0); request != 0 && clockOut != nullptr)
+    {
+        if (request == 1)
+            clockBuffer.addEvent(juce::MidiMessage::midiStart(), 0);
+        else if (request == 2)
+        {
+            clockBuffer.addEvent(juce::MidiMessage::songPositionPointer(static_cast<int>(beat * 4.0)), 0);
+            clockBuffer.addEvent(juce::MidiMessage::midiContinue(), 0);
+        }
+        else
+            clockBuffer.addEvent(juce::MidiMessage::midiStop(), 0);
+    }
+
+    // 24 clock ticks per quarter note while running.
+    if (isPlaying && clockOut != nullptr && !followingClock.load())
+    {
+        const auto firstTick = static_cast<long long>(std::ceil(beat * 24.0 - 1.0e-9));
+        const auto endBeat = beat + beatsPerSample * numSamples;
+        for (auto tick = firstTick; static_cast<double>(tick) < endBeat * 24.0 - 1.0e-9; ++tick)
+        {
+            const auto offset = static_cast<int>((static_cast<double>(tick) / 24.0 - beat) / beatsPerSample);
+            clockBuffer.addEvent(juce::MidiMessage::midiClock(), juce::jlimit(0, numSamples - 1, offset));
+        }
+    }
+
+    if (clockOut != nullptr && !clockBuffer.isEmpty())
+        clockOut->sendBlockOfMessages(clockBuffer, juce::Time::getMillisecondCounterHiRes() + 3.0, sampleRate);
+
+    int done = 0;
+    while (done < numSamples)
+    {
+        const auto count = juce::jmin(maxChunk, numSamples - done);
+        renderChunk(out, numOut, done, count, beat, bpm, isPlaying);
+        if (isPlaying)
+            beat += beatsPerSample * count;
+        done += count;
+    }
+
+    // Run master VST3 insert chain in-place across stereo output.
+    if (numOut >= 2)
+    {
+        float* masterPtrs[2] = { out[0], out[1] };
+        juce::AudioBuffer<float> masterSlice(masterPtrs, 2, numSamples);
+        masterRack.process(masterSlice);
+    }
+    else if (numOut == 1)
+    {
+        float* masterPtrs[1] = { out[0] };
+        juce::AudioBuffer<float> masterSlice(masterPtrs, 1, numSamples);
+        masterRack.process(masterSlice);
+    }
+
+    // Apply master gain and update master peak meters.
+    const float mGain = juce::jlimit(0.0f, 2.0f, masterGain.load());
+    if (mGain != 1.0f)
+    {
+        for (int ch = 0; ch < numOut; ++ch)
+            juce::FloatVectorOperations::multiply(out[ch], mGain, numSamples);
+    }
+
+    auto updatePeak = [](std::atomic<float>& target, float value)
+    {
+        float prev = target.load();
+        while (value > prev && !target.compare_exchange_weak(prev, value)) {}
+    };
+
+    const auto rangeL = juce::FloatVectorOperations::findMinAndMax(out[0], numSamples);
+    const float mPeakL = juce::jmax(std::abs(rangeL.getStart()), std::abs(rangeL.getEnd()));
+    updatePeak(masterPeakL, mPeakL);
+
+    if (numOut >= 2)
+    {
+        const auto rangeR = juce::FloatVectorOperations::findMinAndMax(out[1], numSamples);
+        const float mPeakR = juce::jmax(std::abs(rangeR.getStart()), std::abs(rangeR.getEnd()));
+        updatePeak(masterPeakR, mPeakR);
+    }
+    else
+    {
+        updatePeak(masterPeakR, mPeakL);
+    }
+
+    position.store(beat);
+}
+
+void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int count, double startBeat, double bpm,
+                               bool isPlaying)
+{
+    const auto beatsPerSample = bpm / 60.0 / sampleRate;
+
+    bool anySolo = false;
+    for (auto& lane : lanes)
+        anySolo = anySolo || lane->solo.load();
+
+    for (auto& lane : lanes)
+    {
+        if (lane == nullptr || lane->processor == nullptr)
+            continue;
+        const auto clips = lane->getClips();
+        if (clips == nullptr)
+            continue;
+        const auto audible = !lane->mute.load() && (!anySolo || lane->solo.load());
+        const auto channels = lane->buffer.getNumChannels();
+        const bool hasAnyClips = !clips->empty();
+        const bool trackerRun = lane->processor->isRunEnabled();
+
+        int done = 0;
+        while (done < count)
+        {
+            const auto beat = isPlaying ? startBeat + beatsPerSample * done : startBeat;
+
+            // The clip at this moment, and where the next change comes.
+            const Clip* active = nullptr;
+            auto boundary = std::numeric_limits<double>::max();
+            for (const auto& clip : *clips)
+            {
+                const auto start = static_cast<double>(clip.startBeat);
+                const auto end = static_cast<double>(clip.endBeat());
+                if (active == nullptr && beat >= start - 1.0e-9 && beat < end - 1.0e-9)
+                {
+                    active = &clip;
+                    boundary = juce::jmin(boundary, end);
+                }
+                else if (start > beat)
+                {
+                    boundary = juce::jmin(boundary, start);
+                }
+            }
+
+            auto segment = count - done;
+            if (isPlaying && boundary < std::numeric_limits<double>::max())
+                segment = juce::jlimit(1, segment, static_cast<int>(std::ceil((boundary - beat) / beatsPerSample - 1.0e-9)));
+
+            lane->processor->setArrangerPattern(active != nullptr ? active->pattern : -1);
+
+            auto& info = lane->playHead.info;
+            const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
+            info.setIsPlaying(lanePlaying);
+            info.setBpm(bpm);
+            info.setPpqPosition(active != nullptr
+                                    ? beat - static_cast<double>(active->startBeat)
+                                    : (lanePlaying ? beat : 0.0));
+
+            juce::AudioBuffer<float> part(lane->buffer.getArrayOfWritePointers(), channels, done, segment);
+            part.clear();
+            lane->midi.clear();
+            lane->processor->processBlock(part, lane->midi);
+            lane->fxRack.process(part);
+
+            if (audible)
+            {
+                const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
+                const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
+                const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+                // Equal-power pan scaled so centre (p = 0) gives unity gain (1.0) on both sides.
+                const float gainL = g * std::cos(angle) * juce::MathConstants<float>::sqrt2;
+                const float gainR = g * std::sin(angle) * juce::MathConstants<float>::sqrt2;
+
+                const float* srcL = part.getReadPointer(0);
+                const float* srcR = part.getReadPointer(channels > 1 ? 1 : 0);
+
+                // Post-fader peak metering per lane (max-hold until UI consumes it).
+                const float magL = part.getMagnitude(0, 0, segment) * gainL;
+                const float magR = part.getMagnitude(channels > 1 ? 1 : 0, 0, segment) * gainR;
+                float prevL = lane->peakL.load();
+                while (magL > prevL && !lane->peakL.compare_exchange_weak(prevL, magL)) {}
+                float prevR = lane->peakR.load();
+                while (magR > prevR && !lane->peakR.compare_exchange_weak(prevR, magR)) {}
+
+                if (numOut >= 2)
+                {
+                    juce::FloatVectorOperations::addWithMultiply(out[0] + offset + done, srcL, gainL, segment);
+                    juce::FloatVectorOperations::addWithMultiply(out[1] + offset + done, srcR, gainR, segment);
+                }
+                else if (numOut == 1)
+                {
+                    juce::FloatVectorOperations::addWithMultiply(out[0] + offset + done, srcL, gainL * 0.5f, segment);
+                    juce::FloatVectorOperations::addWithMultiply(out[0] + offset + done, srcR, gainR * 0.5f, segment);
+                }
+            }
+
+            done += segment;
+        }
+    }
+}
+
+//  ---- Project ----------------------------------------------------------------------------------
+
+bool StudioEngine::saveProject(const juce::File& file) const
+{
+    juce::XmlElement root("FKSPROJECT");
+    root.setAttribute("version", 1);
+    root.setAttribute("tempo", tempo.load());
+    root.setAttribute("masterGain", masterGain.load());
+
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        for (const auto& lane : lanes)
+        {
+            auto* element = root.createNewChildElement("LANE");
+            element->setAttribute("name", lane->name);
+            element->setAttribute("mute", lane->mute.load());
+            element->setAttribute("solo", lane->solo.load());
+            element->setAttribute("gain", lane->gain.load());
+            element->setAttribute("pan", lane->pan.load());
+
+            for (const auto& clip : *lane->getClips())
+            {
+                auto* c = element->createNewChildElement("CLIP");
+                c->setAttribute("start", clip.startBeat);
+                c->setAttribute("length", clip.lengthBeats);
+                c->setAttribute("pattern", clip.pattern);
+            }
+
+            juce::MemoryBlock state;
+            lane->processor->getStateInformation(state);
+            element->createNewChildElement("STATE")->addTextElement(state.toBase64Encoding());
+            lane->fxRack.saveToXml(*element);
+        }
+    }
+    masterRack.saveToXml(root);
+
+    return root.writeTo(file);
+}
+
+void StudioEngine::newProject()
+{
+    stop();
+    masterRack.clear();
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        lanes.clear();
+    }
+    masterRack.clear();
+    setPositionBeats(0.0);
+    setMasterGain(1.0f);
+    addLane();
+    if (onLanesChanged)
+        onLanesChanged();
+}
+
+bool StudioEngine::loadProject(const juce::File& file)
+{
+    const auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || !xml->hasTagName("FKSPROJECT"))
+        return false;
+
+    stop();
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        lanes.clear();
+    }
+
+    setTempo(xml->getDoubleAttribute("tempo", 120.0));
+    setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", 1.0)));
+    setPositionBeats(0.0);
+
+    for (auto* element : xml->getChildWithTagNameIterator("LANE"))
+    {
+        if (getNumLanes() >= maxLanes)
+            break;
+
+        auto* lane = addLane();
+        if (lane == nullptr)
+            break;
+
+        lane->name = element->getStringAttribute("name", lane->name);
+        lane->mute.store(element->getBoolAttribute("mute"));
+        lane->solo.store(element->getBoolAttribute("solo"));
+        lane->gain.store(juce::jlimit(0.0f, 2.0f, static_cast<float>(element->getDoubleAttribute("gain", 1.0))));
+        lane->pan.store(juce::jlimit(-1.0f, 1.0f, static_cast<float>(element->getDoubleAttribute("pan", 0.0))));
+
+        ClipList list;
+        for (auto* c : element->getChildWithTagNameIterator("CLIP"))
+        {
+            Clip clip;
+            clip.id = lane->nextClipId++;
+            clip.startBeat = juce::jlimit(0, timelineBeats - 1, c->getIntAttribute("start"));
+            clip.lengthBeats = juce::jlimit(1, timelineBeats, c->getIntAttribute("length", 16));
+            clip.pattern = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, c->getIntAttribute("pattern"));
+            list.push_back(clip);
+        }
+        lane->setClips(std::move(list));
+
+        if (auto* state = element->getChildByName("STATE"))
+        {
+            juce::MemoryBlock block;
+            if (block.fromBase64Encoding(state->getAllSubText()) && block.getSize() > 0)
+                lane->processor->setStateInformation(block.getData(), static_cast<int>(block.getSize()));
+        }
+
+        // The arranger is the host: keep the lane following it, whatever the saved state says.
+        if (auto* sync = lane->processor->parameters.getParameter("hostSync"))
+            sync->setValueNotifyingHost(1.0f);
+
+        lane->fxRack.loadFromXml(*element, pluginFormatManager, sampleRate, maxChunk);
+    }
+
+    masterRack.loadFromXml(*xml, pluginFormatManager, sampleRate, maxChunk);
+
+    if (getNumLanes() == 0)
+        addLane();
+
+    if (onLanesChanged)
+        onLanesChanged();
+    return true;
+}
+}
