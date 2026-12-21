@@ -1,1 +1,0 @@
-Partial keyboard shortcut implementation for FKSstudio main. Apply to a clean copy of Source/Studio/StudioMain.cpp. Does not implement independent RUN audio, mixer, FX hosting, or per-track stretch algorithms. Save a backup first. The script checks both target text anchors before changing. No Windows build verification.
