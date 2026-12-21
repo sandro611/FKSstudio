@@ -706,6 +706,7 @@ public:
 
     void releaseResources() override {}
 
+    using juce::AudioProcessor::processBlock;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
         juce::ScopedNoDenormals noDenormals;
@@ -955,7 +956,7 @@ private:
             for (int i = 0; i < n; ++i)
             {
                 float a = L[i], b = R[i];
-                for (int k = 0; k < 5; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
+                for (size_t k = 0; k < 5; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
                 L[i] = a * gain; R[i] = b * gain;
             }
         }
@@ -975,7 +976,7 @@ private:
             for (int i = 0; i < n; ++i)
             {
                 float a = L[i], b = R[i];
-                for (int k = 0; k < 5; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
+                for (size_t k = 0; k < 5; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
                 L[i] = a * gain; R[i] = b * gain;
             }
         }
@@ -993,7 +994,7 @@ private:
             for (int i = 0; i < n; ++i)
             {
                 float a = L[i], b = R[i];
-                for (int k = 0; k < 3; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
+                for (size_t k = 0; k < 3; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
                 L[i] = a * gain; R[i] = b * gain;
             }
         }
@@ -1015,7 +1016,7 @@ private:
             for (int i = 0; i < n; ++i)
             {
                 float a = L[i], b = R[i];
-                for (int k = 0; k < 3; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
+                for (size_t k = 0; k < 3; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
                 if (p[4] > 0.5f) { a = softClip(a * drive) * invDrive; b = softClip(b * drive) * invDrive; }
                 L[i] = a * gain; R[i] = b * gain;
             }
@@ -1401,15 +1402,15 @@ private:
             if ((i & 15) == 0)
             {
                 const float f = clampF(center * (0.4f + mod * depth * 2.8f), 80.0f, 8000.0f);
-                for (int k = 0; k < 4; ++k)
+                for (size_t k = 0; k < 4; ++k)
                 {
-                    filtersL[k].setCoeffs(BiquadType::allPass, sr, f * (1.0f + k * 0.15f), 0.7f);
-                    filtersR[k].setCoeffs(BiquadType::allPass, sr, f * (1.0f + k * 0.15f), 0.7f);
+                    filtersL[k].setCoeffs(BiquadType::allPass, sr, f * (1.0f + static_cast<float>(k) * 0.15f), 0.7f);
+                    filtersR[k].setCoeffs(BiquadType::allPass, sr, f * (1.0f + static_cast<float>(k) * 0.15f), 0.7f);
                 }
             }
             float a = L[i] + crushHoldL * fb;
             float b = R[i] + crushHoldR * fb;
-            for (int k = 0; k < 4; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
+            for (size_t k = 0; k < 4; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
             crushHoldL = a; crushHoldR = b;
             L[i] = L[i] * (1.0f - mix) + a * mix;
             R[i] = R[i] * (1.0f - mix) + b * mix;
@@ -1565,7 +1566,7 @@ private:
     {
         const float pitch = p[0], formantScale = std::pow(2.0f, p[1] * 0.01f), reso = p[2], synthMix = p[3] * 0.01f, mix = p[4] * 0.01f;
         const std::array<float, 6> freqs { 180.0f, 420.0f, 880.0f, 1700.0f, 3200.0f, 5800.0f };
-        for (int k = 0; k < 6; ++k)
+        for (size_t k = 0; k < 6; ++k)
         {
             filtersL[k].setCoeffs(BiquadType::bandPass, sr, clampF(freqs[k] * formantScale, 80.0f, 12000.0f), reso);
             filtersR[k].setCoeffs(BiquadType::bandPass, sr, clampF(freqs[k] * formantScale, 80.0f, 12000.0f), reso);
@@ -1577,7 +1578,7 @@ private:
             ringPhase += inc;
             if (ringPhase >= kTwoPi) ringPhase -= kTwoPi;
             float wetL = 0.0f, wetR = 0.0f;
-            for (int k = 0; k < 6; ++k)
+            for (size_t k = 0; k < 6; ++k)
             {
                 const float bl = filtersL[k].process(L[i]);
                 const float br = filtersR[k].process(R[i]);
@@ -1722,7 +1723,7 @@ private:
         for (int i = 0; i < n; ++i)
         {
             float a = softClip(L[i] * drive), b = softClip(R[i] * drive);
-            for (int k = 0; k < 4; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
+            for (size_t k = 0; k < 4; ++k) { a = filtersL[k].process(a); b = filtersR[k].process(b); }
             L[i] = (a * (1.0f - di) + L[i] * di) * outG;
             R[i] = (b * (1.0f - di) + R[i] * di) * outG;
         }
@@ -1875,7 +1876,7 @@ private:
             {
                 const float m = (L[i] + R[i]) * 0.5f;
                 for (int b = 0; b < 4; ++b)
-                    pk[static_cast<size_t>(b)] = std::max(pk[static_cast<size_t>(b)], std::abs(filtersL[b].process(m)));
+                    pk[static_cast<size_t>(b)] = std::max(pk[static_cast<size_t>(b)], std::abs(filtersL[static_cast<size_t>(b)].process(m)));
             }
             for (int b = 0; b < 4; ++b)
                 bandLevels[static_cast<size_t>(b)].store(pk[static_cast<size_t>(b)]);

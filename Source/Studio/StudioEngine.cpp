@@ -411,6 +411,14 @@ void StudioEngine::loadSettings()
     }
 }
 
+bool StudioEngine::saveAudioSettingsAsDefault()
+{
+    if (!settingsLoaded)
+        return false;
+    saveSettings();
+    return settingsFile().existsAsFile();
+}
+
 void StudioEngine::saveSettings() const
 {
     if (!settingsLoaded)

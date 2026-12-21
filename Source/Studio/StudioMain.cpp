@@ -44,9 +44,33 @@ class AudioPrefsTab final : public juce::Component
 {
 public:
     AudioPrefsTab(studio::StudioEngine& engineToUse, bool gpuEnabled, std::function<void(bool)> onGpuToggled)
-        : selector(engineToUse.deviceManager, 0, 32, 2, 2, false, false, true, false)
+        : engine(engineToUse),
+          selector(engineToUse.deviceManager, 0, 32, 2, 2, false, false, true, false)
     {
         addAndMakeVisible(selector);
+
+        setDefaultBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        setDefaultBtn.setColour(juce::TextButton::textColourOffId, accent);
+        setDefaultBtn.setTooltip("Save the current audio device, sample rate, and buffer size as the startup default");
+        setDefaultBtn.onClick = [this]
+        {
+            if (engine.saveAudioSettingsAsDefault())
+            {
+                defaultStatusLabel.setColour(juce::Label::textColourId, accent);
+                defaultStatusLabel.setText("Default audio settings saved.", juce::dontSendNotification);
+            }
+            else
+            {
+                defaultStatusLabel.setColour(juce::Label::textColourId, warnColour);
+                defaultStatusLabel.setText("Could not save audio settings.", juce::dontSendNotification);
+            }
+        };
+        addAndMakeVisible(setDefaultBtn);
+
+        defaultStatusLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
+        defaultStatusLabel.setJustificationType(juce::Justification::centredRight);
+        defaultStatusLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(defaultStatusLabel);
 
         gpuToggle.setButtonText("GPU-accelerated UI (OpenGL)");
         gpuToggle.setToggleState(gpuEnabled, juce::dontSendNotification);
@@ -72,14 +96,24 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(12);
-        auto footer = area.removeFromBottom(52);
+        auto footer = area.removeFromBottom(82);
         selector.setBounds(area);
+
+        auto defaultRow = footer.removeFromTop(26);
+        setDefaultBtn.setBounds(defaultRow.removeFromLeft(132));
+        defaultRow.removeFromLeft(8);
+        defaultStatusLabel.setBounds(defaultRow);
+
+        footer.removeFromTop(4);
         gpuToggle.setBounds(footer.removeFromTop(24));
         gpuNote.setBounds(footer);
     }
 
 private:
+    studio::StudioEngine& engine;
     juce::AudioDeviceSelectorComponent selector;
+    juce::TextButton setDefaultBtn { "SET AS DEFAULT" };
+    juce::Label defaultStatusLabel;
     juce::ToggleButton gpuToggle;
     juce::Label gpuNote;
 };

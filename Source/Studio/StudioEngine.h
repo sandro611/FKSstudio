@@ -236,6 +236,7 @@ public:
     void setLaneAudioInput(int laneIndex, int startChannel, bool stereo);
     void setLaneInputMonitor(int laneIndex, bool shouldMonitor);
     int getAvailableAudioInputChannels() const;
+    bool saveAudioSettingsAsDefault();
 
     //  ---- Arranger Undo / Redo (message thread) ---------------------------------------------
     void pushUndoSnapshot();
