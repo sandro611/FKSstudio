@@ -1,5 +1,6 @@
 #include "MixerView.h"
 #include "../Shared.h"
+#include <cstring>
 
 namespace studio
 {
@@ -254,10 +255,11 @@ void ChannelStrip::rebuildSlots()
                 r->setBypassed(i, !slotRows[static_cast<size_t>(i)]->bypassBtn.getToggleState());
         };
 
-        row->nameBtn.setButtonText(name);
-        row->nameBtn.setTooltip("Open " + name + " editor");
-        row->nameBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-        row->nameBtn.setColour(juce::TextButton::textColourOffId, bypassed ? dimText : textColour);
+        const bool isCore = rack->isCoreEffect(i);
+        row->nameBtn.setButtonText(isCore ? ("* " + name) : name);
+        row->nameBtn.setTooltip((isCore ? "Open Core Effect: " : "Open VST3: ") + name);
+        row->nameBtn.setColour(juce::TextButton::buttonColourId, isCore ? panelRaised.brighter(0.06f) : panelRaised);
+        row->nameBtn.setColour(juce::TextButton::textColourOffId, bypassed ? dimText : (isCore ? accent.brighter(0.15f) : textColour));
         row->nameBtn.onClick = [this, i]
         {
             if (auto* r = getRack())
@@ -293,20 +295,50 @@ void ChannelStrip::rebuildSlots()
 void ChannelStrip::showAddEffectMenu()
 {
     juce::PopupMenu menu;
-    const auto types = engine.getKnownPlugins().getTypes();
 
-    int id = 1;
+    // ---- Section 1: Built-in Core Effects (grouped into 7 categories) ----
+    const int coreIdBase = 1;
+    std::vector<juce::String> coreIds;
+    const auto& catalog = getCoreEffectCatalog();
+    const auto& categories = getCoreEffectCategories();
+
+    juce::PopupMenu coreMenu;
+    for (const char* catName : categories)
+    {
+        juce::PopupMenu catMenu;
+        for (const auto& fx : catalog)
+        {
+            if (std::strcmp(fx.category, catName) != 0)
+                continue;
+            const int itemId = coreIdBase + static_cast<int>(coreIds.size());
+            coreIds.emplace_back(fx.id);
+            catMenu.addItem(itemId, fx.name);
+        }
+        if (catMenu.getNumItems() > 0)
+            coreMenu.addSubMenu(catName, catMenu);
+    }
+    menu.addSectionHeader("CORE EFFECTS");
+    menu.addSubMenu("Core Effects", coreMenu);
+
+    menu.addSeparator();
+
+    // ---- Section 2: External VST3 Effects ----
+    menu.addSectionHeader("VST3 EFFECTS");
+    const int vstIdBase = 5001;
     std::vector<juce::PluginDescription> selectable;
+    juce::PopupMenu vstMenu;
+    const auto types = engine.getKnownPlugins().getTypes();
     for (const auto& desc : types)
     {
-        if (desc.isInstrument)
+        if (desc.isInstrument || isCoreEffectDescription(desc))
             continue;
-        menu.addItem(id++, desc.name);
+        const int itemId = vstIdBase + static_cast<int>(selectable.size());
+        vstMenu.addItem(itemId, desc.name);
         selectable.push_back(desc);
     }
-
-    if (!selectable.empty())
-        menu.addSeparator();
+    if (selectable.empty())
+        vstMenu.addItem(-1, "(No VST3 plugins scanned)", false);
+    menu.addSubMenu("VST3 Effects", vstMenu);
 
     const int loadFileId = 10001;
     const int scanId = 10002;
@@ -315,9 +347,15 @@ void ChannelStrip::showAddEffectMenu()
 
     juce::Component::SafePointer<ChannelStrip> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addFxBtn),
-                       [safe, selectable = std::move(selectable), loadFileId, scanId](int result)
+                       [safe,
+                        coreIds = std::move(coreIds),
+                        selectable = std::move(selectable),
+                        coreIdBase,
+                        vstIdBase,
+                        loadFileId,
+                        scanId](int result)
     {
-        if (safe == nullptr || result == 0)
+        if (safe == nullptr || result <= 0)
             return;
 
         if (result == loadFileId)
@@ -334,9 +372,23 @@ void ChannelStrip::showAddEffectMenu()
             return;
         }
 
-        const int idx = result - 1;
-        if (idx >= 0 && idx < static_cast<int>(selectable.size()))
+        if (result >= coreIdBase && result < coreIdBase + static_cast<int>(coreIds.size()))
         {
+            const auto& coreId = coreIds[static_cast<size_t>(result - coreIdBase)];
+            juce::String err;
+            const bool ok = safe->isMaster()
+                ? safe->engine.addMasterCoreEffect(coreId, err)
+                : safe->engine.addLaneCoreEffect(safe->laneIndex, coreId, err);
+            if (!ok)
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                       "Core Effect Load Failed", err);
+            safe->rebuildSlots();
+            return;
+        }
+
+        if (result >= vstIdBase && result < vstIdBase + static_cast<int>(selectable.size()))
+        {
+            const int idx = result - vstIdBase;
             juce::String err;
             const bool ok = safe->isMaster()
                 ? safe->engine.addMasterEffect(selectable[static_cast<size_t>(idx)], err)

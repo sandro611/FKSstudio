@@ -194,6 +194,14 @@ juce::String PluginRack::getPluginName(int index) const
     return slots[static_cast<size_t>(index)]->description.name;
 }
 
+bool PluginRack::isCoreEffect(int index) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (index < 0 || index >= static_cast<int>(slots.size()))
+        return false;
+    return isCoreEffectDescription(slots[static_cast<size_t>(index)]->description);
+}
+
 bool PluginRack::isBypassed(int index) const
 {
     const juce::ScopedLock scoped(lock);
@@ -292,9 +300,26 @@ bool PluginRack::addPlugin(const juce::PluginDescription& description,
     const double sr = sampleRate > 0.0 ? sampleRate : (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
     const int bs = maxBlockSize > 0 ? maxBlockSize : (currentBlockSize > 0 ? currentBlockSize : 512);
 
-    auto instance = formatManager.createPluginInstance(description, sr, bs, errorOut);
-    if (instance == nullptr)
-        return false;
+    std::unique_ptr<juce::AudioPluginInstance> instance;
+    if (isCoreEffectDescription(description))
+    {
+        instance = createCoreEffectInstance(description.fileOrIdentifier.isNotEmpty()
+                                                ? description.fileOrIdentifier
+                                                : description.name);
+        if (instance == nullptr)
+            instance = createCoreEffectInstance(description.name);
+        if (instance == nullptr)
+        {
+            errorOut = "Unknown Core Effect: " + description.name;
+            return false;
+        }
+    }
+    else
+    {
+        instance = formatManager.createPluginInstance(description, sr, bs, errorOut);
+        if (instance == nullptr)
+            return false;
+    }
 
     configurePluginBuses(*instance, description.isInstrument);
     instance->setPlayHead(playHead);
@@ -314,6 +339,21 @@ bool PluginRack::addPlugin(const juce::PluginDescription& description,
     }
     slots.push_back(std::move(slot));
     return true;
+}
+
+bool PluginRack::addCoreEffect(const juce::String& nameOrId,
+                               double sampleRate,
+                               int maxBlockSize,
+                               juce::String& errorOut)
+{
+    const auto* info = findCoreEffect(nameOrId);
+    if (info == nullptr)
+    {
+        errorOut = "Unknown Core Effect: " + nameOrId;
+        return false;
+    }
+    juce::AudioPluginFormatManager unusedFm;
+    return addPlugin(makeCoreEffectDescription(*info), unusedFm, sampleRate, maxBlockSize, errorOut);
 }
 
 void PluginRack::removePlugin(int index)

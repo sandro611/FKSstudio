@@ -6,6 +6,8 @@
 #include <memory>
 #include <vector>
 
+#include "CoreEffects.h"
+
 namespace studio
 {
 constexpr int maxInsertSlots = 8;
@@ -48,6 +50,7 @@ public:
     //  ---- Message thread management ---------------------------------------------------------
     int getNumSlots() const;
     juce::String getPluginName(int index) const;
+    bool isCoreEffect(int index) const;
     bool isBypassed(int index) const;
     void setBypassed(int index, bool shouldBypass);
     int getNumPluginParams(int slotIndex) const;
@@ -62,6 +65,11 @@ public:
                    double sampleRate,
                    int maxBlockSize,
                    juce::String& errorOut);
+
+    bool addCoreEffect(const juce::String& nameOrId,
+                       double sampleRate,
+                       int maxBlockSize,
+                       juce::String& errorOut);
 
     void removePlugin(int index);
     void movePlugin(int fromIndex, int toIndex);

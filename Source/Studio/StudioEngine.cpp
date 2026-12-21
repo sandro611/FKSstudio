@@ -370,6 +370,22 @@ bool StudioEngine::addMasterEffect(const juce::PluginDescription& desc, juce::St
     return masterRack.addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
 }
 
+bool StudioEngine::addLaneCoreEffect(int laneIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+    {
+        errorOut = "Lane not found.";
+        return false;
+    }
+    return lane->fxRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::addMasterCoreEffect(const juce::String& nameOrId, juce::String& errorOut)
+{
+    return masterRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+}
+
 void StudioEngine::loadSettings()
 {
     std::unique_ptr<juce::XmlElement> xml;

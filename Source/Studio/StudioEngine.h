@@ -278,6 +278,8 @@ public:
     void clearVst3Blacklist();
     bool addLaneEffect(int laneIndex, const juce::PluginDescription& desc, juce::String& errorOut);
     bool addMasterEffect(const juce::PluginDescription& desc, juce::String& errorOut);
+    bool addLaneCoreEffect(int laneIndex, const juce::String& nameOrId, juce::String& errorOut);
+    bool addMasterCoreEffect(const juce::String& nameOrId, juce::String& errorOut);
 
     //  ---- MIDI sync --------------------------------------------------------------------------
     //  Follow the clock, start, stop and song position of another device ...
