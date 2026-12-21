@@ -340,7 +340,20 @@ private:
     juce::ToggleButton hostSyncButton { "HOST SYNC" };
     juce::ComboBox patternBox;
     std::array<juce::TextButton, FrankensteinAudioProcessor::patternCount> clipButtons;
-    std::array<std::array<juce::TextButton, FrankensteinAudioProcessor::iterationCount>,
+    struct IterationSquareButton : public juce::TextButton
+    {
+        std::function<void()> onRightClick;
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && onRightClick)
+            {
+                onRightClick();
+                return;
+            }
+            juce::TextButton::mouseUp(e);
+        }
+    };
+    std::array<std::array<IterationSquareButton, FrankensteinAudioProcessor::iterationCount>,
                FrankensteinAudioProcessor::patternCount> clipIterButtons;
     juce::TextButton muteMemoButton   { "M.MEMO" };
     juce::TextButton sampleMemoButton { "S.MEMO" };

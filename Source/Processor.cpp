@@ -843,8 +843,11 @@ char FrankensteinAudioProcessor::commandLetter(int command)
 void FrankensteinAudioProcessor::initialiseEmptyPatterns()
 {
     const juce::SpinLock::ScopedLockType lock(patternLock);
-    for (auto& row : clipIterations)
-        row.fill(-1);
+    for (auto& row : clipIterationPatterns)
+        for (auto& p : row)
+            p.reset();
+    activeEditIteration.store(-1, std::memory_order_relaxed);
+    arrangerIteration.store(-1, std::memory_order_relaxed);
     for (int ch = 0; ch < channelCount; ++ch)
     {
         trackPlaybackEnabled[static_cast<size_t>(ch)].store(true);
@@ -926,10 +929,16 @@ int FrankensteinAudioProcessor::getPatternLength() const
 
 FrankensteinAudioProcessor::Cell FrankensteinAudioProcessor::getCell(int pattern, int channel, int line) const
 {
+    const auto p = static_cast<size_t>(juce::jlimit(0, patternCount - 1, pattern));
+    const auto ch = static_cast<size_t>(juce::jlimit(0, channelCount - 1, channel));
+    const auto l = static_cast<size_t>(juce::jlimit(0, lineCount - 1, line));
+    const int iter = activeEditIteration.load(std::memory_order_relaxed);
+
     const juce::SpinLock::ScopedLockType lock(patternLock);
-    return patternBank[static_cast<size_t>(juce::jlimit(0, patternCount - 1, pattern))]
-                     [static_cast<size_t>(juce::jlimit(0, channelCount - 1, channel))]
-                     [static_cast<size_t>(juce::jlimit(0, lineCount - 1, line))];
+    if (iter >= 0 && iter < iterationCount)
+        if (const auto& customPat = clipIterationPatterns[p][static_cast<size_t>(iter)])
+            return (*customPat)[ch][l];
+    return patternBank[p][ch][l];
 }
 
 void FrankensteinAudioProcessor::setCell(int pattern, int channel, int line, Cell cell)
@@ -947,6 +956,17 @@ void FrankensteinAudioProcessor::setCell(int pattern, int channel, int line, Cel
     cell.command.extra2 = juce::jlimit(-127, 127, cell.command.extra2);
     cell.command.extra3 = juce::jlimit(-127, 127, cell.command.extra3);
     cell.command.extra4 = juce::jlimit(-127, 127, cell.command.extra4);
+
+    const int iter = activeEditIteration.load(std::memory_order_relaxed);
+    if (iter >= 0 && iter < iterationCount)
+    {
+        // Fork the main clip pattern on first edit to this iteration so it stops following main.
+        forkClipIteration(pattern, iter);
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        if (auto& customPat = clipIterationPatterns[static_cast<size_t>(pattern)][static_cast<size_t>(iter)])
+            (*customPat)[static_cast<size_t>(channel)][static_cast<size_t>(line)] = cell;
+        return;
+    }
 
     noteEditForUndo(pattern, channel, line);
 
@@ -1060,6 +1080,18 @@ bool FrankensteinAudioProcessor::redo(int& patternChanged)
 void FrankensteinAudioProcessor::clearCurrentPattern()
 {
     const auto pattern = getCurrentPattern();
+    const int iter = activeEditIteration.load(std::memory_order_relaxed);
+    if (iter >= 0 && iter < iterationCount)
+    {
+        forkClipIteration(pattern, iter);
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        if (auto& customPat = clipIterationPatterns[static_cast<size_t>(pattern)][static_cast<size_t>(iter)])
+            for (auto& track : *customPat)
+                for (auto& cell : track)
+                    cell = {};
+        return;
+    }
+
     if (undoGroupDepth == 0)
         recordUndo(pattern);
     const juce::SpinLock::ScopedLockType lock(patternLock);
@@ -1900,12 +1932,19 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
     }
     const auto framesPerTick = framesPerLine / static_cast<double>(ft::kTicksPerLine);
 
+    const int activeIter = arrangerPattern.load(std::memory_order_relaxed) >= 0
+                               ? arrangerIteration.load(std::memory_order_relaxed)
+                               : activeEditIteration.load(std::memory_order_relaxed);
     {
         const juce::SpinLock::ScopedLockType lock(patternLock);
+        const Pattern* srcPattern = &patternBank[static_cast<size_t>(patternIndex)];
+        if (activeIter >= 0 && activeIter < iterationCount)
+            if (const auto& customPat = clipIterationPatterns[static_cast<size_t>(patternIndex)][static_cast<size_t>(activeIter)])
+                srcPattern = customPat.get();
+
         for (int channel = 0; channel < channelCount; ++channel)
-            lineSnapshot[static_cast<size_t>(channel)] = patternBank[static_cast<size_t>(patternIndex)]
-                                                                    [static_cast<size_t>(channel)]
-                                                                    [static_cast<size_t>(line)];
+            lineSnapshot[static_cast<size_t>(channel)] = (*srcPattern)[static_cast<size_t>(channel)]
+                                                                      [static_cast<size_t>(line)];
     }
 
     for (int channel = 0; channel < channelCount; ++channel)
@@ -2324,25 +2363,40 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     midiMessages.swapWith(generatedMidi);
 }
 
-int FrankensteinAudioProcessor::getClipIteration(int clip, int iter) const
+bool FrankensteinAudioProcessor::isClipIterationCustom(int clip, int iter) const
 {
     if (clip < 0 || clip >= patternCount || iter < 0 || iter >= iterationCount)
-        return -1;
-    return clipIterations[static_cast<size_t>(clip)][static_cast<size_t>(iter)];
+        return false;
+    const juce::SpinLock::ScopedLockType lock(patternLock);
+    return clipIterationPatterns[static_cast<size_t>(clip)][static_cast<size_t>(iter)] != nullptr;
 }
 
-void FrankensteinAudioProcessor::setClipIteration(int clip, int iter, int pattern)
+void FrankensteinAudioProcessor::forkClipIteration(int clip, int iter)
 {
     if (clip < 0 || clip >= patternCount || iter < 0 || iter >= iterationCount)
         return;
-    clipIterations[static_cast<size_t>(clip)][static_cast<size_t>(iter)] =
-        (pattern >= 0 && pattern < patternCount) ? pattern : -1;
+
+    auto newPat = std::make_unique<Pattern>();
+    {
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        if (clipIterationPatterns[static_cast<size_t>(clip)][static_cast<size_t>(iter)] != nullptr)
+            return;
+        *newPat = patternBank[static_cast<size_t>(clip)];
+        clipIterationPatterns[static_cast<size_t>(clip)][static_cast<size_t>(iter)] = std::move(newPat);
+    }
 }
 
-int FrankensteinAudioProcessor::resolveClipIteration(int clip, int iter) const
+void FrankensteinAudioProcessor::resetClipIterationToMain(int clip, int iter)
 {
-    const int stored = getClipIteration(clip, iter);
-    return stored >= 0 ? stored : juce::jlimit(0, patternCount - 1, clip);
+    if (clip < 0 || clip >= patternCount || iter < 0 || iter >= iterationCount)
+        return;
+
+    std::unique_ptr<Pattern> oldPat;
+    {
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        oldPat = std::move(clipIterationPatterns[static_cast<size_t>(clip)][static_cast<size_t>(iter)]);
+    }
+    // Destroy oldPat outside patternLock.
 }
 
 void FrankensteinAudioProcessor::setMuteMemoEnabled(bool enabled)
@@ -2571,12 +2625,43 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
     }
 
     juce::ValueTree itersTree("ClipIterations");
-    for (int p = 0; p < patternCount; ++p)
     {
-        juce::String vals;
-        for (int it = 0; it < iterationCount; ++it)
-            vals << getClipIteration(p, it) << (it + 1 < iterationCount ? "," : "");
-        itersTree.setProperty("p" + juce::String(p), vals, nullptr);
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        for (int p = 0; p < patternCount; ++p)
+        {
+            for (int it = 0; it < iterationCount; ++it)
+            {
+                const auto& customPat = clipIterationPatterns[static_cast<size_t>(p)][static_cast<size_t>(it)];
+                if (customPat == nullptr)
+                    continue;
+
+                juce::ValueTree item("Iter");
+                item.setProperty("clip", p, nullptr);
+                item.setProperty("iter", it, nullptr);
+                juce::String iterCells;
+                for (int track = 0; track < channelCount; ++track)
+                {
+                    for (int line = 0; line < lineCount; ++line)
+                    {
+                        const auto& cell = (*customPat)[static_cast<size_t>(track)][static_cast<size_t>(line)];
+                        if (cell.note < 0 && cell.command.command == CmdNone)
+                            continue;
+                        iterCells << track << ':' << line
+                                  << ':' << cell.note << ':' << cell.velocity << ':' << cell.slice
+                                  << ':' << cell.command.command
+                                  << ':' << cell.command.valueX
+                                  << ':' << cell.command.valueY
+                                  << ':' << cell.command.extra1
+                                  << ':' << cell.command.extra2
+                                  << ':' << cell.command.extra3
+                                  << ':' << cell.command.extra4
+                                  << ',';
+                    }
+                }
+                item.setProperty("cells", iterCells, nullptr);
+                itersTree.addChild(item, -1, nullptr);
+            }
+        }
     }
     tracker.addChild(itersTree, -1, nullptr);
 
@@ -2651,17 +2736,61 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         tracker = parameterState.getChildWithName("TrackerData");
     if (tracker.isValid())
     {
-        for (auto& row : clipIterations)
-            row.fill(-1);
+        {
+            const juce::SpinLock::ScopedLockType lock(patternLock);
+            for (auto& row : clipIterationPatterns)
+                for (auto& p : row)
+                    p.reset();
+        }
         const auto itersTree = tracker.getChildWithName("ClipIterations");
         if (itersTree.isValid())
         {
-            for (int p = 0; p < patternCount; ++p)
+            for (int i = 0; i < itersTree.getNumChildren(); ++i)
             {
-                const auto tokens = juce::StringArray::fromTokens(
-                    itersTree.getProperty("p" + juce::String(p)).toString(), ",", "");
-                for (int it = 0; it < juce::jmin(iterationCount, tokens.size()); ++it)
-                    setClipIteration(p, it, tokens[it].getIntValue());
+                const auto item = itersTree.getChild(i);
+                if (!item.hasType("Iter"))
+                    continue;
+                const int p = item.getProperty("clip", -1);
+                const int it = item.getProperty("iter", -1);
+                if (p < 0 || p >= patternCount || it < 0 || it >= iterationCount)
+                    continue;
+
+                auto pat = std::make_unique<Pattern>();
+                for (auto& track : *pat)
+                    for (auto& cell : track)
+                        cell = {};
+
+                const auto tokens = juce::StringArray::fromTokens(item.getProperty("cells").toString(), ",", "");
+                for (const auto& token : tokens)
+                {
+                    if (token.isEmpty())
+                        continue;
+                    const auto fields = juce::StringArray::fromTokens(token, ":", "");
+                    if (fields.size() < 8)
+                        continue;
+                    const int track = fields[0].getIntValue();
+                    const int line = fields[1].getIntValue();
+                    if (track < 0 || track >= channelCount || line < 0 || line >= lineCount)
+                        continue;
+
+                    Cell cell;
+                    cell.note = fields[2].getIntValue();
+                    cell.velocity = fields[3].getIntValue();
+                    cell.slice = fields[4].getIntValue();
+                    cell.command.command = juce::jlimit(0, numCommands - 1, fields[5].getIntValue());
+                    cell.command.valueX = fields[6].getIntValue();
+                    cell.command.valueY = fields[7].getIntValue();
+                    if (fields.size() >= 12)
+                    {
+                        cell.command.extra1 = juce::jlimit(-127, 127, fields[8].getIntValue());
+                        cell.command.extra2 = juce::jlimit(-127, 127, fields[9].getIntValue());
+                        cell.command.extra3 = juce::jlimit(-127, 127, fields[10].getIntValue());
+                        cell.command.extra4 = juce::jlimit(-127, 127, fields[11].getIntValue());
+                    }
+                    (*pat)[static_cast<size_t>(track)][static_cast<size_t>(line)] = cell;
+                }
+                const juce::SpinLock::ScopedLockType lock(patternLock);
+                clipIterationPatterns[static_cast<size_t>(p)][static_cast<size_t>(it)] = std::move(pat);
             }
         }
 

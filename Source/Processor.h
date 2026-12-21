@@ -134,10 +134,15 @@ public:
     void setCell(int pattern, int channel, int line, Cell cell);
     void clearCurrentPattern();
 
-    // Clip Iteration slots per clip/pattern (-1 = follow main clip pattern, 0..15 = custom iteration).
-    int getClipIteration(int clip, int iter) const;
-    void setClipIteration(int clip, int iter, int pattern);
-    int resolveClipIteration(int clip, int iter) const;
+    // Clip Iterations: 4 independent versions of each clip's pattern.
+    // Uncustomized iterations follow the main clip pattern live until edited.
+    // Once edited, an iteration forks a copy and no longer follows the main clip.
+    bool isClipIterationCustom(int clip, int iter) const;
+    void forkClipIteration(int clip, int iter);
+    void resetClipIterationToMain(int clip, int iter);
+    int getActiveEditIteration() const { return activeEditIteration.load(std::memory_order_relaxed); }
+    void setActiveEditIteration(int iter) { activeEditIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
+    void setArrangerIteration(int iter) { arrangerIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
 
     // MuteMemo & SamplMemo: per-clip memorized track mutes and sample settings.
     bool isMuteMemoEnabled() const { return muteMemoEnabled.load(); }
@@ -263,7 +268,10 @@ private:
     using Track = std::array<Cell, lineCount>;
     using Pattern = std::array<Track, channelCount>;
     using PatternBank = std::array<Pattern, patternCount>;
-    std::array<std::array<int, iterationCount>, patternCount> clipIterations {};
+    // Null = follows main clip pattern; non-null = forked independent version.
+    std::array<std::array<std::unique_ptr<Pattern>, iterationCount>, patternCount> clipIterationPatterns {};
+    std::atomic<int> activeEditIteration { -1 };
+    std::atomic<int> arrangerIteration { -1 };
 
     std::atomic<bool> muteMemoEnabled { false };
     std::atomic<bool> sampleMemoEnabled { false };
