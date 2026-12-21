@@ -109,6 +109,18 @@ void StudioEngine::removeVst3Directory(int index)
 
 int StudioEngine::scanDefaultVst3Plugins()
 {
+    const auto deadManFile = settingsFile().getParentDirectory().getChildFile("vst3-deadman.txt");
+    deadManFile.getParentDirectory().createDirectory();
+
+    // If a previous scan crashed mid-plugin, blacklist that file so it never crashes again.
+    if (deadManFile.existsAsFile())
+    {
+        const auto crashed = deadManFile.loadFileAsString().trim();
+        if (crashed.isNotEmpty())
+            knownPlugins.addToBlacklist(crashed);
+        deadManFile.deleteFile();
+    }
+
     int found = 0;
     for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i)
     {
@@ -118,13 +130,36 @@ int StudioEngine::scanDefaultVst3Plugins()
 
         auto searchPaths = format->getDefaultLocationsToSearch();
         for (const auto& custom : vst3Directories)
-            searchPaths.addIfNotAlreadyThere(juce::File(custom));
+        {
+            const juce::File dir(custom);
+            if (dir.isDirectory())
+                searchPaths.addIfNotAlreadyThere(dir);
+        }
 
-        juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, juce::File());
+        juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, deadManFile, true);
         juce::String pluginName;
-        while (scanner.scanNextFile(true, pluginName))
-            ++found;
+        while (true)
+        {
+            bool keepGoing = false;
+            try
+            {
+                keepGoing = scanner.scanNextFile(true, pluginName);
+            }
+            catch (...)
+            {
+                const auto failed = scanner.getNextPluginFileThatWillBeScanned();
+                if (failed.isNotEmpty())
+                    knownPlugins.addToBlacklist(failed);
+                keepGoing = true;
+            }
+            if (pluginName.isNotEmpty())
+                ++found;
+            if (!keepGoing)
+                break;
+        }
     }
+
+    deadManFile.deleteFile();
     saveKnownPlugins();
     return found;
 }
