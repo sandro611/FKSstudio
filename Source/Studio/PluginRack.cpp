@@ -44,6 +44,57 @@ PluginRack::~PluginRack()
     clear();
 }
 
+namespace
+{
+void configurePluginBuses(juce::AudioPluginInstance& instance, bool isInstrument)
+{
+    // First enable all buses so plugins that default to disabled main output produce audio.
+    instance.enableAllBuses();
+
+    // Try a clean stereo main bus layout if supported by the plugin.
+    juce::AudioProcessor::BusesLayout layout = instance.getBusesLayout();
+    if (layout.outputBuses.size() > 0 && instance.isBusesLayoutSupported(layout))
+    {
+        if (layout.getMainOutputChannelSet().isDisabled())
+        {
+            layout.getMainOutputChannelSet() = juce::AudioChannelSet::stereo();
+            if (isInstrument && layout.inputBuses.size() > 0)
+                layout.getMainInputChannelSet() = juce::AudioChannelSet::disabled();
+            if (instance.isBusesLayoutSupported(layout))
+                instance.setBusesLayout(layout);
+        }
+    }
+    else
+    {
+        juce::AudioProcessor::BusesLayout stereoLayout;
+        if (!isInstrument)
+            stereoLayout.inputBuses.add(juce::AudioChannelSet::stereo());
+        stereoLayout.outputBuses.add(juce::AudioChannelSet::stereo());
+        if (instance.isBusesLayoutSupported(stereoLayout))
+            instance.setBusesLayout(stereoLayout);
+    }
+}
+
+void prepareSlotBuffers(PluginSlot& slot, int blockSize)
+{
+    if (slot.instance == nullptr)
+        return;
+    slot.numInChannels = juce::jmax(0, slot.instance->getTotalNumInputChannels());
+    slot.numOutChannels = juce::jmax(0, slot.instance->getTotalNumOutputChannels());
+    const int neededCh = juce::jmax(2, juce::jmax(slot.numInChannels, slot.numOutChannels));
+    slot.scratchBuffer.setSize(neededCh, juce::jmax(64, blockSize), false, true, false);
+}
+} // namespace
+
+void PluginRack::setPlayHead(juce::AudioPlayHead* newPlayHead)
+{
+    const juce::ScopedLock scoped(lock);
+    playHead = newPlayHead;
+    for (auto& slot : slots)
+        if (slot != nullptr && slot->instance != nullptr)
+            slot->instance->setPlayHead(playHead);
+}
+
 void PluginRack::prepare(double sampleRate, int maxBlockSize)
 {
     const juce::ScopedLock scoped(lock);
@@ -56,8 +107,10 @@ void PluginRack::prepare(double sampleRate, int maxBlockSize)
     {
         if (slot != nullptr && slot->instance != nullptr)
         {
+            slot->instance->setPlayHead(playHead);
             slot->instance->setRateAndBufferSizeDetails(sampleRate, maxBlockSize);
             slot->instance->prepareToPlay(sampleRate, maxBlockSize);
+            prepareSlotBuffers(*slot, maxBlockSize);
         }
     }
 }
@@ -79,7 +132,9 @@ void PluginRack::process(juce::AudioBuffer<float>& buffer)
 
 void PluginRack::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
-    if (buffer.getNumSamples() <= 0 || buffer.getNumChannels() <= 0)
+    const int numSamples = buffer.getNumSamples();
+    const int hostCh = buffer.getNumChannels();
+    if (numSamples <= 0 || hostCh <= 0)
         return;
 
     const juce::ScopedTryLock scoped(lock);
@@ -91,7 +146,37 @@ void PluginRack::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
         if (slot == nullptr || slot->instance == nullptr || slot->bypassed.load())
             continue;
 
-        slot->instance->processBlock(buffer, midi);
+        const int slotCh = slot->scratchBuffer.getNumChannels();
+        if (slotCh <= 0 || slot->scratchBuffer.getNumSamples() < numSamples)
+            continue;
+
+        // Clear full plugin buffer (including sidechain inputs and extra multi-out buses).
+        slot->scratchBuffer.clear(0, numSamples);
+
+        // Copy host L/R audio into the plugin's input channels.
+        const int copyIn = juce::jmin(hostCh, juce::jmin(slot->numInChannels, slotCh));
+        for (int c = 0; c < copyIn; ++c)
+            slot->scratchBuffer.copyFrom(c, 0, buffer, c, 0, numSamples);
+
+        // Pass a fresh copy of MIDI to each plugin so an earlier slot cannot drop notes.
+        slotMidi = midi;
+
+        juce::AudioBuffer<float> slice(slot->scratchBuffer.getArrayOfWritePointers(), slotCh, 0, numSamples);
+        slot->instance->processBlock(slice, slotMidi);
+
+        // Copy plugin output back to host buffer (center mono plugins onto stereo L/R).
+        if (slot->numOutChannels >= 2)
+        {
+            const int copyOut = juce::jmin(hostCh, juce::jmin(slot->numOutChannels, slotCh));
+            for (int c = 0; c < copyOut; ++c)
+                buffer.copyFrom(c, 0, slice, c, 0, numSamples);
+        }
+        else if (slot->numOutChannels == 1)
+        {
+            buffer.copyFrom(0, 0, slice, 0, 0, numSamples);
+            if (hostCh > 1)
+                buffer.copyFrom(1, 0, slice, 0, 0, numSamples);
+        }
     }
 }
 
@@ -144,12 +229,15 @@ bool PluginRack::addPlugin(const juce::PluginDescription& description,
     if (instance == nullptr)
         return false;
 
+    configurePluginBuses(*instance, description.isInstrument);
+    instance->setPlayHead(playHead);
     instance->setRateAndBufferSizeDetails(sr, bs);
     instance->prepareToPlay(sr, bs);
 
     auto slot = std::make_unique<PluginSlot>();
     slot->description = description;
     slot->instance = std::move(instance);
+    prepareSlotBuffers(*slot, bs);
 
     const juce::ScopedLock scoped(lock);
     if (static_cast<int>(slots.size()) >= maxInsertSlots)

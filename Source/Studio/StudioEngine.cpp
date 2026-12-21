@@ -8,6 +8,7 @@ namespace studio
 Lane::Lane(LaneType laneType) : type(laneType)
 {
     clips = std::make_shared<const ClipList>();
+    fxRack.setPlayHead(&playHead);
     if (type == LaneType::tracker)
     {
         processor = std::make_unique<FrankensteinAudioProcessor>();
@@ -1089,6 +1090,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 lane->wasPlayingMidi = false;
             }
 
+            lane->playHead.info.setBpm(bpm);
+            lane->playHead.info.setIsPlaying(isPlaying);
+            lane->playHead.info.setPpqPosition(startBeat);
+            lane->playHead.info.setTimeSignature(juce::AudioPlayHead::TimeSignature { beatsPerBar, 4 });
             lane->fxRack.process(part, lane->midi);
 
             if (audible)

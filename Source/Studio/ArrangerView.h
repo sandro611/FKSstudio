@@ -13,7 +13,7 @@ namespace studio
 {
 //  The timeline: a bar ruler on top and one row per lane. Clips are placed, moved and stretched
 //  with the mouse. Bars and beats run left to right.
-class TimelineCanvas final : public juce::Component, private juce::Timer
+class TimelineCanvas final : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     static constexpr int rulerHeight = 28;
@@ -30,6 +30,13 @@ public:
     void mouseMove(const juce::MouseEvent& event) override;
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
+
+    //  Drag and drop audio files from the OS directly onto audio lanes.
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragMove(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     void refreshSize();                       // after lanes or the zoom changed
 
@@ -82,6 +89,10 @@ private:
     juce::Colour shownAccent;
     int shownLaneCount = -1;
     std::unique_ptr<juce::FileChooser> audioChooser;
+
+    bool fileDragActive = false;
+    int fileDropLane = -1;     // existing audio lane index, or -2 for "create new audio lane"
+    int fileDropBeat = 0;
 };
 
 //  The left column of lane headers, one per lane: name, mute, solo and remove.

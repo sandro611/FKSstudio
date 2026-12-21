@@ -382,6 +382,44 @@ void PianoRollView::Grid::mouseUp(const juce::MouseEvent&)
     dragMode = DragMode::none;
 }
 
+void PianoRollView::Grid::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    if (!event.mods.isAltDown())
+    {
+        juce::Component::mouseWheelMove(event, wheel);
+        return;
+    }
+
+    bool onRightEdge = false;
+    const int hitId = findNoteAt(event.getPosition(), onRightEdge);
+    if (hitId < 0)
+        return;
+
+    const int delta = (wheel.deltaY > 0.0f ? 5 : -5);
+    int updatedVel = -1;
+    selectedNoteId = hitId;
+
+    owner.modifyTargetClip([&](Clip& clip)
+    {
+        for (auto& mn : clip.midiNotes)
+        {
+            if (mn.id == hitId)
+            {
+                mn.velocity = juce::jlimit(1, 127, mn.velocity + delta);
+                updatedVel = mn.velocity;
+                break;
+            }
+        }
+    });
+
+    if (updatedVel >= 1)
+    {
+        defaultVelocity = updatedVel;
+        owner.velocitySlider.setValue(static_cast<double>(updatedVel), juce::dontSendNotification);
+    }
+    repaint();
+}
+
 bool PianoRollView::Grid::keyPressed(const juce::KeyPress& key)
 {
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)

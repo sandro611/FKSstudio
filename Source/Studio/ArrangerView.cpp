@@ -333,6 +333,26 @@ void TimelineCanvas::paint(juce::Graphics& g)
         }
     }
 
+    // File drag-and-drop highlight on target audio lane.
+    if (fileDragActive && fileDropLane != -1)
+    {
+        const int yTop = (fileDropLane == -2)
+            ? rulerHeight + engine.getNumLanes() * laneHeight
+            : rulerHeight + fileDropLane * laneHeight;
+        const int dropX = xForBeat(fileDropBeat);
+        const juce::Rectangle<float> band(static_cast<float>(dropX), static_cast<float>(yTop + 2),
+                                          static_cast<float>(juce::jmax(80, xForBeat(fileDropBeat + beatsPerBar) - dropX)),
+                                          static_cast<float>(laneHeight - 4));
+        g.setColour(accent.withAlpha(0.16f));
+        g.fillRoundedRectangle(band, 4.0f);
+        g.setColour(accent.withAlpha(0.90f));
+        g.drawRoundedRectangle(band, 4.0f, 1.5f);
+        g.drawVerticalLine(dropX, static_cast<float>(yTop), static_cast<float>(yTop + laneHeight));
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.drawText(fileDropLane == -2 ? "DROP TO ADD AUDIO LANE" : "DROP AUDIO HERE",
+                   band.toNearestInt().reduced(8, 0), juce::Justification::centredLeft, true);
+    }
+
     // Playhead.
     const auto playhead = xForBeat(engine.getPositionBeats());
     g.setColour(accent);
@@ -341,6 +361,135 @@ void TimelineCanvas::paint(juce::Graphics& g)
     marker.addTriangle(static_cast<float>(playhead - 6), 0.0f, static_cast<float>(playhead + 6), 0.0f,
                        static_cast<float>(playhead), 9.0f);
     g.fillPath(marker);
+}
+
+
+namespace
+{
+bool isSupportedAudioExtension(const juce::String& path)
+{
+    const auto ext = juce::File(path).getFileExtension().toLowerCase();
+    return ext == ".wav" || ext == ".aiff" || ext == ".aif"
+        || ext == ".flac" || ext == ".ogg" || ext == ".mp3"
+        || ext == ".m4a" || ext == ".wma";
+}
+} // namespace
+
+bool TimelineCanvas::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (isSupportedAudioExtension(f))
+            return true;
+    return false;
+}
+
+void TimelineCanvas::fileDragEnter(const juce::StringArray& files, int x, int y)
+{
+    fileDragMove(files, x, y);
+}
+
+void TimelineCanvas::fileDragMove(const juce::StringArray& files, int x, int y)
+{
+    if (!isInterestedInFileDrag(files))
+    {
+        fileDragActive = false;
+        fileDropLane = -1;
+        repaint();
+        return;
+    }
+
+    const int rawLane = laneAtY(y);
+    int target = -1;
+    if (rawLane >= 0 && rawLane < engine.getNumLanes())
+    {
+        if (auto* lane = engine.getLane(rawLane); lane != nullptr && lane->type == LaneType::audio)
+            target = rawLane;
+    }
+    else if (y >= rulerHeight + engine.getNumLanes() * laneHeight && engine.getNumLanes() < maxLanes)
+    {
+        target = -2; // drop in empty space below lanes -> create a new audio lane
+    }
+
+    const int snap = juce::ModifierKeys::currentModifiers.isAltDown() ? 1 : beatsPerBar;
+    const int snappedBeat = juce::jmax(0, (static_cast<int>(std::floor(beatAtX(x))) / snap) * snap);
+
+    if (!fileDragActive || fileDropLane != target || fileDropBeat != snappedBeat)
+    {
+        fileDragActive = true;
+        fileDropLane = target;
+        fileDropBeat = snappedBeat;
+        repaint();
+    }
+}
+
+void TimelineCanvas::fileDragExit(const juce::StringArray&)
+{
+    if (fileDragActive || fileDropLane != -1)
+    {
+        fileDragActive = false;
+        fileDropLane = -1;
+        repaint();
+    }
+}
+
+void TimelineCanvas::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    fileDragMove(files, x, y);
+    const int target = fileDropLane;
+    const int dropBeat = fileDropBeat;
+    fileDragActive = false;
+    fileDropLane = -1;
+
+    if (target == -1)
+    {
+        repaint();
+        return;
+    }
+
+    juce::StringArray audioFiles;
+    for (const auto& f : files)
+        if (isSupportedAudioExtension(f) && juce::File(f).existsAsFile())
+            audioFiles.add(f);
+
+    if (audioFiles.isEmpty())
+    {
+        repaint();
+        return;
+    }
+
+    engine.pushUndoSnapshot();
+
+    int laneIndex = target;
+    if (laneIndex == -2)
+    {
+        if (auto* newLane = engine.addLane(LaneType::audio))
+        {
+            laneIndex = engine.getNumLanes() - 1;
+            juce::ignoreUnused(newLane);
+        }
+        else
+        {
+            repaint();
+            return;
+        }
+    }
+
+    int insertBeat = dropBeat;
+    for (const auto& path : audioFiles)
+    {
+        const juce::File af(path);
+        if (engine.loadAudioClip(laneIndex, insertBeat, af))
+        {
+            // Advance past the clip we just placed when dropping multiple files at once.
+            if (auto* lane = engine.getLane(laneIndex))
+                if (auto clips = lane->getClips())
+                    if (!clips->empty())
+                        insertBeat = juce::jmax(insertBeat + beatsPerBar, clips->back().endBeat());
+        }
+    }
+
+    refreshSize();
+    repaint();
 }
 
 int TimelineCanvas::laneAtY(int y) const

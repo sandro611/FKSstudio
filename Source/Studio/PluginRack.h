@@ -19,6 +19,11 @@ struct PluginSlot
     std::unique_ptr<juce::AudioPluginInstance> instance;
     std::atomic<bool> bypassed { false };
     std::unique_ptr<juce::DocumentWindow> editorWindow;
+    // Pre-allocated to match max(2, totalIn, totalOut) x maxBlockSize so sidechain/multi-out/mono
+    // VST3 plugins never read or write past the host's stereo buffer.
+    juce::AudioBuffer<float> scratchBuffer;
+    int numInChannels = 0;
+    int numOutChannels = 0;
 };
 
 //  Per-channel (or master) VST3 insert effects rack.
@@ -34,6 +39,7 @@ public:
     PluginRack& operator=(const PluginRack&) = delete;
 
     //  ---- Audio thread / lifecycle ----------------------------------------------------------
+    void setPlayHead(juce::AudioPlayHead* newPlayHead);
     void prepare(double sampleRate, int maxBlockSize);
     void release();
     void process(juce::AudioBuffer<float>& buffer);
@@ -69,7 +75,9 @@ public:
 private:
     mutable juce::CriticalSection lock;
     std::vector<std::unique_ptr<PluginSlot>> slots;
+    juce::AudioPlayHead* playHead = nullptr;
     juce::MidiBuffer scratchMidi;
+    juce::MidiBuffer slotMidi;
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;
 };
