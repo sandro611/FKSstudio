@@ -1,4 +1,6 @@
 #include <JuceHeader.h>
+#include <atomic>
+#include <thread>
 
 #include "StudioEngine.h"
 #include "ArrangerView.h"
@@ -155,15 +157,56 @@ public:
                 refresh();
             }
         };
+        clearBlacklistBtn.onClick = [this]
+        {
+            engine.clearVst3Blacklist();
+            refresh();
+        };
         scanBtn.onClick = [this]
         {
-            const int count = engine.scanDefaultVst3Plugins();
-            refresh();
-            statusLabel.setText("Scanned " + juce::String(count) + " file(s). "
-                                + juce::String(pluginNames.size()) + " known VST3 plugin(s).",
-                                juce::dontSendNotification);
+            if (isScanning)
+                return;
+            isScanning = true;
+            cancelScan.store(false);
+            scanBtn.setEnabled(false);
+            clearBlacklistBtn.setEnabled(false);
+            statusLabel.setText("Starting safe out-of-process VST3 scan...", juce::dontSendNotification);
+
+            if (scanThread.joinable())
+                scanThread.join();
+
+            juce::Component::SafePointer<PluginsPrefsTab> safe(this);
+            scanThread = std::thread([safe, this]
+            {
+                const int found = engine.scanDefaultVst3Plugins(
+                    [safe](const juce::String& status)
+                    {
+                        juce::MessageManager::callAsync([safe, status]
+                        {
+                            if (safe != nullptr)
+                                safe->statusLabel.setText(status, juce::dontSendNotification);
+                        });
+                    },
+                    &cancelScan);
+
+                juce::MessageManager::callAsync([safe, found]
+                {
+                    if (safe == nullptr)
+                        return;
+                    safe->isScanning = false;
+                    safe->scanBtn.setEnabled(true);
+                    safe->clearBlacklistBtn.setEnabled(true);
+                    safe->refresh();
+                    const int bl = safe->engine.getBlacklistedVst3Count();
+                    juce::String msg = "Added " + juce::String(found) + " plugin(s). "
+                                     + juce::String(safe->pluginNames.size()) + " known VST3 plugin(s).";
+                    if (bl > 0)
+                        msg += " " + juce::String(bl) + " skipped (crashed/timed out).";
+                    safe->statusLabel.setText(msg, juce::dontSendNotification);
+                });
+            });
         };
-        for (auto* b : { &addBtn, &removeBtn, &scanBtn })
+        for (auto* b : { &addBtn, &removeBtn, &clearBlacklistBtn, &scanBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
             b->setColour(juce::TextButton::textColourOffId, textColour);
@@ -189,6 +232,9 @@ public:
 
     ~PluginsPrefsTab() override
     {
+        cancelScan.store(true);
+        if (scanThread.joinable())
+            scanThread.join();
         dirList.setModel(nullptr);
         pluginList.setModel(nullptr);
     }
@@ -206,7 +252,9 @@ public:
         auto btnRow = area.removeFromTop(26);
         addBtn.setBounds(btnRow.removeFromLeft(110));
         btnRow.removeFromLeft(6);
-        removeBtn.setBounds(btnRow.removeFromLeft(120));
+        removeBtn.setBounds(btnRow.removeFromLeft(100));
+        btnRow.removeFromLeft(6);
+        clearBlacklistBtn.setBounds(btnRow.removeFromLeft(130));
         scanBtn.setBounds(btnRow.removeFromRight(140));
 
         area.removeFromTop(12);
@@ -227,7 +275,11 @@ private:
         for (const auto& desc : engine.getKnownPlugins().getTypes())
             pluginNames.add(desc.name + "  —  " + desc.manufacturerName);
         pluginList.updateContent();
-        statusLabel.setText(juce::String(pluginNames.size()) + " known VST3 plugin(s).", juce::dontSendNotification);
+        const int bl = engine.getBlacklistedVst3Count();
+        juce::String msg = juce::String(pluginNames.size()) + " known VST3 plugin(s).";
+        if (bl > 0)
+            msg += " " + juce::String(bl) + " blacklisted (crashed/timed out).";
+        statusLabel.setText(msg, juce::dontSendNotification);
     }
 
     void chooseDirectory()
@@ -257,8 +309,161 @@ private:
     juce::ListBox dirList, pluginList;
     juce::TextButton addBtn { "ADD FOLDER..." };
     juce::TextButton removeBtn { "REMOVE" };
+    juce::TextButton clearBlacklistBtn { "CLEAR BLACKLIST" };
     juce::TextButton scanBtn { "SCAN ALL FOLDERS" };
     std::unique_ptr<juce::FileChooser> chooser;
+    std::atomic<bool> cancelScan { false };
+    bool isScanning = false;
+    std::thread scanThread;
+};
+
+
+class ManualPrefsTab final : public juce::Component
+{
+public:
+    ManualPrefsTab()
+    {
+        headerLabel.setText("FKSTRACKER STUDIO — INSTRUCTION MANUAL", juce::dontSendNotification);
+        headerLabel.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+        headerLabel.setColour(juce::Label::textColourId, accent);
+        addAndMakeVisible(headerLabel);
+
+        manualText.setMultiLine(true, true);
+        manualText.setReadOnly(true);
+        manualText.setScrollbarsShown(true);
+        manualText.setCaretVisible(false);
+        manualText.setPopupMenuEnabled(true);
+        manualText.setColour(juce::TextEditor::backgroundColourId, background);
+        manualText.setColour(juce::TextEditor::textColourId, textColour);
+        manualText.setColour(juce::TextEditor::outlineColourId, lineColour);
+        manualText.setFont(juce::Font(juce::FontOptions(12.5f)));
+        manualText.setText(getManualText(), false);
+        manualText.setCaretPosition(0);
+        addAndMakeVisible(manualText);
+    }
+
+    void paint(juce::Graphics& g) override { g.fillAll(panel); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(12);
+        headerLabel.setBounds(area.removeFromTop(20));
+        area.removeFromTop(6);
+        manualText.setBounds(area);
+    }
+
+private:
+    static juce::String getManualText()
+    {
+        return
+            "TOP BAR & NAVIGATION\n"
+            "  ARRANGER / TRACKER / BAKE   Switch between the timeline, the 8-track tracker, and offline export.\n"
+            "  MIXER                       Toggle the bottom mixer dock inside the Arranger page.\n"
+            "  Scale (AUTO / 65%–150%)     Scales the entire Studio UI. AUTO adapts to smaller screens.\n"
+            "  UNDO / REDO                 40-step undo/redo stack for arranger edits (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z).\n"
+            "  Lane selector               Pick the active lane to edit in the Tracker page.\n"
+            "  |< / PLAY / STOP            Rewind to bar 1 or start/stop transport (Spacebar).\n"
+            "  BPM slider                  Project tempo (20.0–300.0 BPM).\n"
+            "  NEW / OPEN / SAVE           Create, load, or save .fks studio projects.\n"
+            "  PREFERENCES                 Open Audio (incl. ASIO on Windows), MIDI Clock, Plugins, and this Manual.\n"
+            "  Theme selector              Switch colour themes across all pages, Mixer, Piano Roll, and Audio panel.\n"
+            "\n"
+            "MOUSE WHEEL + MODIFIER CONTROLS\n"
+            "  Arranger Timeline:\n"
+            "    Wheel                     Scroll the timeline horizontally.\n"
+            "    Ctrl / Cmd + Wheel        Zoom timeline horizontally around the mouse cursor.\n"
+            "    Alt + Drag / Resize       Snap clip moves and edge resizes to 1 beat instead of 1 bar.\n"
+            "\n"
+            "  Tracker Grid:\n"
+            "    Wheel                     Scroll the pattern grid vertically.\n"
+            "    Shift + Wheel             Transpose the note under the cursor (or default input note) by ±1 semitone.\n"
+            "    Ctrl / Cmd + Wheel        Cycle the sample slice index on the note under the cursor.\n"
+            "    Effect Key + Wheel        Hold an effect key and scroll to adjust its parameters live.\n"
+            "                              The command column highlights with an accent pill and floating badge.\n"
+            "                              Tap the same effect key again to cycle to its next parameter.\n"
+            "    Right-click / Alt-click   Clear the clicked cell in the Tracker grid.\n"
+            "    Ctrl / Cmd + Drag         Copy the dragged cell instead of moving it.\n"
+            "\n"
+            "KEYBOARD SHORTCUTS\n"
+            "  Global / Studio:\n"
+            "    Space                     Play / Stop transport.\n"
+            "    Ctrl / Cmd + Z            Undo last arranger action.\n"
+            "    Ctrl / Cmd + Y            Redo arranger action.\n"
+            "    Ctrl / Cmd + Shift + Z    Redo arranger action.\n"
+            "\n"
+            "  Arranger:\n"
+            "    Delete / Backspace        Delete selected clip.\n"
+            "    Double-click MIDI/VST     Open the Piano Roll dock at the bottom.\n"
+            "    Double-click Audio clip   Open the Audio Clip Controls dock at the bottom.\n"
+            "    Click iteration 1–4       Jump straight to that clip iteration in the Tracker.\n"
+            "\n"
+            "  Tracker:\n"
+            "    Delete / Backspace        Clear selected cell.\n"
+            "    Ctrl / Cmd + C / V        Copy / Paste selected cell.\n"
+            "    Ctrl / Cmd + Z            Undo tracker edit.\n"
+            "    Ctrl / Cmd + Y / Shift+Z  Redo tracker edit.\n"
+            "    Enter                     Apply selected effect command to the current line.\n"
+            "    Up / Down arrows          Step through the effect command list.\n"
+            "    Click iter square 1–4     Edit that independent clip iteration (click again for main clip).\n"
+            "    Right-click iter 1–4      Menu to reset the iteration back to following the main clip.\n"
+            "\n"
+            "  Piano Roll (MIDI / VST Lanes):\n"
+            "    Delete / Backspace        Delete selected note.\n"
+            "\n"
+            "TRACKER EFFECT KEYS (PRESS TO APPLY, HOLD + WHEEL TO ADJUST)\n"
+            "  1 / X   Extend              Slice count (0 = off, 1–6).\n"
+            "  2       Vibrato             Speed (0–15), Depth (0–15).\n"
+            "  3       Arpeggio            First semitone (0–15), Second semitone (0–15).\n"
+            "  4       Roll                Repeats/line (1–15), Lines (1–15), Volume step %, Pitch step, Gate %.\n"
+            "  5       Delay               Ticks into the line (0–5).\n"
+            "  6       Cut                 Ticks into the line (0–5).\n"
+            "  7       Stretch             Amount (0–255), Window (0–5), Start %, Blur %, Mono %.\n"
+            "  8       Retrigger           Every N ticks (0–15), Fade per hit (0–15).\n"
+            "  9       Reverse             Backwards playback (0 = off, 1 = on).\n"
+            "  U       Slide Up            Speed (0–255).\n"
+            "  N       Slide Down          Speed (0–255).\n"
+            "  T       Tremolo             Speed (0–15), Depth (0–15).\n"
+            "  A       Volume Slide        Up per tick (0–15), Down per tick (0–15).\n"
+            "  P       Pan                 0–255 (128 = centre).\n"
+            "  O       Sample Offset       Start position (0–255).\n"
+            "  W       Stretch Window      Window size (0–4).\n"
+            "  L       Level               0–255 (255 = full).\n"
+            "\n"
+            "TRACKER MEMO BUTTONS\n"
+            "  SMO (Solo Memo)             Save/recall per-clip solo state.\n"
+            "  MMO (Mute Memo)             Save/recall per-clip mute state.\n"
+            "\n"
+            "ARRANGER LANES & DOCKED EDITORS\n"
+            "  Up to 8 lanes (Tracker, Audio, MIDI, VST). Each lane has Mute (M), Solo (S), and Edit/Roll buttons.\n"
+            "  Piano Roll (MIDI & VST)     Matches the Tracker grid look. Use INST: SELECT VST... to load,\n"
+            "                              browse, open the editor of, or remove the lane's VST3 instrument.\n"
+            "                              Includes SNAP, VEL slider, CLEAR, and close (X).\n"
+            "  Audio Clip Controls         Live waveform preview with Gain, Stretch, Offset sliders,\n"
+            "                              Reverse & Sync toggles, and LOAD / SPLIT / COPY / JOIN / DEL / X.\n"
+            "  Mixer                       Per-lane Gain, Pan, Mute, Solo, peak meters, VST3 FX rack, and Master.\n"
+            "\n"
+            "BAKE PAGE (OFFLINE EXPORT)\n"
+            "  Renders the whole arrangement to a single file.\n"
+            "  Formats                     WAV 16/24/32-bit float, AIFF 16/24-bit, FLAC 16/24-bit,\n"
+            "                              Ogg Vorbis (64–500 kbps). MP3 is not offered (no encoder included).\n"
+            "  Sample Rate & Tail          44.1 / 48 / 88.2 / 96 kHz, plus 0–16 s tail after the last clip.\n"
+            "  Loudness (BS.1770-4/R128)   Streaming (-14 LUFS), Podcast (-16 LUFS), Club (-9 LUFS),\n"
+            "                              Live broadcast (-23 LUFS), or Raw (no loudness change).\n"
+            "  Peak Limiter & Dither       Look-ahead peak limiter keeps sample peaks under -1 dBFS.\n"
+            "                              16-bit files automatically apply TPDF dither.\n"
+            "  Metadata Tags               Title, Artist, Album, Genre, Year, Comment\n"
+            "                              (written to WAV, FLAC, and Ogg Vorbis; AIFF holds no tags here).\n"
+            "  EXPORT                      Renders, normalizes, writes the file, and reports LUFS & peak dBFS.\n"
+            "\n"
+            "PREFERENCES TABS\n"
+            "  AUDIO                       Select driver (incl. ASIO on Windows), device, sample rate, buffer size.\n"
+            "  MIDI                        Choose MIDI Clock In (slave) and MIDI Clock Out (24 PPQN master).\n"
+            "  PLUGINS                     Manage VST3 search folders and scan plugins safely.\n"
+            "  MANUAL                      This reference guide.\n";
+    }
+
+    juce::Label headerLabel;
+    juce::TextEditor manualText;
 };
 
 class PreferencesPanel final : public juce::Component
@@ -272,8 +477,9 @@ public:
         tabs.addTab("AUDIO", panelRaised, new AudioPrefsTab(engineToUse), true);
         tabs.addTab("MIDI", panelRaised, new MidiPrefsTab(engineToUse), true);
         tabs.addTab("PLUGINS", panelRaised, new PluginsPrefsTab(engineToUse), true);
+        tabs.addTab("MANUAL", panelRaised, new ManualPrefsTab(), true);
         addAndMakeVisible(tabs);
-        setSize(580, 500);
+        setSize(680, 560);
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(panel); }
@@ -844,8 +1050,16 @@ public:
     const juce::String getApplicationVersion() override { return "0.1.0"; }
     bool moreThanOneInstanceAllowed() override          { return true; }
 
-    void initialise(const juce::String&) override
+    void initialise(const juce::String& commandLine) override
     {
+        auto args = juce::StringArray::fromTokens(commandLine, true);
+        if (args.size() >= 3 && args[0].unquoted() == "--scan-vst3")
+        {
+            const int code = studio::StudioEngine::runVst3ScanWorker(args[1].unquoted(), args[2].unquoted());
+            setApplicationReturnValue(code);
+            quit();
+            return;
+        }
         mainWindow = std::make_unique<MainWindow>(getApplicationName());
     }
 

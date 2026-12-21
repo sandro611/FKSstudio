@@ -200,8 +200,14 @@ public:
     juce::StringArray getVst3Directories() const { return vst3Directories; }
     void addVst3Directory(const juce::String& path);
     void removeVst3Directory(int index);
-    int scanDefaultVst3Plugins();
+    // Headless child-process worker invoked with "--scan-vst3 <file> <outXml>".
+    static int runVst3ScanWorker(const juce::String& vst3Path, const juce::String& outXmlPath);
+
+    int scanDefaultVst3Plugins(std::function<void(const juce::String& status)> onProgress = nullptr,
+                               const std::atomic<bool>* cancelFlag = nullptr);
     bool addVst3File(const juce::File& file, juce::String& errorOut);
+    int getBlacklistedVst3Count() const { return knownPlugins.getBlacklistedFiles().size(); }
+    void clearVst3Blacklist();
     bool addLaneEffect(int laneIndex, const juce::PluginDescription& desc, juce::String& errorOut);
     bool addMasterEffect(const juce::PluginDescription& desc, juce::String& errorOut);
 

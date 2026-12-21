@@ -1,21 +1,5 @@
 #include "StudioEngine.h"
 #include <algorithm>
-#if JUCE_WINDOWS && defined(_MSC_VER)
-#include <excpt.h>
-static int scanNextFileSeh(juce::PluginDirectoryScanner* scanner, juce::String* pluginName, bool* outKeepGoing)
-{
-    __try
-    {
-        *outKeepGoing = scanner->scanNextFile(true, *pluginName);
-        return 0;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        *outKeepGoing = false;
-        return 1;
-    }
-}
-#endif
 
 namespace studio
 {
@@ -124,24 +108,132 @@ void StudioEngine::removeVst3Directory(int index)
     saveSettings();
 }
 
-int StudioEngine::scanDefaultVst3Plugins()
+void StudioEngine::clearVst3Blacklist()
 {
-    const auto deadManFile = settingsFile().getParentDirectory().getChildFile("vst3-deadman.txt");
-    deadManFile.getParentDirectory().createDirectory();
+    knownPlugins.clearBlacklistedFiles();
+    saveKnownPlugins();
+}
 
-    // If a previous scan crashed mid-plugin, blacklist it and persist immediately.
-    if (deadManFile.existsAsFile())
+int StudioEngine::runVst3ScanWorker(const juce::String& vst3Path, const juce::String& outXmlPath)
+{
+    if (vst3Path.isEmpty() || outXmlPath.isEmpty())
+        return 2;
+
+    juce::AudioPluginFormatManager formats;
+    formats.addDefaultFormats();
+
+    juce::OwnedArray<juce::PluginDescription> results;
+    for (int i = 0; i < formats.getNumFormats(); ++i)
     {
-        const auto crashed = deadManFile.loadFileAsString().trim();
-        if (crashed.isNotEmpty())
-        {
-            knownPlugins.addToBlacklist(crashed);
-            saveKnownPlugins();
-        }
-        deadManFile.deleteFile();
+        auto* format = formats.getFormat(i);
+        if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
+            continue;
+
+        if (!format->fileMightContainThisPluginType(vst3Path))
+            continue;
+
+        format->findAllTypesForFile(results, vst3Path);
     }
 
-    int found = 0;
+    juce::XmlElement root("VST3_SCAN_RESULT");
+    for (auto* desc : results)
+    {
+        if (desc != nullptr)
+            if (auto xml = desc->createXml())
+                root.addChildElement(xml.release());
+    }
+
+    const juce::File outFile(outXmlPath);
+    outFile.getParentDirectory().createDirectory();
+    if (!root.writeTo(outFile))
+        return 3;
+    return 0;
+}
+
+namespace
+{
+// Launches a hidden child copy of this executable to probe one VST3 file in isolation.
+// If the plugin crashes, aborts, hits __fastfail, corrupts memory, or hangs on a dialog,
+// only the child process dies — FKStracker Studio stays alive.
+bool probeVst3OutOfProcess(const juce::String& vst3Path,
+                           juce::OwnedArray<juce::PluginDescription>& outResults,
+                           bool& outTimedOut,
+                           juce::String& outError)
+{
+    outResults.clear();
+    outTimedOut = false;
+
+    const auto selfExe = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+    if (!selfExe.existsAsFile())
+    {
+        outError = "Cannot locate host executable for safe plugin scanning.";
+        return false;
+    }
+
+    const auto tempXml = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("fks-vst3-scan-" + juce::Uuid().toString() + ".xml");
+    if (tempXml.existsAsFile())
+        tempXml.deleteFile();
+
+    juce::StringArray args;
+    args.add(selfExe.getFullPathName());
+    args.add("--scan-vst3");
+    args.add(vst3Path);
+    args.add(tempXml.getFullPathName());
+
+    juce::ChildProcess child;
+    if (!child.start(args, 0))
+    {
+        outError = "Failed to start plugin scan worker process.";
+        return false;
+    }
+
+    const int timeoutMs = 15000;
+    const bool finished = child.waitForProcessToFinish(timeoutMs);
+    if (!finished)
+    {
+        child.kill();
+        tempXml.deleteFile();
+        outTimedOut = true;
+        outError = "Timed out while scanning plugin.";
+        return false;
+    }
+
+    const auto exitCode = child.getExitCode();
+    if (exitCode != 0)
+    {
+        tempXml.deleteFile();
+        outError = "Plugin crashed scan worker (exit code " + juce::String(static_cast<int>(exitCode)) + ").";
+        return false;
+    }
+
+    if (tempXml.existsAsFile())
+    {
+        if (auto root = juce::XmlDocument::parse(tempXml))
+        {
+            for (auto* childXml : root->getChildIterator())
+            {
+                auto desc = std::make_unique<juce::PluginDescription>();
+                if (desc->loadFromXml(*childXml))
+                    outResults.add(desc.release());
+            }
+        }
+        tempXml.deleteFile();
+    }
+    return true;
+}
+} // namespace
+
+int StudioEngine::scanDefaultVst3Plugins(std::function<void(const juce::String& status)> onProgress,
+                                         const std::atomic<bool>* cancelFlag)
+{
+    juce::StringArray candidates;
+    juce::StringArray knownFiles;
+    for (const auto& desc : knownPlugins.getTypes())
+        knownFiles.addIfNotAlreadyThere(desc.fileOrIdentifier);
+
+    const auto blacklisted = knownPlugins.getBlacklistedFiles();
+
     for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i)
     {
         auto* format = pluginFormatManager.getFormat(i);
@@ -156,63 +248,52 @@ int StudioEngine::scanDefaultVst3Plugins()
                 searchPaths.addIfNotAlreadyThere(dir);
         }
 
-        // allowPluginsWhichRequireAsynchronousInstantiation = false avoids Windows sync-scan crashes.
-        juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, deadManFile, false);
-        juce::String pluginName;
-        int guard = 0;
-        while (guard++ < 4096)
+        const auto foundFiles = format->searchPathsForPlugins(searchPaths, true, false);
+        for (const auto& path : foundFiles)
         {
-            const auto nextFile = scanner.getNextPluginFileThatWillBeScanned();
-            if (nextFile.isNotEmpty())
-            {
-                // Avoid scanning our own plugin inside the host process.
-                if (juce::File(nextFile).getFileName().containsIgnoreCase("FKStracker"))
-                {
-                    if (!scanner.skipNextFile())
-                        break;
-                    continue;
-                }
-                deadManFile.replaceWithText(nextFile);
-            }
-
-            pluginName.clear();
-            bool keepGoing = false;
-            bool crashed = false;
-#if JUCE_WINDOWS && defined(_MSC_VER)
-            if (scanNextFileSeh(&scanner, &pluginName, &keepGoing) != 0)
-                crashed = true;
-#else
-            try
-            {
-                keepGoing = scanner.scanNextFile(true, pluginName);
-            }
-            catch (...)
-            {
-                crashed = true;
-            }
-#endif
-            if (crashed)
-            {
-                if (nextFile.isNotEmpty())
-                {
-                    knownPlugins.addToBlacklist(nextFile);
-                    saveKnownPlugins();
-                }
-                deadManFile.deleteFile();
-                if (!scanner.skipNextFile())
-                    break;
+            if (path.isEmpty())
                 continue;
-            }
-
-            deadManFile.deleteFile();
-            if (pluginName.isNotEmpty())
-                ++found;
-            if (!keepGoing)
-                break;
+            // Skip our own plugin inside the host process.
+            if (juce::File(path).getFileName().containsIgnoreCase("FKStracker"))
+                continue;
+            if (blacklisted.contains(path) || knownFiles.contains(path))
+                continue;
+            candidates.addIfNotAlreadyThere(path);
         }
     }
 
-    deadManFile.deleteFile();
+    int found = 0;
+    const int total = candidates.size();
+    for (int i = 0; i < total; ++i)
+    {
+        if (cancelFlag != nullptr && cancelFlag->load())
+            break;
+
+        const auto& path = candidates[i];
+        const auto name = juce::File(path).getFileName();
+        if (onProgress != nullptr)
+            onProgress("Scanning " + juce::String(i + 1) + "/" + juce::String(total) + ": " + name);
+
+        juce::OwnedArray<juce::PluginDescription> results;
+        bool timedOut = false;
+        juce::String err;
+        if (!probeVst3OutOfProcess(path, results, timedOut, err))
+        {
+            // Crash or hang isolated in worker process: blacklist and keep going.
+            knownPlugins.addToBlacklist(path);
+            saveKnownPlugins();
+            continue;
+        }
+
+        for (auto* desc : results)
+        {
+            knownPlugins.addType(*desc);
+            ++found;
+        }
+        if (results.size() > 0)
+            saveKnownPlugins();
+    }
+
     saveKnownPlugins();
     return found;
 }
@@ -225,29 +306,26 @@ bool StudioEngine::addVst3File(const juce::File& file, juce::String& errorOut)
         return false;
     }
 
-    bool added = false;
-    for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i)
+    juce::OwnedArray<juce::PluginDescription> results;
+    bool timedOut = false;
+    if (!probeVst3OutOfProcess(file.getFullPathName(), results, timedOut, errorOut))
     {
-        auto* format = pluginFormatManager.getFormat(i);
-        if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
-            continue;
+        knownPlugins.addToBlacklist(file.getFullPathName());
+        saveKnownPlugins();
+        return false;
+    }
 
-        if (!format->fileMightContainThisPluginType(file.getFullPathName()))
-            continue;
-
-        juce::OwnedArray<juce::PluginDescription> results;
-        format->findAllTypesForFile(results, file.getFullPathName());
-        for (auto* desc : results)
-        {
-            knownPlugins.addType(*desc);
-            added = true;
-        }
+    bool added = false;
+    for (auto* desc : results)
+    {
+        knownPlugins.addType(*desc);
+        added = true;
     }
 
     if (added)
         saveKnownPlugins();
     else
-        errorOut = "No VST3 effect found in " + file.getFileName();
+        errorOut = "No VST3 plugin found in " + file.getFileName();
     return added;
 }
 
