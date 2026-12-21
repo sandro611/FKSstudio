@@ -1230,15 +1230,15 @@ public:
         // glide over the block, and the unit stays active until they are back at 1.
         {
             float targetL = 1.0f, targetR = 1.0f;
-        delayFx.process(left, right, numSamples, settings.delay);
-        phaserFx.process(left, right, numSamples, settings.phaser);
-        chorusFx.process(left, right, numSamples, settings.chorus);
-        flangerFx.process(left, right, numSamples, settings.flanger);
+        delayFx.process(left, right, count, settings.delay);
+        phaserFx.process(left, right, count, settings.phaser);
+        chorusFx.process(left, right, count, settings.chorus);
+        flangerFx.process(left, right, count, settings.flanger);
 
         {
             const float w = std::clamp(settings.width, 0.0f, 2.0f);
             float sumSide = 0.0f, sumTotal = 0.0f;
-            for (int i = 0; i < numSamples; ++i)
+            for (int i = 0; i < count; ++i)
             {
                 const float mid = 0.5f * (left[i] + right[i]);
                 const float side = 0.5f * (left[i] - right[i]) * w;
