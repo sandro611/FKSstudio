@@ -59,7 +59,6 @@ target_link_libraries(FrankensteinTracker2 PRIVATE
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_dsp
-    juce::juce_opengl
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
@@ -143,6 +142,7 @@ target_link_libraries(FKStrackerStudio PRIVATE
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_dsp
+    juce::juce_opengl
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
