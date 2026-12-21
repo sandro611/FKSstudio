@@ -142,6 +142,9 @@ public:
     void resetClipIterationToMain(int clip, int iter);
     int getActiveEditIteration() const { return activeEditIteration.load(std::memory_order_relaxed); }
     void setActiveEditIteration(int iter) { activeEditIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
+    int getPlayingIteration() const { return playingIteration.load(std::memory_order_relaxed); }
+    bool isIterationAutoCycleEnabled() const { return iterationAutoCycle.load(std::memory_order_relaxed); }
+    void setIterationAutoCycleEnabled(bool enabled) { iterationAutoCycle.store(enabled, std::memory_order_relaxed); }
     void setArrangerIteration(int iter) { arrangerIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
 
     // MuteMemo & SamplMemo: per-clip memorized track mutes and sample settings.
@@ -271,6 +274,8 @@ private:
     // Null = follows main clip pattern; non-null = forked independent version.
     std::array<std::array<std::unique_ptr<Pattern>, iterationCount>, patternCount> clipIterationPatterns {};
     std::atomic<int> activeEditIteration { -1 };
+    std::atomic<int> playingIteration { -1 };
+    std::atomic<bool> iterationAutoCycle { true };
     std::atomic<int> arrangerIteration { -1 };
 
     std::atomic<bool> muteMemoEnabled { false };

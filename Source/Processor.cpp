@@ -1938,9 +1938,25 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
     }
     const auto framesPerTick = framesPerLine / static_cast<double>(ft::kTicksPerLine);
 
-    const int activeIter = arrangerPattern.load(std::memory_order_relaxed) >= 0
-                               ? arrangerIteration.load(std::memory_order_relaxed)
-                               : activeEditIteration.load(std::memory_order_relaxed);
+    int activeIter = -1;
+    if (arrangerPattern.load(std::memory_order_relaxed) >= 0)
+    {
+        activeIter = arrangerIteration.load(std::memory_order_relaxed);
+    }
+    else
+    {
+        const int editIter = activeEditIteration.load(std::memory_order_relaxed);
+        if (editIter >= 0)
+        {
+            activeIter = editIter;
+        }
+        else if (iterationAutoCycle.load(std::memory_order_relaxed) && length > 0)
+        {
+            const int loopIndex = static_cast<int>(std::floor(static_cast<double>(absoluteLine) / static_cast<double>(length)));
+            activeIter = ((loopIndex % iterationCount) + iterationCount) % iterationCount;
+        }
+    }
+    playingIteration.store(activeIter, std::memory_order_relaxed);
     {
         const juce::SpinLock::ScopedLockType lock(patternLock);
         const Pattern* srcPattern = &patternBank[static_cast<size_t>(patternIndex)];
@@ -2265,6 +2281,7 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
 
     if (!running || bpm <= 0.0)
     {
+        playingIteration.store(-1, std::memory_order_relaxed);
         stopVoices(generatedMidi);
 
         const auto stoppedFrames = buffer.getNumSamples();
@@ -2631,6 +2648,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
     }
 
     juce::ValueTree itersTree("ClipIterations");
+    itersTree.setProperty("autoCycle", iterationAutoCycle.load(std::memory_order_relaxed), nullptr);
     {
         const juce::SpinLock::ScopedLockType lock(patternLock);
         for (int p = 0; p < patternCount; ++p)
@@ -2749,6 +2767,8 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
                     p.reset();
         }
         const auto itersTree = tracker.getChildWithName("ClipIterations");
+        if (itersTree.isValid())
+            iterationAutoCycle.store(static_cast<bool>(itersTree.getProperty("autoCycle", true)), std::memory_order_relaxed);
         if (itersTree.isValid())
         {
             for (int i = 0; i < itersTree.getNumChildren(); ++i)
