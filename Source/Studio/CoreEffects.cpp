@@ -597,7 +597,7 @@ public:
                 pd.name,
                 juce::NormalisableRange<float>(pd.minVal, pd.maxVal),
                 pd.defVal);
-            addParameter(param);
+            juce::AudioProcessor::addParameter(param);
             params[static_cast<size_t>(i)] = param;
         }
     }
@@ -691,14 +691,12 @@ public:
         envBands = { 0.0f, 0.0f, 0.0f, 0.0f };
         holdCounter = 0;
         lfoPhase = 0.0f;
-        lfoPhase2 = 0.0f;
         ringPhase = 0.0f;
         grainPhase = 0.0f;
         crushCounter = 0;
         crushHoldL = 0.0f;
         crushHoldR = 0.0f;
         slicePhase = 0;
-        tapeStopPos = 0.0f;
         tapeStopRate = 1.0f;
         lastZeroCrossSample = 0;
         sampleCounter = 0;
@@ -1927,11 +1925,11 @@ private:
     float env = 0.0f;
     std::array<float, 4> envBands {};
     int holdCounter = 0;
-    float lfoPhase = 0.0f, lfoPhase2 = 0.0f, ringPhase = 0.0f, grainPhase = 0.0f;
+    float lfoPhase = 0.0f, ringPhase = 0.0f, grainPhase = 0.0f;
     int crushCounter = 0;
     float crushHoldL = 0.0f, crushHoldR = 0.0f;
     int slicePhase = 0;
-    float tapeStopPos = 0.0f, tapeStopRate = 1.0f;
+    float tapeStopRate = 1.0f;
     int lastZeroCrossSample = 0, sampleCounter = 0;
     float prevTunerSample = 0.0f, smoothedFreq = 0.0f;
 
