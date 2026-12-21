@@ -2434,7 +2434,7 @@ void FrankensteinAudioProcessor::saveMuteMemoForClip(int clip)
     for (int ch = 0; ch < channelCount; ++ch)
     {
         bool muted = false;
-        if (auto* p = parameters.getRawParameterValue("mute" + juce::String(ch)))
+        if (auto* p = parameters.getRawParameterValue(parameterId("mute", ch)))
             muted = p->load() >= 0.5f;
         clipMuteMemo[static_cast<size_t>(clip)][static_cast<size_t>(ch)] = muted;
     }
@@ -2452,7 +2452,7 @@ void FrankensteinAudioProcessor::applyMuteMemoForClip(int clip)
     }
     for (int ch = 0; ch < channelCount; ++ch)
     {
-        if (auto* p = parameters.getParameter("mute" + juce::String(ch)))
+        if (auto* p = parameters.getParameter(parameterId("mute", ch)))
         {
             const float target = clipMuteMemo[static_cast<size_t>(clip)][static_cast<size_t>(ch)] ? 1.0f : 0.0f;
             p->setValueNotifyingHost(target);

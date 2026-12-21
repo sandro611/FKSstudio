@@ -292,6 +292,7 @@ bool TrackerGrid::effectKeyRepeat(int command)
     effectKeyCommand = command;
     effectParamCommand = -1;
     effectParamIndex = 0;
+    activeParamBadge.clear();
     return false;
 }
 
@@ -306,9 +307,14 @@ void TrackerGrid::resetEffectEdit()
 void TrackerGrid::announceEffectParameter(int command, const juce::String& valueText)
 {
     const auto& params = effectParameters(command);
-    if (params.empty() || !onStatus)
+    if (params.empty())
         return;
     const auto& param = params[static_cast<size_t>(effectParamIndex)];
+    activeParamBadge = param.name + " ["
+                     + juce::String(effectParamIndex + 1) + "/" + juce::String(static_cast<int>(params.size())) + "]"
+                     + (valueText.isNotEmpty() ? "  " + valueText : juce::String());
+    if (!onStatus)
+        return;
     onStatus(FrankensteinAudioProcessor::commandName(command).toUpperCase() + "     " + param.name + "  ["
              + juce::String(effectParamIndex + 1) + " of " + juce::String(static_cast<int>(params.size())) + "]"
              + (valueText.isNotEmpty() ? "  =  " + valueText : juce::String())
@@ -556,11 +562,39 @@ void TrackerGrid::paint(juce::Graphics& g)
             g.drawText(value, textBounds, juce::Justification::centredLeft, true);
             if (hasCommand)
             {
-                g.setColour(commandColour);
-                g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+                const bool highlightParam = (line == selectedLine && track == selectedTrack
+                                             && effectParamCommand == cell.command.command
+                                             && activeParamBadge.isNotEmpty());
                 auto commandBounds = cellBounds.toNearestInt().reduced(2, 0);
                 commandBounds.setLeft(commandBounds.getRight() - 42);
+                if (highlightParam)
+                {
+                    const auto pill = commandBounds.toFloat().expanded(2.0f, -1.0f);
+                    g.setColour(accent.withAlpha(0.32f));
+                    g.fillRoundedRectangle(pill, 2.5f);
+                    g.setColour(accent);
+                    g.drawRoundedRectangle(pill, 2.5f, 1.4f);
+                }
+                g.setColour(highlightParam ? accent : commandColour);
+                g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
                 g.drawText(commandText(cell.command), commandBounds, juce::Justification::centredRight, true);
+
+                if (highlightParam)
+                {
+                    const int badgeW = juce::jlimit(88, 220, static_cast<int>(activeParamBadge.length()) * 7 + 16);
+                    const int badgeH = 18;
+                    const int bx = juce::jlimit(lineNumberWidth + 4, juce::jmax(lineNumberWidth + 4, getWidth() - badgeW - 6),
+                                                static_cast<int>(cellBounds.getRight()) - badgeW);
+                    const int by = y > headerHeight + badgeH + 4 ? y - badgeH - 2 : y + rowHeight + 2;
+                    const juce::Rectangle<float> badge(static_cast<float>(bx), static_cast<float>(by),
+                                                       static_cast<float>(badgeW), static_cast<float>(badgeH));
+                    g.setColour(panel.withAlpha(0.95f));
+                    g.fillRoundedRectangle(badge, 3.0f);
+                    g.setColour(accent);
+                    g.drawRoundedRectangle(badge, 3.0f, 1.2f);
+                    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+                    g.drawText(activeParamBadge, badge.toNearestInt(), juce::Justification::centred, true);
+                }
             }
         }
     }
@@ -930,7 +964,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     applyColourTheme(baseColourTheme);
     setSize(1280, 900);
     setResizable(true, true);
-    setResizeLimits(1100, 760, 1900, 1300);
+    setResizeLimits(720, 480, 2560, 1600);
 
     minimiseButton.setButtonText(juce::String::fromUTF8("\xe2\x80\x93"));
     minimiseButton.setTooltip("Minimise: shrink the window to the transport strip. Click again to restore");
@@ -976,6 +1010,20 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         juce::MessageManager::callAsync([] { for (auto* editor : liveEditors()) editor->remapColours(); });
     };
     addAndMakeVisible(themeBox);
+
+    scaleBox.addItem("AUTO", 1);
+    scaleBox.addItem("65%", 2);
+    scaleBox.addItem("75%", 3);
+    scaleBox.addItem("85%", 4);
+    scaleBox.addItem("100%", 5);
+    scaleBox.addItem("115%", 6);
+    scaleBox.addItem("125%", 7);
+    scaleBox.addItem("150%", 8);
+    scaleBox.setTooltip("UI scale (AUTO shrinks cleanly on smaller screens)");
+    styleComboBox(scaleBox);
+    scaleBox.setSelectedId(1, juce::dontSendNotification);
+    scaleBox.onChange = [this] { applyUiScale(scaleBox.getSelectedId()); };
+    addAndMakeVisible(scaleBox);
 
     logoImage.setImage(juce::ImageCache::getFromMemory(BinaryData::logo_png, BinaryData::logo_pngSize));
     addAndMakeVisible(logoImage);
@@ -1673,7 +1721,7 @@ void FrankensteinAudioProcessorEditor::toggleMinimised()
     else
     {
         minimised = false;
-        setResizeLimits(1100, 760, 1900, 1300);
+        setResizeLimits(720, 480, 2560, 1600);
         setSize(getWidth(), juce::jlimit(760, 1300, heightBeforeMinimise));
     }
     minimiseButton.setButtonText(minimised ? juce::String::fromUTF8("\xe2\x96\xa1") : juce::String::fromUTF8("\xe2\x80\x93"));
@@ -1763,6 +1811,37 @@ void FrankensteinAudioProcessorEditor::setEmbedded(bool embedded)
         setResizable(false, false);
     }
 }
+void FrankensteinAudioProcessorEditor::applyUiScale(int choiceId)
+{
+    float s = 1.0f;
+    switch (choiceId)
+    {
+        case 2: s = 0.65f; break;
+        case 3: s = 0.75f; break;
+        case 4: s = 0.85f; break;
+        case 5: s = 1.00f; break;
+        case 6: s = 1.15f; break;
+        case 7: s = 1.25f; break;
+        case 8: s = 1.50f; break;
+        default: // AUTO
+        {
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            {
+                const int h = display->userArea.getHeight();
+                if (h < 760) s = 0.72f;
+                else if (h < 860) s = 0.82f;
+                else if (h < 960) s = 0.90f;
+                else s = 1.0f;
+            }
+            break;
+        }
+    }
+    uiScale = s;
+    setScaleFactor(s);
+    resized();
+    repaint();
+}
+
 void FrankensteinAudioProcessorEditor::remapColours()
 {
     for (const auto& entry : baseColours)
@@ -1974,12 +2053,28 @@ void FrankensteinAudioProcessorEditor::refreshClipIterations()
     const int selectedClip = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, patternBox.getSelectedId() - 1);
     const int editIter = processor.getActiveEditIteration();
 
+    std::uint64_t customMask = 0;
+    for (int clip = 0; clip < FrankensteinAudioProcessor::patternCount; ++clip)
+        for (int iter = 0; iter < FrankensteinAudioProcessor::iterationCount; ++iter)
+            if (processor.isClipIterationCustom(clip, iter))
+                customMask |= (std::uint64_t { 1 } << (clip * FrankensteinAudioProcessor::iterationCount + iter));
+
+    const bool stateUnchanged = (lastIterClip == selectedClip && lastIterEdit == editIter
+                                 && lastIterCustomMask == customMask && lastIterTheme == accent.getARGB());
+    if (stateUnchanged)
+        return;
+
+    lastIterClip = selectedClip;
+    lastIterEdit = editIter;
+    lastIterCustomMask = customMask;
+    lastIterTheme = accent.getARGB();
+
     for (int clip = 0; clip < FrankensteinAudioProcessor::patternCount; ++clip)
     {
         for (int iter = 0; iter < FrankensteinAudioProcessor::iterationCount; ++iter)
         {
             auto& sq = clipIterButtons[static_cast<size_t>(clip)][static_cast<size_t>(iter)];
-            const bool custom = processor.isClipIterationCustom(clip, iter);
+            const bool custom = (customMask & (std::uint64_t { 1 } << (clip * FrankensteinAudioProcessor::iterationCount + iter))) != 0;
             const bool selected = (clip == selectedClip && editIter == iter);
 
             sq.setButtonText(juce::String(iter + 1));
@@ -2309,6 +2404,7 @@ void FrankensteinAudioProcessorEditor::resized()
     const auto left = 22;
     themeBox.setBounds(getWidth() - 232, 10, 100, 24);
     fxButton.setBounds(getWidth() - 318, 10, 80, 24);
+    scaleBox.setBounds(getWidth() - 396, 10, 72, 24);
     fxPanel.setBounds(14, 140, getWidth() - 28, juce::jmax(300, getHeight() - 150));
     const auto scopeX = juce::jmax(680, getWidth() - 486);
     scope.setBounds(scopeX, 288, juce::jmax(120, getWidth() - 230 - scopeX), 48);
@@ -2357,8 +2453,8 @@ void FrankensteinAudioProcessorEditor::resized()
         trackGains[index].setBounds(x + 57, 205, juce::jmax(30, trackWidth - 63), 26);
     }
     clipLabel.setBounds(left, 246, 124, 14);
-    muteMemoButton.setBounds(left, 266, 58, 19);
-    sampleMemoButton.setBounds(left + 61, 266, 60, 19);
+    muteMemoButton.setBounds(left, 266, 42, 16);
+    sampleMemoButton.setBounds(left + 46, 266, 42, 16);
     const auto clipStartX = 140;
     const auto clipGap = 3;
     const auto clipWidth = juce::jmax(34, (getWidth() - clipStartX - 28 - (FrankensteinAudioProcessor::patternCount - 1) * clipGap) / FrankensteinAudioProcessor::patternCount);
@@ -2455,7 +2551,7 @@ void FrankensteinAudioProcessorEditor::resized()
     savePatternButton.setBounds(772, rowY, 104, 26);
     loadPatternButton.setBounds(884, rowY, 104, 26);
     const auto gridTop = 556;
-    trackerViewport.setBounds(viewportX, gridTop, viewportWidth, juce::jmax(160, getHeight() - gridTop - 32));
+    trackerViewport.setBounds(viewportX, gridTop, viewportWidth, juce::jmax(220, getHeight() - gridTop - 32));
     grid.setSize(viewportWidth, 31 + FrankensteinAudioProcessor::lineCount * 24);
     footerLabel.setBounds(left, getHeight() - 24, getWidth() - 44, 18);
 }

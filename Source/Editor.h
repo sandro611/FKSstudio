@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <functional>
 
@@ -56,6 +57,7 @@ private:
     int effectKeyCommand = -1;
     int effectParamCommand = -1;
     int effectParamIndex = 0;
+    juce::String activeParamBadge;
 
     void parentHierarchyChanged() override;
     void selectTrack(int track);
@@ -355,8 +357,8 @@ private:
     };
     std::array<std::array<IterationSquareButton, FrankensteinAudioProcessor::iterationCount>,
                FrankensteinAudioProcessor::patternCount> clipIterButtons;
-    juce::TextButton muteMemoButton   { "M.MEMO" };
-    juce::TextButton sampleMemoButton { "S.MEMO" };
+    juce::TextButton muteMemoButton   { "MMO" };
+    juce::TextButton sampleMemoButton { "SMO" };
     int previousClipForMemo = 0;
     juce::ComboBox lengthBox;
     juce::ComboBox selectedTrackBox;
@@ -364,6 +366,13 @@ private:
     juce::ComboBox noteInputBox;
 
     juce::ComboBox themeBox;
+    juce::ComboBox scaleBox;
+    float uiScale = 1.0f;
+    int lastIterClip = -2;
+    int lastIterEdit = -2;
+    std::uint64_t lastIterCustomMask = 0;
+    juce::uint32 lastIterTheme = 0;
+    void applyUiScale(int choiceId);
     std::vector<ThemedColour> baseColours;
     juce::TextButton minimiseButton;
     juce::TextButton pinButton;
