@@ -5,6 +5,7 @@
 #include "MixerView.h"
 #include "PianoRollView.h"
 #include "AudioClipPanel.h"
+#include "BakeView.h"
 #include "../Editor.h"
 #include "../Shared.h"
 
@@ -286,7 +287,7 @@ class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
     StudioMainComponent()
-        : arranger(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine)
+        : arranger(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), bakeView(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -298,11 +299,14 @@ public:
 
         arrangerBtn.setClickingTogglesState(true);
         trackerBtn.setClickingTogglesState(true);
+        bakeBtn.setClickingTogglesState(true);
         arrangerBtn.setRadioGroupId(1);
         trackerBtn.setRadioGroupId(1);
+        bakeBtn.setRadioGroupId(1);
         arrangerBtn.setToggleState(true, juce::dontSendNotification);
-        arrangerBtn.onClick = [this] { showTracker(false); };
-        trackerBtn.onClick  = [this] { showTracker(true); };
+        arrangerBtn.onClick = [this] { showPage(ActivePage::arranger); };
+        trackerBtn.onClick  = [this] { showPage(ActivePage::tracker); };
+        bakeBtn.onClick     = [this] { showPage(ActivePage::bake); };
 
         mixerBtn.setClickingTogglesState(true);
         mixerBtn.setToggleState(showingMixer, juce::dontSendNotification);
@@ -316,7 +320,7 @@ public:
                 pianoRoll.setVisible(false);
                 audioClipPanel.setVisible(false);
             }
-            mixer.setVisible(!showingTracker && showingMixer && !showingPianoRoll && !showingAudioControls);
+            mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls);
             resized();
         };
 
@@ -364,6 +368,7 @@ public:
             mixer.refreshTheme();
             pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
             audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
             applyTopBarColours();
             repaint();
         };
@@ -389,7 +394,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &trackerBtn, &mixerBtn, &laneBox, &rewindBtn, &playBtn, &posLabel,
+                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &laneBox, &rewindBtn, &playBtn, &posLabel,
                  &tempoSlider, &newBtn, &openBtn, &saveBtn, &audioBtn, &themeBox })
             addAndMakeVisible(*c);
 
@@ -399,7 +404,7 @@ public:
         {
             showingPianoRoll = false;
             pianoRoll.setVisible(false);
-            mixer.setVisible(!showingTracker && showingMixer);
+            mixer.setVisible(activePage == ActivePage::arranger && showingMixer);
             resized();
         };
         pianoRoll.onNotesChanged = [this] { arranger.repaint(); };
@@ -408,13 +413,14 @@ public:
         {
             showingAudioControls = false;
             audioClipPanel.setVisible(false);
-            mixer.setVisible(!showingTracker && showingMixer && !showingPianoRoll);
+            mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll);
             resized();
         };
         audioClipPanel.onClipChanged = [this] { arranger.repaint(); };
         addChildComponent(audioClipPanel);
         trackerViewport.setViewedComponent(nullptr, false);
         addChildComponent(trackerViewport);
+        addChildComponent(bakeView);
 
         arranger.onEditLane = [this](int lane)
         {
@@ -477,6 +483,8 @@ public:
         top.removeFromLeft(4);
         trackerBtn.setBounds(top.removeFromLeft(82));
         top.removeFromLeft(4);
+        bakeBtn.setBounds(top.removeFromLeft(62));
+        top.removeFromLeft(4);
         mixerBtn.setBounds(top.removeFromLeft(68));
         top.removeFromLeft(6);
         scaleBox.setBounds(top.removeFromLeft(70));
@@ -526,6 +534,7 @@ public:
         }
         arranger.setBounds(arrangerBody);
         trackerViewport.setBounds(fullBody);
+        bakeView.setBounds(fullBody);
         if (trackerEditor != nullptr)
             trackerEditor->setSize(juce::jmax(1100, fullBody.getWidth()), juce::jmax(640, fullBody.getHeight()));
     }
@@ -585,16 +594,33 @@ private:
 
     void showTracker(bool show)
     {
-        showingTracker = show;
-        arrangerBtn.setToggleState(!show, juce::dontSendNotification);
-        trackerBtn.setToggleState(show, juce::dontSendNotification);
-        arranger.setVisible(!show);
-        pianoRoll.setVisible(!show && showingPianoRoll);
-        audioClipPanel.setVisible(!show && showingAudioControls);
-        mixer.setVisible(!show && showingMixer && !showingPianoRoll && !showingAudioControls);
-        trackerViewport.setVisible(show);
-        if (show && trackerEditor == nullptr && engine.getNumLanes() > 0)
+        showPage(show ? ActivePage::tracker : ActivePage::arranger);
+    }
+
+    void showPage(ActivePage page)
+    {
+        activePage = page;
+        const bool isArranger = (page == ActivePage::arranger);
+        const bool isTracker  = (page == ActivePage::tracker);
+        const bool isBake     = (page == ActivePage::bake);
+        showingTracker = isTracker;
+
+        arrangerBtn.setToggleState(isArranger, juce::dontSendNotification);
+        trackerBtn.setToggleState(isTracker, juce::dontSendNotification);
+        bakeBtn.setToggleState(isBake, juce::dontSendNotification);
+
+        arranger.setVisible(isArranger);
+        pianoRoll.setVisible(isArranger && showingPianoRoll);
+        audioClipPanel.setVisible(isArranger && showingAudioControls);
+        mixer.setVisible(isArranger && showingMixer && !showingPianoRoll && !showingAudioControls);
+        trackerViewport.setVisible(isTracker);
+        bakeView.setVisible(isBake);
+
+        if (isTracker && trackerEditor == nullptr && engine.getNumLanes() > 0)
             openLane(juce::jlimit(0, engine.getNumLanes() - 1, currentLane), -1);
+        if (isBake)
+            bakeView.refreshInfo();
+        resized();
     }
 
     void openLane(int laneIndex, int selectPattern, int selectIteration = -1)
@@ -627,6 +653,7 @@ private:
     {
         arranger.lanesChanged();
         mixer.lanesChanged();
+        bakeView.refreshInfo();
         laneBox.clear(juce::dontSendNotification);
         const int count = engine.getNumLanes();
         for (int i = 0; i < count; ++i)
@@ -722,7 +749,7 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<juce::TextButton*> {
-                 &arrangerBtn, &trackerBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &audioBtn })
+                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &audioBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
             b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
@@ -741,6 +768,7 @@ private:
         tempoSlider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
         pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         for (auto* box : { &laneBox, &themeBox, &scaleBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
@@ -755,12 +783,14 @@ private:
     studio::MixerView mixer;
     studio::PianoRollView pianoRoll;
     studio::AudioClipPanel audioClipPanel;
+    studio::BakeView bakeView;
     juce::Viewport trackerViewport;
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::TextButton arrangerBtn { "ARRANGER" };
     juce::TextButton trackerBtn  { "TRACKER" };
+    juce::TextButton bakeBtn     { "BAKE" };
     juce::TextButton mixerBtn    { "MIXER" };
     juce::ComboBox laneBox;
     juce::ComboBox scaleBox;
@@ -777,6 +807,8 @@ private:
     juce::ComboBox themeBox;
 
     int currentLane = 0;
+    enum class ActivePage { arranger, tracker, bake };
+    ActivePage activePage = ActivePage::arranger;
     bool showingTracker = false;
     bool showingMixer = true;
     bool showingPianoRoll = false;

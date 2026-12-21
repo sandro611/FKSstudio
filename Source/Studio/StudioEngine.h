@@ -9,6 +9,7 @@
 
 #include "../Processor.h"
 #include "PluginRack.h"
+#include "Loudness.h"
 
 //  FKStracker Studio: the engine behind the arranger. Every tracker lane is a complete FKStracker
 //  (8 tracks, 16 clips, all its effects) and the arranger decides when each of its clips plays.
@@ -18,6 +19,45 @@ constexpr int maxLanes = 8;                 // 8 lanes x 8 tracks = 64 tracks
 constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
+
+
+enum class BakeFormat
+{
+    wav16 = 0,
+    wav24,
+    wav32f,
+    aiff16,
+    aiff24,
+    flac16,
+    flac24,
+    ogg
+};
+
+struct BakeOptions
+{
+    BakeFormat format = BakeFormat::wav24;
+    int oggBitrateKbps = 192; // 64..500 kbps (used when format == ogg)
+    double sampleRate = 48000.0;
+    double tailSeconds = 2.0;
+    loudness::Preset loudnessPreset = loudness::Preset::streaming;
+    bool includeMasterFx = true;
+    juce::String title;
+    juce::String artist;
+    juce::String album;
+    juce::String genre;
+    juce::String year;
+    juce::String comment;
+};
+
+struct BakeResult
+{
+    bool ok = false;
+    juce::String error;
+    double measuredLufs = -std::numeric_limits<double>::infinity();
+    double peakDbfs = -std::numeric_limits<double>::infinity();
+    double durationSeconds = 0.0;
+    juce::int64 totalFrames = 0;
+};
 
 enum class LaneType
 {
@@ -172,6 +212,11 @@ public:
     void setClockOutput(const juce::String& deviceIdentifier);
     juce::String getClockInputId() const { return clockInId; }
     juce::String getClockOutputId() const { return clockOutId; }
+
+    //  ---- Bake / offline export --------------------------------------------------------------
+    double getArrangementEndBeat() const;
+    BakeResult bakeArrangement(const BakeOptions& options, const juce::File& outputFile,
+                               std::function<void(float)> onProgress = nullptr);
 
     //  ---- Project ----------------------------------------------------------------------------
     bool saveProject(const juce::File& file) const;

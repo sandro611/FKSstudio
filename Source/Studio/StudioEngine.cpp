@@ -1331,4 +1331,263 @@ bool StudioEngine::loadProject(const juce::File& file)
         onLanesChanged();
     return true;
 }
+
+double StudioEngine::getArrangementEndBeat() const
+{
+    const juce::ScopedLock scoped(lanesLock);
+    int maxBeat = 0;
+    for (const auto& lane : lanes)
+    {
+        if (lane == nullptr)
+            continue;
+        if (auto clips = lane->getClips())
+            for (const auto& clip : *clips)
+                maxBeat = juce::jmax(maxBeat, clip.endBeat());
+    }
+    return static_cast<double>(maxBeat);
+}
+
+namespace
+{
+float oggQualityFromBitrate(int kbps)
+{
+    // Map 64..500 kbps to JUCE OggVorbisAudioFormat quality index [0.0, 1.0].
+    const int clamped = juce::jlimit(64, 500, kbps);
+    return static_cast<float>(clamped - 64) / static_cast<float>(500 - 64);
+}
+} // namespace
+
+BakeResult StudioEngine::bakeArrangement(const BakeOptions& options, const juce::File& outputFile,
+                                         std::function<void(float)> onProgress)
+{
+    BakeResult result;
+    if (outputFile == juce::File())
+    {
+        result.error = "No output file selected.";
+        return result;
+    }
+
+    const double bpm = juce::jlimit(20.0, 300.0, getTempo());
+    const double endBeat = getArrangementEndBeat();
+    if (endBeat <= 0.0)
+    {
+        result.error = "The arrangement has no clips to export.";
+        return result;
+    }
+
+    const double targetRate = juce::jlimit(8000.0, 192000.0, options.sampleRate);
+    const double tailSeconds = juce::jlimit(0.0, 60.0, options.tailSeconds);
+    const double clipSeconds = endBeat * (60.0 / bpm);
+    const double totalSeconds = clipSeconds + tailSeconds;
+    const auto totalFrames = static_cast<juce::int64>(std::llround(totalSeconds * targetRate));
+    if (totalFrames <= 0)
+    {
+        result.error = "Invalid render duration.";
+        return result;
+    }
+
+    // Stop live transport before rendering offline.
+    stop();
+
+    const int renderBlock = 1024;
+    juce::AudioBuffer<float> rendered;
+    rendered.setSize(2, static_cast<int>(totalFrames), false, true, false);
+    rendered.clear();
+
+    const double prevSampleRate = sampleRate;
+    const int prevMaxChunk = maxChunk;
+    const double prevPosition = position.load();
+
+    {
+        const juce::ScopedLock scoped(lanesLock);
+
+        sampleRate = targetRate;
+        maxChunk = juce::jmax(prevMaxChunk, renderBlock);
+        masterBuffer.setSize(2, maxChunk, false, true, false);
+        masterRack.prepare(sampleRate, maxChunk);
+        for (auto& lane : lanes)
+            if (lane != nullptr)
+                prepareLane(*lane);
+
+        const double beatsPerSample = bpm / 60.0 / sampleRate;
+        const float mGain = juce::jlimit(0.0f, 2.0f, masterGain.load());
+
+        double beat = 0.0;
+        juce::int64 done = 0;
+
+        while (done < totalFrames)
+        {
+            const int count = static_cast<int>(std::min<juce::int64>(renderBlock, totalFrames - done));
+            float* outPtrs[2] = { rendered.getWritePointer(0) + done,
+                                  rendered.getWritePointer(1) + done };
+
+            // Keep playing state active through the end beat, then let tails ring out.
+            const bool active = (beat < endBeat);
+            renderChunk(outPtrs, 2, 0, count, beat, bpm, active);
+
+            if (options.includeMasterFx)
+            {
+                juce::AudioBuffer<float> slice(outPtrs, 2, count);
+                masterRack.process(slice);
+            }
+
+            if (mGain != 1.0f)
+            {
+                juce::FloatVectorOperations::multiply(outPtrs[0], mGain, count);
+                juce::FloatVectorOperations::multiply(outPtrs[1], mGain, count);
+            }
+
+            beat += beatsPerSample * count;
+            done += count;
+
+            if (onProgress != nullptr && (done % (renderBlock * 8) == 0 || done == totalFrames))
+                onProgress(static_cast<float>(done) / static_cast<float>(totalFrames) * 0.8f);
+        }
+
+        // Restore live audio device preparation.
+        sampleRate = prevSampleRate;
+        maxChunk = prevMaxChunk;
+        if (sampleRate > 0.0 && maxChunk > 0)
+        {
+            masterBuffer.setSize(2, maxChunk, false, true, false);
+            masterRack.prepare(sampleRate, maxChunk);
+            for (auto& lane : lanes)
+                if (lane != nullptr)
+                    prepareLane(*lane);
+        }
+    }
+
+    position.store(prevPosition);
+    pendingPosition.store(-1.0);
+
+    // Measure / normalize loudness & apply -1.0 dBFS look-ahead peak limiter.
+    float* chPtrs[2] = { rendered.getWritePointer(0), rendered.getWritePointer(1) };
+    const juce::int64 frames64 = rendered.getNumSamples();
+
+    if (options.loudnessPreset != loudness::Preset::raw)
+    {
+        const double targetLufs = loudness::targetLufsForPreset(options.loudnessPreset);
+        result.measuredLufs = loudness::normalizeToLufs(
+            chPtrs, 2, frames64, targetRate, targetLufs, loudness::kPeakCeilingLinear);
+    }
+    else
+    {
+        result.measuredLufs = loudness::measureIntegratedLufs(
+            const_cast<const float* const*>(chPtrs), 2, frames64, targetRate);
+    }
+
+    result.peakDbfs = loudness::linearToDbfs(
+        loudness::measurePeakLinear(const_cast<const float* const*>(chPtrs), 2, frames64));
+    result.durationSeconds = totalSeconds;
+    result.totalFrames = totalFrames;
+
+    // 16-bit integer formats receive TPDF dither.
+    const bool is16Bit = (options.format == BakeFormat::wav16
+                       || options.format == BakeFormat::aiff16
+                       || options.format == BakeFormat::flac16);
+    if (is16Bit)
+        loudness::applyTpdfDither16Bit(chPtrs, 2, frames64);
+
+    if (onProgress != nullptr)
+        onProgress(0.9f);
+
+    // Pick JUCE AudioFormat + bit depth / quality + metadata tags.
+    std::unique_ptr<juce::AudioFormat> format;
+    int bitsPerSample = 24;
+    int qualityOptionIndex = 0;
+    juce::StringPairArray metadata;
+
+    auto setVorbisTags = [&]()
+    {
+        if (options.title.isNotEmpty())   metadata.set("TITLE",   options.title);
+        if (options.artist.isNotEmpty())  metadata.set("ARTIST",  options.artist);
+        if (options.album.isNotEmpty())   metadata.set("ALBUM",   options.album);
+        if (options.genre.isNotEmpty())   metadata.set("GENRE",   options.genre);
+        if (options.year.isNotEmpty())    metadata.set("DATE",    options.year);
+        if (options.comment.isNotEmpty()) metadata.set("COMMENT", options.comment);
+    };
+
+    switch (options.format)
+    {
+        case BakeFormat::wav16:
+        case BakeFormat::wav24:
+        case BakeFormat::wav32f:
+            format = std::make_unique<juce::WavAudioFormat>();
+            bitsPerSample = (options.format == BakeFormat::wav16) ? 16
+                          : (options.format == BakeFormat::wav24) ? 24 : 32;
+            if (options.title.isNotEmpty())   metadata.set("INAM", options.title);
+            if (options.artist.isNotEmpty())  metadata.set("IART", options.artist);
+            if (options.album.isNotEmpty())   metadata.set("IPRD", options.album);
+            if (options.genre.isNotEmpty())   metadata.set("IGNR", options.genre);
+            if (options.year.isNotEmpty())    metadata.set("ICRD", options.year);
+            if (options.comment.isNotEmpty()) metadata.set("ICMT", options.comment);
+            break;
+
+        case BakeFormat::aiff16:
+        case BakeFormat::aiff24:
+            // AIFF holds no tags here.
+            format = std::make_unique<juce::AiffAudioFormat>();
+            bitsPerSample = (options.format == BakeFormat::aiff16) ? 16 : 24;
+            break;
+
+        case BakeFormat::flac16:
+        case BakeFormat::flac24:
+            format = std::make_unique<juce::FlacAudioFormat>();
+            bitsPerSample = (options.format == BakeFormat::flac16) ? 16 : 24;
+            setVorbisTags();
+            break;
+
+        case BakeFormat::ogg:
+        {
+            auto ogg = std::make_unique<juce::OggVorbisAudioFormat>();
+            bitsPerSample = 32;
+            const auto qOptions = ogg->getQualityOptions();
+            const float normQ = oggQualityFromBitrate(options.oggBitrateKbps);
+            if (qOptions.size() > 1)
+                qualityOptionIndex = juce::jlimit(0, qOptions.size() - 1,
+                                                  static_cast<int>(std::llround(normQ * (qOptions.size() - 1))));
+            setVorbisTags();
+            format = std::move(ogg);
+            break;
+        }
+    }
+
+    if (format == nullptr)
+    {
+        result.error = "Selected audio format is unavailable.";
+        return result;
+    }
+
+    outputFile.getParentDirectory().createDirectory();
+    if (outputFile.existsAsFile())
+        outputFile.deleteFile();
+
+    std::unique_ptr<juce::FileOutputStream> outStream(outputFile.createOutputStream());
+    if (outStream == nullptr || !outStream->openedOk())
+    {
+        result.error = "Could not open output file for writing.";
+        return result;
+    }
+
+    std::unique_ptr<juce::AudioFormatWriter> writer(
+        format->createWriterFor(outStream.get(), targetRate, 2, bitsPerSample, metadata, qualityOptionIndex));
+    if (writer == nullptr)
+    {
+        result.error = "Could not create audio writer for the selected format.";
+        return result;
+    }
+    outStream.release(); // writer now owns the stream
+
+    if (!writer->writeFromAudioSampleBuffer(rendered, 0, rendered.getNumSamples()))
+    {
+        result.error = "Failed while writing audio samples to file.";
+        return result;
+    }
+
+    if (onProgress != nullptr)
+        onProgress(1.0f);
+
+    result.ok = true;
+    return result;
+}
 }
