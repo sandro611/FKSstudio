@@ -280,6 +280,7 @@ private:
     void refreshSampleControls();
     void refreshClipButtons();
     void refreshClipIterations();
+    void refreshTrackPlaybackButtons();
     void showClipIterationMenu(int clip, int iter);
     void refreshCellSelection(int line, int track);
     void refreshSampleEditLabels();
@@ -341,6 +342,9 @@ private:
     std::array<juce::TextButton, FrankensteinAudioProcessor::patternCount> clipButtons;
     std::array<std::array<juce::TextButton, FrankensteinAudioProcessor::iterationCount>,
                FrankensteinAudioProcessor::patternCount> clipIterButtons;
+    juce::TextButton muteMemoButton   { "M.MEMO" };
+    juce::TextButton sampleMemoButton { "S.MEMO" };
+    int previousClipForMemo = 0;
     juce::ComboBox lengthBox;
     juce::ComboBox selectedTrackBox;
     juce::ComboBox sliceBox;
@@ -439,6 +443,8 @@ private:
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;
     std::array<LetterToggle, FrankensteinAudioProcessor::channelCount> trackMutes;
     std::array<LetterToggle, FrankensteinAudioProcessor::channelCount> trackSolos;
+    std::array<juce::TextButton, FrankensteinAudioProcessor::channelCount> trackPlayButtons;
+    std::array<juce::TextButton, FrankensteinAudioProcessor::channelCount> trackStopButtons;
     std::unique_ptr<ComboAttachment> patternAttachment;
     std::unique_ptr<ComboAttachment> lengthAttachment;
     std::unique_ptr<ComboAttachment> clipModeAttachment;

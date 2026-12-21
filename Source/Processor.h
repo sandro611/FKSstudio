@@ -78,6 +78,7 @@ public:
         int tuneSemitones = 0;
         int tuneCents = 0;
         int timeMode = 0;
+        int stretchAlgo = 0;
         int fitLines = 0;
         float sampleBpm = 0.0f;
 
@@ -137,6 +138,23 @@ public:
     int getClipIteration(int clip, int iter) const;
     void setClipIteration(int clip, int iter, int pattern);
     int resolveClipIteration(int clip, int iter) const;
+
+    // MuteMemo & SamplMemo: per-clip memorized track mutes and sample settings.
+    bool isMuteMemoEnabled() const { return muteMemoEnabled.load(); }
+    void setMuteMemoEnabled(bool enabled);
+    bool isSampleMemoEnabled() const { return sampleMemoEnabled.load(); }
+    void setSampleMemoEnabled(bool enabled);
+    void saveMuteMemoForClip(int clip);
+    void applyMuteMemoForClip(int clip);
+    void saveSampleMemoForClip(int clip);
+    void applySampleMemoForClip(int clip);
+    void switchClipMemo(int previousClip, int nextClip);
+
+    // Per-track primary/secondary playback (quantized PLAY / immediate STOP).
+    bool isTrackPlaybackEnabled(int channel) const;
+    bool isTrackPlaybackQueued(int channel) const;
+    void requestTrackPlay(int channel);
+    void stopTrackPlayback(int channel);
 
     static constexpr int undoLimit = 15;
     void beginUndoGroup();
@@ -247,6 +265,16 @@ private:
     using PatternBank = std::array<Pattern, patternCount>;
     std::array<std::array<int, iterationCount>, patternCount> clipIterations {};
 
+    std::atomic<bool> muteMemoEnabled { false };
+    std::atomic<bool> sampleMemoEnabled { false };
+    std::array<std::array<bool, channelCount>, patternCount> clipMuteMemo {};
+    std::array<bool, patternCount> clipMuteMemoValid {};
+    std::array<std::array<SampleSettings, channelCount>, patternCount> clipSampleMemo {};
+    std::array<bool, patternCount> clipSampleMemoValid {};
+    int lastMemoClip = -1;
+    std::array<std::atomic<bool>, channelCount> trackPlaybackEnabled {};
+    std::array<std::atomic<bool>, channelCount> trackPlaybackQueued {};
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void parameterChanged(const juce::String& parameterID, float newValue) override;
     void initialiseEmptyPatterns();
@@ -304,6 +332,7 @@ private:
         std::atomic<float>* reverse = nullptr;
         std::atomic<float>* normalize = nullptr;
         std::atomic<float>* timeMode = nullptr;
+        std::atomic<float>* stretchAlgo = nullptr;
         std::atomic<float>* fitLines = nullptr;
         std::atomic<float>* sampleBpm = nullptr;
         std::atomic<float>* slices = nullptr;

@@ -83,6 +83,33 @@ private:
     juce::TextButton soloButton { "SOLO" };
     juce::Label panLabel;
     WheelSlider panSlider;
+    juce::Label widthLabel;
+    WheelSlider widthSlider;
+    class WidthMeter final : public juce::Component
+    {
+    public:
+        void setLevel(float v) { level = juce::jlimit(0.0f, 1.0f, v); repaint(); }
+        void paint(juce::Graphics& g) override
+        {
+            auto b = getLocalBounds().toFloat();
+            g.setColour(background);
+            g.fillRoundedRectangle(b, 2.0f);
+            g.setColour(lineColour);
+            g.drawRoundedRectangle(b, 2.0f, 1.0f);
+            const float fillW = (b.getWidth() - 4.0f) * level;
+            if (fillW > 0.5f)
+            {
+                g.setColour(accent);
+                g.fillRect(b.getCentreX() - fillW * 0.5f, b.getY() + 2.0f, fillW, b.getHeight() - 4.0f);
+            }
+        }
+    private:
+        float level = 0.0f;
+    } widthMeter;
+    juce::ToggleButton delayOnBtn   { "DELAY" };
+    juce::ToggleButton phaserOnBtn  { "PHASER" };
+    juce::ToggleButton chorusOnBtn  { "CHORUS" };
+    juce::ToggleButton flangerOnBtn { "FLANGER" };
     static juce::String panText(float pan);
     void syncSoloButton();
     juce::TextButton resetEffectsButton { "RESET EFFECTS" };

@@ -995,6 +995,25 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     setupLabel(patternLabel, "PATTERN");
     setupLabel(clipLabel, "CLIP LAUNCHER");
+
+    auto styleMemoBtn = [](juce::TextButton& b, const juce::String& tip)
+    {
+        b.setClickingTogglesState(true);
+        b.setTooltip(tip);
+        b.setColour(juce::TextButton::buttonColourId, panelRaised);
+        b.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
+        b.setColour(juce::TextButton::textColourOffId, dimText);
+        b.setColour(juce::TextButton::textColourOnId, accent);
+    };
+    styleMemoBtn(muteMemoButton, "MuteMemo: memorize separate track mutes for each clip");
+    muteMemoButton.setToggleState(processor.isMuteMemoEnabled(), juce::dontSendNotification);
+    muteMemoButton.onClick = [this] { processor.setMuteMemoEnabled(muteMemoButton.getToggleState()); };
+    addAndMakeVisible(muteMemoButton);
+
+    styleMemoBtn(sampleMemoButton, "SamplMemo: memorize separate sample settings (pitch, trim, tune, reverse, etc.) for each clip");
+    sampleMemoButton.setToggleState(processor.isSampleMemoEnabled(), juce::dontSendNotification);
+    sampleMemoButton.onClick = [this] { processor.setSampleMemoEnabled(sampleMemoButton.getToggleState()); };
+    addAndMakeVisible(sampleMemoButton);
     setupLabel(clipModeLabel, "CLIP CHANGE");
     setupLabel(lengthLabel, "LINES");
     setupLabel(effectLabel, "COMMAND");
@@ -1076,7 +1095,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     setupLabel(stretchAlgoLabel, "STRETCH");
     stretchAlgoBox.addItemList(FrankensteinAudioProcessor::stretchAlgorithmNames(), 1);
     styleCombo(stretchAlgoBox);
-    stretchAlgoBox.setTooltip("Time-stretching algorithm used by the S command and the TIME modes");
+    stretchAlgoBox.setTooltip("Per-track time-stretching algorithm used by the S command and the TIME modes");
     stretchAlgoBox.setSelectedId(1, juce::dontSendNotification);
     addAndMakeVisible(stretchAlgoBox);
     addAndMakeVisible(stretchAlgoLabel);
@@ -1116,6 +1135,24 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         trackLabels[index].setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
         trackLabels[index].setColour(juce::Label::textColourId, trackColours[index]);
         addAndMakeVisible(trackLabels[index]);
+
+        trackPlayButtons[index].setButtonText(">");
+        trackPlayButtons[index].setTooltip("Enable track playback (syncs/quantizes to main tracker playback)");
+        trackPlayButtons[index].onClick = [this, track]
+        {
+            processor.requestTrackPlay(track);
+            refreshTrackPlaybackButtons();
+        };
+        addAndMakeVisible(trackPlayButtons[index]);
+
+        trackStopButtons[index].setButtonText("[]");
+        trackStopButtons[index].setTooltip("Stop / disable this track from tracker playback");
+        trackStopButtons[index].onClick = [this, track]
+        {
+            processor.stopTrackPlayback(track);
+            refreshTrackPlaybackButtons();
+        };
+        addAndMakeVisible(trackStopButtons[index]);
         trackGains[index].setRange(0.0, 1.0, 0.001);
         styleSlider(trackGains[index]);
         addAndMakeVisible(trackGains[index]);
@@ -1132,6 +1169,11 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         trackSoloAttachments[index] = std::make_unique<ButtonAttachment>(processor.parameters, parameterId("solo", track), trackSolos[index]);
         trackGainAttachments[index] = std::make_unique<SliderAttachment>(processor.parameters, parameterId("volume", track), trackGains[index]);
         trackMuteAttachments[index] = std::make_unique<ButtonAttachment>(processor.parameters, parameterId("mute", track), trackMutes[index]);
+        trackMutes[index].onClick = [this]
+        {
+            if (processor.isMuteMemoEnabled())
+                processor.saveMuteMemoForClip(processor.getCurrentPattern());
+        };
     }
 
     for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
@@ -1272,7 +1314,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     patternAttachment = std::make_unique<ComboAttachment>(processor.parameters, "pattern", patternBox);
     clipModeAttachment = std::make_unique<ComboAttachment>(processor.parameters, "clipMode", clipModeBox);
-    stretchAlgoAttachment = std::make_unique<ComboAttachment>(processor.parameters, "stretchAlgo", stretchAlgoBox);
+    stretchAlgoBox.onChange = [this] { if (!updatingFromModel) commitSampleSettings(); };
     lengthAttachment = std::make_unique<ComboAttachment>(processor.parameters, "length", lengthBox);
     runAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "run", runButton);
     syncAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "hostSync", hostSyncButton);
@@ -1439,6 +1481,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         const auto track = selectedTrackBox.getSelectedId() - 1;
         auto settings = processor.getSampleSettings(track);
         settings.timeMode = timeModeBox.getSelectedId() - 1;
+        settings.stretchAlgo = juce::jmax(0, stretchAlgoBox.getSelectedId() - 1);
         settings.fitLines = static_cast<int>(fitLinesSlider.getValue());
         settings.sampleBpm = static_cast<float>(sampleBpmSlider.getValue());
         processor.setSampleSettings(track, settings);
@@ -1483,7 +1526,18 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     clearTrimButton.onClick = [this] { processor.clearTrim(selectedTrackBox.getSelectedId() - 1); commitSampleSettings(); };
 
     waveform.onEdit = [this] { refreshSampleEditLabels(); grid.repaint(); };
-    patternBox.onChange = [this] { if (updatingFromModel) return; grid.repaint(); refreshClipButtons(); refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack()); };
+    patternBox.onChange = [this]
+    {
+        if (updatingFromModel) return;
+        const int nextClip = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, patternBox.getSelectedId() - 1);
+        processor.switchClipMemo(previousClipForMemo, nextClip);
+        previousClipForMemo = nextClip;
+        if (processor.isSampleMemoEnabled())
+            refreshSampleControls();
+        grid.repaint();
+        refreshClipButtons();
+        refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack());
+    };
     lengthBox.onChange = [this] { if (updatingFromModel) return; grid.repaint(); refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack()); };
     selectedTrackBox.onChange = [this]
     {
@@ -1698,6 +1752,10 @@ FrankensteinAudioProcessorEditor::~FrankensteinAudioProcessorEditor()
 
 void FrankensteinAudioProcessorEditor::refreshEverythingFromProcessor()
 {
+    muteMemoButton.setToggleState(processor.isMuteMemoEnabled(), juce::dontSendNotification);
+    sampleMemoButton.setToggleState(processor.isSampleMemoEnabled(), juce::dontSendNotification);
+    previousClipForMemo = processor.getCurrentPattern();
+
     const auto track = juce::jlimit(0, FrankensteinAudioProcessor::channelCount - 1, selectedTrackBox.getSelectedId() - 1);
     updatingFromModel = true;
     sliceBox.setSelectedId(processor.getSliceCount(track), juce::dontSendNotification);
@@ -1812,6 +1870,8 @@ void FrankensteinAudioProcessorEditor::commitSampleSettings()
 {
     refreshSampleEditLabels();
     const auto track = juce::jlimit(0, FrankensteinAudioProcessor::channelCount - 1, selectedTrackBox.getSelectedId() - 1);
+    if (processor.isSampleMemoEnabled())
+        processor.saveSampleMemoForClip(processor.getCurrentPattern());
     sliceBox.setSelectedId(processor.getSliceCount(track), juce::dontSendNotification);
     waveform.repaint(); grid.repaint();
 }
@@ -1837,6 +1897,7 @@ void FrankensteinAudioProcessorEditor::refreshSampleEditLabels()
     tuneCentsSlider.setValue(settings.tuneCents, juce::dontSendNotification);
     loopButton.setToggleState(settings.loopSlices, juce::dontSendNotification);
     timeModeBox.setSelectedId(settings.timeMode + 1, juce::dontSendNotification);
+    stretchAlgoBox.setSelectedId(settings.stretchAlgo + 1, juce::dontSendNotification);
     fitLinesSlider.setValue(settings.fitLines, juce::dontSendNotification);
     sampleBpmSlider.setValue(settings.sampleBpm, juce::dontSendNotification);
     normalizeButton.setToggleState(settings.normalize, juce::dontSendNotification);
@@ -1852,6 +1913,7 @@ void FrankensteinAudioProcessorEditor::refreshSampleEditLabels()
 
 void FrankensteinAudioProcessorEditor::timerCallback()
 {
+    refreshTrackPlaybackButtons();
     const auto selected = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, patternBox.getSelectedId() - 1);
     const auto playing = processor.getPlayingPattern();
     const auto marker = playing != selected ? playing : -1;
@@ -1871,7 +1933,10 @@ void FrankensteinAudioProcessorEditor::refreshClipButtons()
     const auto selectedPattern = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, patternBox.getSelectedId() - 1);
     for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
         clipButtons[static_cast<size_t>(pattern)].setToggleState(pattern == selectedPattern, juce::dontSendNotification);
+    muteMemoButton.setToggleState(processor.isMuteMemoEnabled(), juce::dontSendNotification);
+    sampleMemoButton.setToggleState(processor.isSampleMemoEnabled(), juce::dontSendNotification);
     refreshClipIterations();
+    refreshTrackPlaybackButtons();
 }
 
 void FrankensteinAudioProcessorEditor::refreshClipIterations()
@@ -1893,6 +1958,27 @@ void FrankensteinAudioProcessorEditor::refreshClipIterations()
                           + " iteration " + juce::String(iter + 1)
                           + (custom ? " -> Pattern " + patTxt : " (follows main clip)"));
         }
+    }
+}
+
+void FrankensteinAudioProcessorEditor::refreshTrackPlaybackButtons()
+{
+    for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
+    {
+        const auto idx = static_cast<size_t>(track);
+        const bool enabled = processor.isTrackPlaybackEnabled(track);
+        const bool queued = processor.isTrackPlaybackQueued(track);
+
+        trackPlayButtons[idx].setColour(juce::TextButton::buttonColourId,
+                                        enabled ? accent.darker(0.45f)
+                                                : (queued ? warnColour.darker(0.45f) : panelRaised));
+        trackPlayButtons[idx].setColour(juce::TextButton::textColourOffId,
+                                        enabled ? accent : (queued ? warnColour : dimText));
+
+        trackStopButtons[idx].setColour(juce::TextButton::buttonColourId,
+                                        !enabled && !queued ? commandColour.darker(0.45f) : panelRaised);
+        trackStopButtons[idx].setColour(juce::TextButton::textColourOffId,
+                                        !enabled && !queued ? commandColour : dimText);
     }
 }
 
@@ -2227,12 +2313,16 @@ void FrankensteinAudioProcessorEditor::resized()
     {
         const auto index = static_cast<size_t>(track);
         const auto x = viewportX + lineNumberWidth + track * trackWidth;
-        trackLabels[index].setBounds(x + 4, 190, 72, 13);
+        trackLabels[index].setBounds(x + 4, 190, juce::jmax(34, trackWidth - 48), 13);
+        trackPlayButtons[index].setBounds(x + trackWidth - 42, 188, 19, 16);
+        trackStopButtons[index].setBounds(x + trackWidth - 22, 188, 19, 16);
         trackMutes[index].setBounds(x + 3, 206, 26, 25);
         trackSolos[index].setBounds(x + 29, 206, 26, 25);
         trackGains[index].setBounds(x + 57, 205, juce::jmax(30, trackWidth - 63), 26);
     }
-    clipLabel.setBounds(left, 250, 140, 14);
+    clipLabel.setBounds(left, 246, 124, 14);
+    muteMemoButton.setBounds(left, 266, 58, 19);
+    sampleMemoButton.setBounds(left + 61, 266, 60, 19);
     const auto clipStartX = 140;
     const auto clipGap = 3;
     const auto clipWidth = juce::jmax(34, (getWidth() - clipStartX - 28 - (FrankensteinAudioProcessor::patternCount - 1) * clipGap) / FrankensteinAudioProcessor::patternCount);

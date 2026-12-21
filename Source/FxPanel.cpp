@@ -483,6 +483,44 @@ FxPanel::FxPanel(FrankensteinAudioProcessor& processorToUse) : processor(process
         commit(false);
     };
 
+    styleFxLabel(widthLabel);
+    widthLabel.setText("WIDTH: 100%", juce::dontSendNotification);
+    addAndMakeVisible(widthLabel);
+    widthSlider.setRange(0.0, 2.0, 0.01);
+    widthSlider.setValue(1.0, juce::dontSendNotification);
+    widthSlider.setDoubleClickReturnValue(true, 1.0);
+    styleFxSlider(widthSlider);
+    widthSlider.setTooltip("Stereo wideness (0% = mono, 100% = normal, 200% = extra wide)");
+    widthSlider.onValueChange = [this]
+    {
+        if (updating)
+            return;
+        current.width = static_cast<float>(widthSlider.getValue());
+        widthLabel.setText("WIDTH: " + juce::String(juce::roundToInt(current.width * 100.0f)) + "%", juce::dontSendNotification);
+        commit(false);
+    };
+    addAndMakeVisible(widthSlider);
+    addAndMakeVisible(widthMeter);
+
+    auto setupModToggle = [this](juce::ToggleButton& btn, std::function<void(fx::TrackFxSettings&, bool)> setter, const juce::String& tip)
+    {
+        btn.setTooltip(tip);
+        btn.setColour(juce::ToggleButton::textColourId, textColour);
+        btn.setColour(juce::ToggleButton::tickColourId, accent);
+        btn.onClick = [this, setter, &btn]
+        {
+            if (updating)
+                return;
+            setter(current, btn.getToggleState());
+            commit(false);
+        };
+        addAndMakeVisible(btn);
+    };
+    setupModToggle(delayOnBtn,   [](fx::TrackFxSettings& s, bool v){ s.delay.on = v; },   "Toggle stereo Delay");
+    setupModToggle(phaserOnBtn,  [](fx::TrackFxSettings& s, bool v){ s.phaser.on = v; },  "Toggle 4-stage Phaser");
+    setupModToggle(chorusOnBtn,  [](fx::TrackFxSettings& s, bool v){ s.chorus.on = v; },  "Toggle stereo Chorus");
+    setupModToggle(flangerOnBtn, [](fx::TrackFxSettings& s, bool v){ s.flanger.on = v; }, "Toggle stereo Flanger");
+
     styleFxButton(soloButton, true);
     soloButton.setTooltip("Solo this track (the same solo switch as in the main window)");
     addAndMakeVisible(soloButton);
@@ -717,6 +755,12 @@ void FxPanel::refreshControls()
     monoButton.setToggleState(current.mono, juce::dontSendNotification);
     monoButton.setButtonText(current.mono ? "MONO" : "STEREO");
     panSlider.setValue(current.pan, juce::dontSendNotification);
+    widthSlider.setValue(current.width, juce::dontSendNotification);
+    widthLabel.setText("WIDTH: " + juce::String(juce::roundToInt(current.width * 100.0f)) + "%", juce::dontSendNotification);
+    delayOnBtn.setToggleState(current.delay.on, juce::dontSendNotification);
+    phaserOnBtn.setToggleState(current.phaser.on, juce::dontSendNotification);
+    chorusOnBtn.setToggleState(current.chorus.on, juce::dontSendNotification);
+    flangerOnBtn.setToggleState(current.flanger.on, juce::dontSendNotification);
     satOnButton.setToggleState(current.sat.on, juce::dontSendNotification);
     echoOnButton.setToggleState(current.echo.on, juce::dontSendNotification);
     reverbOnButton.setToggleState(current.reverb.on, juce::dontSendNotification);
@@ -820,6 +864,13 @@ void FxPanel::resized()
     }
     panLabel.setBounds(ux, 44, controlW, 12);
     panSlider.setBounds(ux, 56, controlW, 14); ux += controlW + gap;
+    widthLabel.setBounds(ux, 44, controlW, 12);
+    widthSlider.setBounds(ux, 56, juce::jmax(30, controlW - 44), 14);
+    widthMeter.setBounds(ux + controlW - 40, 58, 40, 10); ux += controlW + gap;
+    delayOnBtn.setBounds(ux, 46, 58, 20); ux += 60;
+    phaserOnBtn.setBounds(ux, 46, 64, 20); ux += 66;
+    chorusOnBtn.setBounds(ux, 46, 66, 20); ux += 68;
+    flangerOnBtn.setBounds(ux, 46, 70, 20);
     outputStatusLabel.setBounds(ux, 44, juce::jmax(90, w - ux - margin), 25);
     const int y = 80;
     const int leftW = juce::jmax(160, w * 44 / 100);

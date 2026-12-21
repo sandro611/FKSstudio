@@ -209,6 +209,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
                                                               tName + " Normalize Sample", false));
         layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { trkParamId(channel, "timeMode"), 1 },
                                                                 tName + " Time Mode", makeTimeModeNames(), 0));
+        layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { trkParamId(channel, "stretchAlgo"), 1 },
+                                                                tName + " Stretch Algorithm", makeStretchAlgorithmNames(), 0));
         layout.push_back(std::make_unique<AudioParameterInt>(ParameterID { trkParamId(channel, "fitLines"), 1 },
                                                              tName + " Fit Lines", 0, 256, 0));
         layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "sampleBpm"), 1 },
@@ -343,6 +345,7 @@ void FrankensteinAudioProcessor::cacheParameterPointers()
         sp.reverse = parameters.getRawParameterValue(trkParamId(channel, "reverse"));
         sp.normalize = parameters.getRawParameterValue(trkParamId(channel, "normalize"));
         sp.timeMode = parameters.getRawParameterValue(trkParamId(channel, "timeMode"));
+        sp.stretchAlgo = parameters.getRawParameterValue(trkParamId(channel, "stretchAlgo"));
         sp.fitLines = parameters.getRawParameterValue(trkParamId(channel, "fitLines"));
         sp.sampleBpm = parameters.getRawParameterValue(trkParamId(channel, "sampleBpm"));
         sp.slices = parameters.getRawParameterValue(trkParamId(channel, "slices"));
@@ -419,7 +422,7 @@ void FrankensteinAudioProcessor::registerParameterListeners()
     for (int channel = 0; channel < channelCount; ++channel)
     {
         for (const auto* s : { "trimStart", "trimEnd", "fadeIn", "fadeOut", "gain", "tuneSemi", "tuneCents",
-                               "loop", "reverse", "normalize", "timeMode", "fitLines", "sampleBpm", "slices" })
+                               "loop", "reverse", "normalize", "timeMode", "stretchAlgo", "fitLines", "sampleBpm", "slices" })
             add(trkParamId(channel, s));
 
         for (const auto* s : { "mono", "pan", "hpfOn", "hpfFreq", "hpfQ", "lpfOn", "lpfFreq", "lpfQ", "eqOn", "compOn",
@@ -468,7 +471,7 @@ void FrankensteinAudioProcessor::parameterChanged(const juce::String& parameterI
 
     const bool isSampleParam = (suffix == "trimStart" || suffix == "trimEnd" || suffix == "fadeIn" || suffix == "fadeOut"
                              || suffix == "gain" || suffix == "tuneSemi" || suffix == "tuneCents" || suffix == "loop"
-                             || suffix == "reverse" || suffix == "normalize" || suffix == "timeMode"
+                             || suffix == "reverse" || suffix == "normalize" || suffix == "timeMode" || suffix == "stretchAlgo"
                              || suffix == "fitLines" || suffix == "sampleBpm" || suffix == "slices");
 
     if (isSampleParam)
@@ -733,6 +736,7 @@ void FrankensteinAudioProcessor::pushSampleSettingsToParameters(int channel, con
     setParamPlain(parameters, trkParamId(channel, "reverse"), settings.reverse ? 1.0f : 0.0f);
     setParamPlain(parameters, trkParamId(channel, "normalize"), settings.normalize ? 1.0f : 0.0f);
     setParamPlain(parameters, trkParamId(channel, "timeMode"), static_cast<float>(settings.timeMode));
+    setParamPlain(parameters, trkParamId(channel, "stretchAlgo"), static_cast<float>(settings.stretchAlgo));
     setParamPlain(parameters, trkParamId(channel, "fitLines"), static_cast<float>(settings.fitLines));
     setParamPlain(parameters, trkParamId(channel, "sampleBpm"), settings.sampleBpm);
     setParamPlain(parameters, trkParamId(channel, "slices"), static_cast<float>(sliceCountToChoiceIndex(sliceCountFromPoints(settings))));
@@ -841,6 +845,11 @@ void FrankensteinAudioProcessor::initialiseEmptyPatterns()
     const juce::SpinLock::ScopedLockType lock(patternLock);
     for (auto& row : clipIterations)
         row.fill(-1);
+    for (int ch = 0; ch < channelCount; ++ch)
+    {
+        trackPlaybackEnabled[static_cast<size_t>(ch)].store(true);
+        trackPlaybackQueued[static_cast<size_t>(ch)].store(false);
+    }
     for (auto& pattern : patternBank)
         for (auto& track : pattern)
             for (auto& cell : track)
@@ -1768,6 +1777,7 @@ void FrankensteinAudioProcessor::setSampleSettings(int channel, SampleSettings s
     settings.tuneSemitones = juce::jlimit(-24, 24, settings.tuneSemitones);
     settings.tuneCents = juce::jlimit(-100, 100, settings.tuneCents);
     settings.timeMode = juce::jlimit(0, 2, settings.timeMode);
+    settings.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, settings.stretchAlgo);
     settings.fitLines = juce::jlimit(0, 256, settings.fitLines);
     settings.sampleBpm = juce::jlimit(0.0f, 300.0f, settings.sampleBpm);
     settings.slicePointCount = juce::jlimit(2, maxSlices + 1, settings.slicePointCount);
@@ -1913,7 +1923,20 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
             activeMidiNotes[trackIndex] = -1;
         }
 
-        const auto playsNote = cell.note >= 0 && !muted;
+        bool trackEnabled = trackPlaybackEnabled[trackIndex].load(std::memory_order_relaxed);
+        if (!trackEnabled && trackPlaybackQueued[trackIndex].load(std::memory_order_relaxed))
+        {
+            const bool quantizedMode = parameterPointers.clipMode != nullptr
+                                    && parameterPointers.clipMode->load() >= 0.5f;
+            const bool onBoundary = quantizedMode ? (line == 0) : (line % 4 == 0);
+            if (onBoundary)
+            {
+                trackPlaybackQueued[trackIndex].store(false, std::memory_order_relaxed);
+                trackPlaybackEnabled[trackIndex].store(true, std::memory_order_relaxed);
+                trackEnabled = true;
+            }
+        }
+        const auto playsNote = cell.note >= 0 && !muted && trackEnabled;
 
         if (playsNote)
         {
@@ -1940,6 +1963,8 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
         settings.loopSlices = sp.loop->load() > 0.5f;
         settings.reverse = sp.reverse->load() > 0.5f;
         settings.timeMode = juce::jlimit(0, 2, juce::roundToInt(sp.timeMode->load()));
+        if (sp.stretchAlgo != nullptr)
+            settings.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, juce::roundToInt(sp.stretchAlgo->load()));
         settings.fitLines = juce::roundToInt(sp.fitLines->load());
         settings.sampleBpm = sp.sampleBpm->load();
 
@@ -2000,10 +2025,7 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
                 params.sampleBpm = static_cast<double>(settings.sampleBpm);
                 params.slicePoints = settings.slicePoints;
                 params.slicePointCount = settings.slicePointCount;
-                const float algoVal = parameterPointers.stretchAlgo != nullptr
-                                        ? parameterPointers.stretchAlgo->load() : 0.0f;
-                params.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1,
-                                                 juce::roundToInt(algoVal));
+                params.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, settings.stretchAlgo);
                 hasNote = true;
             }
         }
@@ -2323,6 +2345,147 @@ int FrankensteinAudioProcessor::resolveClipIteration(int clip, int iter) const
     return stored >= 0 ? stored : juce::jlimit(0, patternCount - 1, clip);
 }
 
+void FrankensteinAudioProcessor::setMuteMemoEnabled(bool enabled)
+{
+    muteMemoEnabled.store(enabled);
+    if (enabled)
+    {
+        const int cur = getCurrentPattern();
+        saveMuteMemoForClip(cur);
+        lastMemoClip = cur;
+    }
+}
+
+void FrankensteinAudioProcessor::setSampleMemoEnabled(bool enabled)
+{
+    sampleMemoEnabled.store(enabled);
+    if (enabled)
+    {
+        const int cur = getCurrentPattern();
+        saveSampleMemoForClip(cur);
+        lastMemoClip = cur;
+    }
+}
+
+void FrankensteinAudioProcessor::saveMuteMemoForClip(int clip)
+{
+    if (clip < 0 || clip >= patternCount)
+        return;
+    for (int ch = 0; ch < channelCount; ++ch)
+    {
+        bool muted = false;
+        if (auto* p = parameters.getRawParameterValue("mute" + juce::String(ch)))
+            muted = p->load() >= 0.5f;
+        clipMuteMemo[static_cast<size_t>(clip)][static_cast<size_t>(ch)] = muted;
+    }
+    clipMuteMemoValid[static_cast<size_t>(clip)] = true;
+}
+
+void FrankensteinAudioProcessor::applyMuteMemoForClip(int clip)
+{
+    if (!muteMemoEnabled.load() || clip < 0 || clip >= patternCount)
+        return;
+    if (!clipMuteMemoValid[static_cast<size_t>(clip)])
+    {
+        saveMuteMemoForClip(clip);
+        return;
+    }
+    for (int ch = 0; ch < channelCount; ++ch)
+    {
+        if (auto* p = parameters.getParameter("mute" + juce::String(ch)))
+        {
+            const float target = clipMuteMemo[static_cast<size_t>(clip)][static_cast<size_t>(ch)] ? 1.0f : 0.0f;
+            p->setValueNotifyingHost(target);
+        }
+    }
+}
+
+void FrankensteinAudioProcessor::saveSampleMemoForClip(int clip)
+{
+    if (clip < 0 || clip >= patternCount)
+        return;
+    for (int ch = 0; ch < channelCount; ++ch)
+        clipSampleMemo[static_cast<size_t>(clip)][static_cast<size_t>(ch)] = getSampleSettings(ch);
+    clipSampleMemoValid[static_cast<size_t>(clip)] = true;
+}
+
+void FrankensteinAudioProcessor::applySampleMemoForClip(int clip)
+{
+    if (!sampleMemoEnabled.load() || clip < 0 || clip >= patternCount)
+        return;
+    if (!clipSampleMemoValid[static_cast<size_t>(clip)])
+    {
+        saveSampleMemoForClip(clip);
+        return;
+    }
+    for (int ch = 0; ch < channelCount; ++ch)
+        setSampleSettings(ch, clipSampleMemo[static_cast<size_t>(clip)][static_cast<size_t>(ch)]);
+}
+
+void FrankensteinAudioProcessor::switchClipMemo(int previousClip, int nextClip)
+{
+    if (previousClip == nextClip)
+        return;
+    if (muteMemoEnabled.load())
+    {
+        if (previousClip >= 0 && previousClip < patternCount)
+            saveMuteMemoForClip(previousClip);
+        applyMuteMemoForClip(nextClip);
+    }
+    if (sampleMemoEnabled.load())
+    {
+        if (previousClip >= 0 && previousClip < patternCount)
+            saveSampleMemoForClip(previousClip);
+        applySampleMemoForClip(nextClip);
+    }
+    lastMemoClip = nextClip;
+}
+
+bool FrankensteinAudioProcessor::isTrackPlaybackEnabled(int channel) const
+{
+    if (channel < 0 || channel >= channelCount)
+        return true;
+    return trackPlaybackEnabled[static_cast<size_t>(channel)].load();
+}
+
+bool FrankensteinAudioProcessor::isTrackPlaybackQueued(int channel) const
+{
+    if (channel < 0 || channel >= channelCount)
+        return false;
+    return trackPlaybackQueued[static_cast<size_t>(channel)].load();
+}
+
+void FrankensteinAudioProcessor::requestTrackPlay(int channel)
+{
+    if (channel < 0 || channel >= channelCount)
+        return;
+    const auto idx = static_cast<size_t>(channel);
+    if (trackPlaybackEnabled[idx].load())
+    {
+        trackPlaybackQueued[idx].store(false);
+        return;
+    }
+    if (!isRunEnabled())
+    {
+        trackPlaybackQueued[idx].store(false);
+        trackPlaybackEnabled[idx].store(true);
+    }
+    else
+    {
+        // Queue to re-enable on the next quantized beat/clip boundary synced to main playback.
+        trackPlaybackQueued[idx].store(true);
+    }
+}
+
+void FrankensteinAudioProcessor::stopTrackPlayback(int channel)
+{
+    if (channel < 0 || channel >= channelCount)
+        return;
+    const auto idx = static_cast<size_t>(channel);
+    trackPlaybackQueued[idx].store(false);
+    trackPlaybackEnabled[idx].store(false);
+}
+
 void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData)
 {
     auto state = parameters.copyState();
@@ -2394,6 +2557,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
         track.setProperty("tuneSemitones", settings.tuneSemitones, nullptr);
         track.setProperty("tuneCents", settings.tuneCents, nullptr);
         track.setProperty("timeMode", settings.timeMode, nullptr);
+        track.setProperty("stretchAlgo", settings.stretchAlgo, nullptr);
         track.setProperty("fitLines", settings.fitLines, nullptr);
         track.setProperty("sampleBpm", settings.sampleBpm, nullptr);
         track.setProperty("sliceCount", settings.slicePointCount, nullptr);
@@ -2415,6 +2579,57 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
         itersTree.setProperty("p" + juce::String(p), vals, nullptr);
     }
     tracker.addChild(itersTree, -1, nullptr);
+
+    juce::ValueTree muteMemoTree("MuteMemo");
+    muteMemoTree.setProperty("enabled", muteMemoEnabled.load(), nullptr);
+    for (int p = 0; p < patternCount; ++p)
+    {
+        if (!clipMuteMemoValid[static_cast<size_t>(p)])
+            continue;
+        juce::String bits;
+        for (int ch = 0; ch < channelCount; ++ch)
+            bits << (clipMuteMemo[static_cast<size_t>(p)][static_cast<size_t>(ch)] ? '1' : '0');
+        muteMemoTree.setProperty("p" + juce::String(p), bits, nullptr);
+    }
+    tracker.addChild(muteMemoTree, -1, nullptr);
+
+    juce::ValueTree sampleMemoTree("SampleMemo");
+    sampleMemoTree.setProperty("enabled", sampleMemoEnabled.load(), nullptr);
+    for (int p = 0; p < patternCount; ++p)
+    {
+        if (!clipSampleMemoValid[static_cast<size_t>(p)])
+            continue;
+        juce::ValueTree clipNode("Clip");
+        clipNode.setProperty("index", p, nullptr);
+        for (int ch = 0; ch < channelCount; ++ch)
+        {
+            const auto& s = clipSampleMemo[static_cast<size_t>(p)][static_cast<size_t>(ch)];
+            juce::ValueTree tn("T");
+            tn.setProperty("ch", ch, nullptr);
+            tn.setProperty("start", s.startFrame, nullptr);
+            tn.setProperty("end", s.endFrame, nullptr);
+            tn.setProperty("gain", s.gain, nullptr);
+            tn.setProperty("fadeIn", s.fadeInFrames, nullptr);
+            tn.setProperty("fadeOut", s.fadeOutFrames, nullptr);
+            tn.setProperty("rev", s.reverse, nullptr);
+            tn.setProperty("norm", s.normalize, nullptr);
+            tn.setProperty("loop", s.loopSlices, nullptr);
+            tn.setProperty("semi", s.tuneSemitones, nullptr);
+            tn.setProperty("cents", s.tuneCents, nullptr);
+            tn.setProperty("tmode", s.timeMode, nullptr);
+            tn.setProperty("salgo", s.stretchAlgo, nullptr);
+            tn.setProperty("fit", s.fitLines, nullptr);
+            tn.setProperty("bpm", s.sampleBpm, nullptr);
+            tn.setProperty("sc", s.slicePointCount, nullptr);
+            juce::String sp;
+            for (int i = 0; i < s.slicePointCount; ++i)
+                sp << juce::String(s.slicePoints[static_cast<size_t>(i)], 6) << ',';
+            tn.setProperty("sp", sp, nullptr);
+            clipNode.addChild(tn, -1, nullptr);
+        }
+        sampleMemoTree.addChild(clipNode, -1, nullptr);
+    }
+    tracker.addChild(sampleMemoTree, -1, nullptr);
 
     state.addChild(tracker, -1, nullptr);
 
@@ -2448,6 +2663,73 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
                 for (int it = 0; it < juce::jmin(iterationCount, tokens.size()); ++it)
                     setClipIteration(p, it, tokens[it].getIntValue());
             }
+        }
+
+        clipMuteMemoValid.fill(false);
+        const auto muteMemoTree = tracker.getChildWithName("MuteMemo");
+        if (muteMemoTree.isValid())
+        {
+            muteMemoEnabled.store(static_cast<bool>(muteMemoTree.getProperty("enabled", false)));
+            for (int p = 0; p < patternCount; ++p)
+            {
+                const auto key = "p" + juce::String(p);
+                if (!muteMemoTree.hasProperty(key))
+                    continue;
+                const auto bits = muteMemoTree.getProperty(key).toString();
+                for (int ch = 0; ch < juce::jmin(channelCount, bits.length()); ++ch)
+                    clipMuteMemo[static_cast<size_t>(p)][static_cast<size_t>(ch)] = (bits[ch] == '1');
+                clipMuteMemoValid[static_cast<size_t>(p)] = true;
+            }
+        }
+        else
+        {
+            muteMemoEnabled.store(false);
+        }
+
+        clipSampleMemoValid.fill(false);
+        const auto sampleMemoTree = tracker.getChildWithName("SampleMemo");
+        if (sampleMemoTree.isValid())
+        {
+            sampleMemoEnabled.store(static_cast<bool>(sampleMemoTree.getProperty("enabled", false)));
+            for (int i = 0; i < sampleMemoTree.getNumChildren(); ++i)
+            {
+                const auto clipNode = sampleMemoTree.getChild(i);
+                const int p = clipNode.getProperty("index", -1);
+                if (p < 0 || p >= patternCount)
+                    continue;
+                for (int j = 0; j < clipNode.getNumChildren(); ++j)
+                {
+                    const auto tn = clipNode.getChild(j);
+                    const int ch = tn.getProperty("ch", -1);
+                    if (ch < 0 || ch >= channelCount)
+                        continue;
+                    SampleSettings s;
+                    s.startFrame = tn.getProperty("start", 0);
+                    s.endFrame = tn.getProperty("end", 0);
+                    s.gain = tn.getProperty("gain", 1.0f);
+                    s.fadeInFrames = tn.getProperty("fadeIn", 0.0f);
+                    s.fadeOutFrames = tn.getProperty("fadeOut", 0.0f);
+                    s.reverse = tn.getProperty("rev", false);
+                    s.normalize = tn.getProperty("norm", false);
+                    s.loopSlices = tn.getProperty("loop", true);
+                    s.tuneSemitones = tn.getProperty("semi", 0);
+                    s.tuneCents = tn.getProperty("cents", 0);
+                    s.timeMode = tn.getProperty("tmode", 0);
+                    s.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, static_cast<int>(tn.getProperty("salgo", 0)));
+                    s.fitLines = tn.getProperty("fit", 0);
+                    s.sampleBpm = tn.getProperty("bpm", 0.0f);
+                    s.slicePointCount = juce::jlimit(2, maxSlices + 1, static_cast<int>(tn.getProperty("sc", 2)));
+                    const auto tokens = juce::StringArray::fromTokens(tn.getProperty("sp").toString(), ",", "");
+                    for (int k = 0; k < juce::jmin(s.slicePointCount, tokens.size()); ++k)
+                        s.slicePoints[static_cast<size_t>(k)] = tokens[k].getFloatValue();
+                    clipSampleMemo[static_cast<size_t>(p)][static_cast<size_t>(ch)] = s;
+                }
+                clipSampleMemoValid[static_cast<size_t>(p)] = true;
+            }
+        }
+        else
+        {
+            sampleMemoEnabled.store(false);
         }
     }
     auto effects = state.getChildWithName("TrackFx");
@@ -2558,6 +2840,7 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         settings.tuneSemitones = static_cast<int>(track.getProperty("tuneSemitones"));
         settings.tuneCents = static_cast<int>(track.getProperty("tuneCents"));
         settings.timeMode = static_cast<int>(track.getProperty("timeMode"));
+        settings.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, static_cast<int>(track.getProperty("stretchAlgo", 0)));
         settings.fitLines = static_cast<int>(track.getProperty("fitLines"));
         settings.sampleBpm = static_cast<float>(static_cast<double>(track.getProperty("sampleBpm")));
 
