@@ -85,6 +85,7 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/PianoRollView.cpp
     Source/Studio/AudioClipPanel.cpp
     Source/Studio/BakeView.cpp
+    Source/Studio/AutomationPanel.cpp
     Source/Processor.cpp
     Source/Editor.cpp
     Source/FxPanel.cpp
