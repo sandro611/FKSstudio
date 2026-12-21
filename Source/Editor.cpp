@@ -310,7 +310,7 @@ void TrackerGrid::announceEffectParameter(int command, const juce::String& value
     if (params.empty())
         return;
     const auto& param = params[static_cast<size_t>(effectParamIndex)];
-    activeParamBadge = param.name + " ["
+    activeParamBadge = juce::String(param.name) + " ["
                      + juce::String(effectParamIndex + 1) + "/" + juce::String(static_cast<int>(params.size())) + "]"
                      + (valueText.isNotEmpty() ? "  " + valueText : juce::String());
     if (!onStatus)
@@ -1020,7 +1020,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     scaleBox.addItem("125%", 7);
     scaleBox.addItem("150%", 8);
     scaleBox.setTooltip("UI scale (AUTO shrinks cleanly on smaller screens)");
-    styleComboBox(scaleBox);
+    styleCombo(scaleBox);
     scaleBox.setSelectedId(1, juce::dontSendNotification);
     scaleBox.onChange = [this] { applyUiScale(scaleBox.getSelectedId()); };
     addAndMakeVisible(scaleBox);
