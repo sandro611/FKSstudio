@@ -83,6 +83,7 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/PluginRack.cpp
     Source/Studio/MixerView.cpp
     Source/Studio/PianoRollView.cpp
+    Source/Studio/AudioClipPanel.cpp
     Source/Processor.cpp
     Source/Editor.cpp
     Source/FxPanel.cpp
@@ -95,14 +96,43 @@ target_compile_definitions(FKStrackerStudio PUBLIC
     JUCE_PLUGINHOST_VST3=1
 )
 
-#  ASIO (Windows). Steinberg's ASIO SDK is not part of this repository and has its own licence:
-#  download it yourself and point this option at the folder, e.g.
-#      cmake -S . -B build -DFKS_ASIO_SDK_DIR=C:/SDKs/asiosdk
-set(FKS_ASIO_SDK_DIR "" CACHE PATH "Folder of Steinberg's ASIO SDK (turns ASIO on in FKStracker Studio, Windows only)")
-if(WIN32 AND FKS_ASIO_SDK_DIR)
-    target_compile_definitions(FKStrackerStudio PUBLIC JUCE_ASIO=1)
-    target_include_directories(FKStrackerStudio PRIVATE
-        "${FKS_ASIO_SDK_DIR}/common" "${FKS_ASIO_SDK_DIR}/host" "${FKS_ASIO_SDK_DIR}/host/pc")
+#  ASIO (Windows). Steinberg's ASIO SDK is dual-licensed under GNU GPLv3 for open-source projects.
+#  On Windows, enable it automatically via FetchContent unless FKS_ENABLE_ASIO=OFF or a local
+#  FKS_ASIO_SDK_DIR is supplied (e.g. -DFKS_ASIO_SDK_DIR=C:/SDKs/asiosdk).
+option(FKS_ENABLE_ASIO "Enable Steinberg ASIO SDK on Windows under GNU GPLv3" ON)
+set(FKS_ASIO_SDK_DIR "" CACHE PATH "Optional local folder of Steinberg's ASIO SDK (Windows only)")
+
+if(WIN32 AND FKS_ENABLE_ASIO)
+    if(NOT FKS_ASIO_SDK_DIR)
+        FetchContent_Declare(
+            asiosdk
+            GIT_REPOSITORY https://github.com/audiosdk/asio.git
+            GIT_TAG        HEAD
+            GIT_SHALLOW    TRUE
+        )
+        FetchContent_GetProperties(asiosdk)
+        if(NOT asiosdk_POPULATED)
+            FetchContent_Populate(asiosdk)
+        endif()
+        set(FKS_ASIO_SDK_DIR "${asiosdk_SOURCE_DIR}")
+    endif()
+
+    if(EXISTS "${FKS_ASIO_SDK_DIR}/common/iasiodrv.h")
+        message(STATUS "ASIO enabled using SDK at: ${FKS_ASIO_SDK_DIR}")
+        foreach(fks_asio_target FKStrackerStudio FrankensteinTracker2)
+            target_compile_definitions(${fks_asio_target} PUBLIC
+                JUCE_ASIO=1
+                JUCE_ASIO_USE_EXTERNAL_SDK=1
+            )
+            target_include_directories(${fks_asio_target} PRIVATE
+                "${FKS_ASIO_SDK_DIR}/common"
+                "${FKS_ASIO_SDK_DIR}/host"
+                "${FKS_ASIO_SDK_DIR}/host/pc"
+            )
+        endforeach()
+    else()
+        message(WARNING "FKS_ENABLE_ASIO is ON, but iasiodrv.h was not found in ${FKS_ASIO_SDK_DIR}/common")
+    endif()
 endif()
 
 target_link_libraries(FKStrackerStudio PRIVATE
