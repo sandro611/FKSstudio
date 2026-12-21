@@ -23,7 +23,17 @@ enum class LaneType
 {
     tracker = 0,
     audio   = 1,
-    midi    = 2
+    midi    = 2,
+    vst     = 3
+};
+
+struct MidiNote
+{
+    int id = 0;
+    int note = 60;          // 0..127 MIDI note number
+    int velocity = 100;     // 1..127
+    double startBeat = 0.0; // relative to clip start
+    double lengthBeats = 0.5;
 };
 
 //  A clip placed on a lane: pattern number 0..15 (tracker), audio file region (audio), or MIDI clip.
@@ -56,6 +66,10 @@ struct Clip
     float stretchRatio = 1.0f;
     bool syncToTempo = false;
     std::shared_ptr<const juce::AudioBuffer<float>> audioData;
+
+    // MIDI notes (used on LaneType::midi and LaneType::vst).
+    std::vector<MidiNote> midiNotes;
+    int nextNoteId = 1;
 };
 
 using ClipList = std::vector<Clip>;
@@ -88,6 +102,7 @@ public:
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     int nextClipId = 1;
+    bool wasPlayingMidi = false;
 
     std::shared_ptr<const ClipList> getClips() const;
     void setClips(ClipList list);

@@ -1,4 +1,5 @@
 #include "StudioEngine.h"
+#include <algorithm>
 
 namespace studio
 {
@@ -301,7 +302,7 @@ Lane* StudioEngine::addLane(LaneType type)
         if (static_cast<int>(lanes.size()) >= maxLanes)
             return nullptr;
         auto lane = std::make_unique<Lane>(type);
-        const char* prefix = type == LaneType::audio ? "AUDIO " : (type == LaneType::midi ? "MIDI " : "LANE ");
+        const char* prefix = type == LaneType::audio ? "AUDIO " : (type == LaneType::midi ? "MIDI " : (type == LaneType::vst ? "VST " : "LANE "));
         lane->name = juce::String(prefix) + juce::String(lanes.size() + 1);
         prepareLane(*lane);
         added = lane.get();
@@ -323,7 +324,7 @@ bool StudioEngine::loadAudioClip(int laneIndex, int startBeat, const juce::File&
         return false;
 
     const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
-    const int numSamples = static_cast<int>(juce::jmin<juce::int64>(reader->lengthInSamples, 48000 * 60 * 10));
+    const int numSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(48000 * 60 * 10)));
     auto buf = std::make_shared<juce::AudioBuffer<float>>(numCh, numSamples);
     reader->read(buf.get(), 0, numSamples, 0, true, numCh > 1);
 
@@ -807,11 +808,82 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             continue;
         }
 
-        if (lane->type == LaneType::midi || lane->processor == nullptr)
+        if (lane->type == LaneType::midi || lane->type == LaneType::vst || lane->processor == nullptr)
         {
             juce::AudioBuffer<float> part(lane->buffer.getArrayOfWritePointers(), channels, 0, count);
             part.clear();
-            lane->fxRack.process(part);
+            lane->midi.clear();
+
+            if (isPlaying)
+            {
+                const double endBeat = startBeat + beatsPerSample * count;
+                for (const auto& clip : *clips)
+                {
+                    const double clipStart = static_cast<double>(clip.startBeat);
+                    const double clipEnd = static_cast<double>(clip.endBeat());
+                    if (clipEnd <= startBeat - 1.0e-9 || clipStart >= endBeat + 1.0e-9)
+                        continue;
+
+                    for (const auto& mn : clip.midiNotes)
+                    {
+                        const double noteOn = clipStart + mn.startBeat;
+                        const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
+                        if (noteOn >= startBeat - 1.0e-9 && noteOn < endBeat - 1.0e-9 && noteOn < clipEnd)
+                        {
+                            const int offset = juce::jlimit(0, count - 1,
+                                static_cast<int>(std::round((noteOn - startBeat) / beatsPerSample)));
+                            lane->midi.addEvent(juce::MidiMessage::noteOn(1,
+                                juce::jlimit(0, 127, mn.note),
+                                static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), offset);
+                        }
+                        const double clampedOff = juce::jmin(noteOff, clipEnd);
+                        if (clampedOff >= startBeat - 1.0e-9 && clampedOff < endBeat - 1.0e-9)
+                        {
+                            const int offset = juce::jlimit(0, count - 1,
+                                static_cast<int>(std::round((clampedOff - startBeat) / beatsPerSample)));
+                            lane->midi.addEvent(juce::MidiMessage::noteOff(1,
+                                juce::jlimit(0, 127, mn.note)), offset);
+                        }
+                    }
+                }
+                lane->wasPlayingMidi = true;
+            }
+            else if (lane->wasPlayingMidi)
+            {
+                lane->midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+                lane->wasPlayingMidi = false;
+            }
+
+            lane->fxRack.process(part, lane->midi);
+
+            if (audible)
+            {
+                const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
+                const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
+                const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+                const float gainL = g * std::cos(angle) * juce::MathConstants<float>::sqrt2;
+                const float gainR = g * std::sin(angle) * juce::MathConstants<float>::sqrt2;
+
+                float maxL = 0.0f, maxR = 0.0f;
+                for (int ch = 0; ch < channels; ++ch)
+                {
+                    const float chGain = (ch == 0) ? gainL : gainR;
+                    auto* dst = output.getWritePointer(ch);
+                    const auto* src = part.getReadPointer(ch);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const float s = src[i] * chGain;
+                        dst[i] += s;
+                        const float a = std::abs(s);
+                        if (ch == 0) { if (a > maxL) maxL = a; }
+                        else         { if (a > maxR) maxR = a; }
+                    }
+                }
+                float prevL = lane->peakL.load();
+                while (maxL > prevL && !lane->peakL.compare_exchange_weak(prevL, maxL)) {}
+                float prevR = lane->peakR.load();
+                while (maxR > prevR && !lane->peakR.compare_exchange_weak(prevR, maxR)) {}
+            }
             continue;
         }
         const bool hasAnyClips = !clips->empty();
@@ -840,23 +912,26 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
 
-            auto segment = count - done;
-            if (isPlaying && boundary < std::numeric_limits<double>::max())
-                segment = juce::jlimit(1, segment, static_cast<int>(std::ceil((boundary - beat) / beatsPerSample - 1.0e-9)));
-
             int activePattern = -1;
+            int activeIter = -1;
             if (active != nullptr)
             {
                 const double iterLen = static_cast<double>(active->lengthBeats) / static_cast<double>(Clip::iterationCount);
                 const double relBeat = juce::jmax(0.0, beat - static_cast<double>(active->startBeat));
-                const int iterIdx = juce::jlimit(0, Clip::iterationCount - 1,
-                                                 static_cast<int>(std::floor(relBeat / iterLen + 1.0e-9)));
-                const double iterEnd = static_cast<double>(active->startBeat) + static_cast<double>(iterIdx + 1) * iterLen;
+                activeIter = juce::jlimit(0, Clip::iterationCount - 1,
+                                          static_cast<int>(std::floor(relBeat / iterLen + 1.0e-9)));
+                const double iterEnd = static_cast<double>(active->startBeat) + static_cast<double>(activeIter + 1) * iterLen;
                 if (iterEnd > beat + 1.0e-9)
                     boundary = juce::jmin(boundary, iterEnd);
-                activePattern = active->patternForIteration(iterIdx);
+                activePattern = active->pattern;
             }
+
+            auto segment = count - done;
+            if (isPlaying && boundary < std::numeric_limits<double>::max())
+                segment = juce::jlimit(1, segment, static_cast<int>(std::ceil((boundary - beat) / beatsPerSample - 1.0e-9)));
+
             lane->processor->setArrangerPattern(activePattern);
+            lane->processor->setArrangerIteration(activeIter);
 
             auto& info = lane->playHead.info;
             const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
@@ -945,6 +1020,15 @@ bool StudioEngine::saveProject(const juce::File& file) const
                 c->setAttribute("sync", clip.syncToTempo);
                 for (int it = 0; it < Clip::iterationCount; ++it)
                     c->setAttribute("iter" + juce::String(it), clip.iterations[static_cast<size_t>(it)]);
+                for (const auto& mn : clip.midiNotes)
+                {
+                    auto* n = c->createNewChildElement("NOTE");
+                    n->setAttribute("id", mn.id);
+                    n->setAttribute("n", mn.note);
+                    n->setAttribute("v", mn.velocity);
+                    n->setAttribute("s", mn.startBeat);
+                    n->setAttribute("l", mn.lengthBeats);
+                }
             }
 
             if (lane->processor != nullptr)
@@ -998,7 +1082,7 @@ bool StudioEngine::loadProject(const juce::File& file)
         if (getNumLanes() >= maxLanes)
             break;
 
-        const auto laneType = static_cast<LaneType>(juce::jlimit(0, 2, element->getIntAttribute("type", 0)));
+        const auto laneType = static_cast<LaneType>(juce::jlimit(0, 3, element->getIntAttribute("type", 0)));
         auto* lane = addLane(laneType);
         if (lane == nullptr)
             break;
@@ -1038,7 +1122,7 @@ bool StudioEngine::loadProject(const juce::File& file)
                     if (reader != nullptr && reader->lengthInSamples > 0)
                     {
                         const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
-                        const int numSamples = static_cast<int>(juce::jmin<juce::int64>(reader->lengthInSamples, 48000 * 60 * 10));
+                        const int numSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(48000 * 60 * 10)));
                         auto buf = std::make_shared<juce::AudioBuffer<float>>(numCh, numSamples);
                         reader->read(buf.get(), 0, numSamples, 0, true, numCh > 1);
                         clip.audioFile = af;
@@ -1046,6 +1130,17 @@ bool StudioEngine::loadProject(const juce::File& file)
                         clip.audioData = buf;
                     }
                 }
+            }
+            for (auto* n : c->getChildWithTagNameIterator("NOTE"))
+            {
+                MidiNote mn;
+                mn.id = n->getIntAttribute("id", clip.nextNoteId);
+                clip.nextNoteId = juce::jmax(clip.nextNoteId, mn.id + 1);
+                mn.note = juce::jlimit(0, 127, n->getIntAttribute("n", 60));
+                mn.velocity = juce::jlimit(1, 127, n->getIntAttribute("v", 100));
+                mn.startBeat = juce::jmax(0.0, n->getDoubleAttribute("s", 0.0));
+                mn.lengthBeats = juce::jmax(0.03125, n->getDoubleAttribute("l", 0.5));
+                clip.midiNotes.push_back(mn);
             }
             list.push_back(clip);
         }

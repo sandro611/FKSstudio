@@ -1,0 +1,106 @@
+#pragma once
+
+#include <JuceHeader.h>
+#include <functional>
+#include "StudioEngine.h"
+
+namespace studio
+{
+class PianoRollView final : public juce::Component,
+                            private juce::Timer
+{
+public:
+    explicit PianoRollView(StudioEngine& engineIn);
+    ~PianoRollView() override;
+
+    void setTargetClip(int laneIndex, int clipId);
+    int getTargetLane() const { return targetLane; }
+    int getTargetClipId() const { return targetClipId; }
+
+    void setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Colour raised,
+                         juce::Colour acc, juce::Colour txt, juce::Colour dim,
+                         juce::Colour line);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    std::function<void()> onClose;
+    std::function<void()> onNotesChanged;
+
+private:
+    class Grid final : public juce::Component
+    {
+    public:
+        explicit Grid(PianoRollView& ownerIn);
+
+        void paint(juce::Graphics& g) override;
+        void mouseDown(const juce::MouseEvent& event) override;
+        void mouseDrag(const juce::MouseEvent& event) override;
+        void mouseUp(const juce::MouseEvent& event) override;
+        bool keyPressed(const juce::KeyPress& key) override;
+
+        void refreshSize();
+        void deleteSelectedNote();
+
+        int selectedNoteId = -1;
+        double snapBeats = 0.25;      // 1/16 note default
+        double defaultLength = 0.5;   // 1/8 note default
+        int defaultVelocity = 100;
+
+        static constexpr int lowestNote = 24;   // C1
+        static constexpr int highestNote = 95;  // B6
+        static constexpr int numNotes = highestNote - lowestNote + 1;
+        static constexpr int keyWidth = 48;
+        static constexpr int rowHeight = 14;
+        static constexpr float pixelsPerBeat = 84.0f;
+
+    private:
+        enum class DragMode { none, move, resize };
+
+        int noteAtY(int y) const;
+        int yForNote(int note) const;
+        double beatAtX(int x) const;
+        int xForBeat(double beat) const;
+        double snapBeat(double beat) const;
+        juce::Rectangle<float> rectForNote(const MidiNote& mn) const;
+        int findNoteAt(juce::Point<int> pt, bool& onRightEdge) const;
+        static bool isBlackKey(int note);
+
+        PianoRollView& owner;
+        DragMode dragMode = DragMode::none;
+        MidiNote dragOriginal {};
+        double dragGrabBeatOffset = 0.0;
+        int dragGrabNoteOffset = 0;
+    };
+
+    void timerCallback() override;
+    void refreshHeader();
+    const Clip* findClipCopy(Clip& outClip) const;
+    void modifyTargetClip(const std::function<void(Clip&)>& fn);
+
+    StudioEngine& engine;
+    int targetLane = -1;
+    int targetClipId = -1;
+
+    juce::Colour bgColour     { 0xff16181d };
+    juce::Colour panelColour  { 0xff1e2128 };
+    juce::Colour raisedColour { 0xff282c35 };
+    juce::Colour accentColour { 0xff46c2a8 };
+    juce::Colour textColour   { 0xffe8ecf2 };
+    juce::Colour dimColour    { 0xff8b93a1 };
+    juce::Colour lineColour   { 0xff2d323c };
+
+    juce::Label titleLabel;
+    juce::Label snapLabel;
+    juce::ComboBox snapBox;
+    juce::Label velLabel;
+    juce::Slider velSlider;
+    juce::TextButton clearBtn { "CLEAR" };
+    juce::TextButton closeBtn { "X" };
+
+    juce::Viewport viewport;
+    Grid grid;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollView)
+};
+} // namespace studio

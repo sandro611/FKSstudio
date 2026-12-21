@@ -34,7 +34,8 @@ public:
     void refreshSize();                       // after lanes or the zoom changed
 
     //  A clip was double-clicked: open its lane in the tracker with that clip selected.
-    std::function<void(int lane, int pattern)> onOpenClip;
+    std::function<void(int lane, int pattern, int iteration)> onOpenClip;
+    std::function<void(int lane, int clipId)> onOpenMidiClip;
 
 private:
     struct Hit
@@ -92,6 +93,7 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     std::function<void(int lane)> onEditLane;
+    std::function<void(int lane, int clipId)> onOpenMidiClip;
 
 private:
     struct Header
@@ -118,7 +120,8 @@ public:
     void paint(juce::Graphics& g) override;
     void lanesChanged();
 
-    std::function<void(int lane, int pattern)> onOpenClip;
+    std::function<void(int lane, int pattern, int iteration)> onOpenClip;
+    std::function<void(int lane, int clipId)> onOpenMidiClip;
     std::function<void(int lane)> onEditLane;
 
 private:

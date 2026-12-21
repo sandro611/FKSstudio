@@ -3,6 +3,7 @@
 #include "StudioEngine.h"
 #include "ArrangerView.h"
 #include "MixerView.h"
+#include "PianoRollView.h"
 #include "../Editor.h"
 #include "../Shared.h"
 
@@ -284,7 +285,7 @@ class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
     StudioMainComponent()
-        : arranger(engine), mixer(engine)
+        : arranger(engine), mixer(engine), pianoRoll(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -307,7 +308,12 @@ public:
         mixerBtn.onClick = [this]
         {
             showingMixer = mixerBtn.getToggleState();
-            mixer.setVisible(!showingTracker && showingMixer);
+            if (showingMixer)
+            {
+                showingPianoRoll = false;
+                pianoRoll.setVisible(false);
+            }
+            mixer.setVisible(!showingTracker && showingMixer && !showingPianoRoll);
             resized();
         };
 
@@ -353,6 +359,7 @@ public:
             if (trackerEditor != nullptr)
                 trackerEditor->remapColours();
             mixer.refreshTheme();
+            pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
             applyTopBarColours();
             repaint();
         };
@@ -364,6 +371,15 @@ public:
 
         addAndMakeVisible(arranger);
         addAndMakeVisible(mixer);
+        pianoRoll.onClose = [this]
+        {
+            showingPianoRoll = false;
+            pianoRoll.setVisible(false);
+            mixer.setVisible(!showingTracker && showingMixer);
+            resized();
+        };
+        pianoRoll.onNotesChanged = [this] { arranger.repaint(); };
+        addChildComponent(pianoRoll);
         trackerViewport.setViewedComponent(nullptr, false);
         addChildComponent(trackerViewport);
 
@@ -372,10 +388,19 @@ public:
             openLane(lane, -1);
             showTracker(true);
         };
-        arranger.onOpenClip = [this](int lane, int pattern)
+        arranger.onOpenClip = [this](int lane, int pattern, int iter)
         {
-            openLane(lane, pattern);
+            openLane(lane, pattern, iter);
             showTracker(true);
+        };
+        arranger.onOpenMidiClip = [this](int lane, int clipId)
+        {
+            pianoRoll.setTargetClip(lane, clipId);
+            showingPianoRoll = true;
+            showTracker(false);
+            mixer.setVisible(false);
+            pianoRoll.setVisible(true);
+            resized();
         };
 
         applyTopBarColours();
@@ -431,7 +456,12 @@ public:
 
         const auto fullBody = getLocalBounds().withTrimmedTop(44);
         auto arrangerBody = fullBody;
-        if (showingMixer)
+        if (showingPianoRoll)
+        {
+            const int rollH = juce::jlimit(240, 380, arrangerBody.getHeight() / 2);
+            pianoRoll.setBounds(arrangerBody.removeFromBottom(rollH));
+        }
+        else if (showingMixer)
         {
             const int mixerH = juce::jlimit(220, 320, arrangerBody.getHeight() / 3);
             auto mixerArea = arrangerBody.removeFromBottom(mixerH);
@@ -475,13 +505,14 @@ private:
         arrangerBtn.setToggleState(!show, juce::dontSendNotification);
         trackerBtn.setToggleState(show, juce::dontSendNotification);
         arranger.setVisible(!show);
-        mixer.setVisible(!show && showingMixer);
+        pianoRoll.setVisible(!show && showingPianoRoll);
+        mixer.setVisible(!show && showingMixer && !showingPianoRoll);
         trackerViewport.setVisible(show);
         if (show && trackerEditor == nullptr && engine.getNumLanes() > 0)
             openLane(juce::jlimit(0, engine.getNumLanes() - 1, currentLane), -1);
     }
 
-    void openLane(int laneIndex, int selectPattern)
+    void openLane(int laneIndex, int selectPattern, int selectIteration = -1)
     {
         auto* lane = engine.getLane(laneIndex);
         if (lane == nullptr || lane->processor == nullptr)
@@ -489,6 +520,7 @@ private:
 
         currentLane = laneIndex;
         laneBox.setSelectedId(laneIndex + 1, juce::dontSendNotification);
+        lane->processor->setActiveEditIteration(selectIteration);
 
         if (selectPattern >= 0 && selectPattern < FrankensteinAudioProcessor::patternCount)
             if (auto* p = lane->processor->parameters.getParameter("pattern"))
@@ -601,6 +633,7 @@ private:
     studio::StudioEngine engine;
     studio::ArrangerView arranger;
     studio::MixerView mixer;
+    studio::PianoRollView pianoRoll;
     juce::Viewport trackerViewport;
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -622,6 +655,7 @@ private:
     int currentLane = 0;
     bool showingTracker = false;
     bool showingMixer = true;
+    bool showingPianoRoll = false;
 };
 
 class MainWindow final : public juce::DocumentWindow

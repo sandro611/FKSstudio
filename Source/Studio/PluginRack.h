@@ -37,6 +37,7 @@ public:
     void prepare(double sampleRate, int maxBlockSize);
     void release();
     void process(juce::AudioBuffer<float>& buffer);
+    void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi);
 
     //  ---- Message thread management ---------------------------------------------------------
     int getNumSlots() const;

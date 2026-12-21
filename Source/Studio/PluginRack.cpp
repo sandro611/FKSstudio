@@ -73,6 +73,12 @@ void PluginRack::release()
 
 void PluginRack::process(juce::AudioBuffer<float>& buffer)
 {
+    scratchMidi.clear();
+    process(buffer, scratchMidi);
+}
+
+void PluginRack::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
     if (buffer.getNumSamples() <= 0 || buffer.getNumChannels() <= 0)
         return;
 
@@ -85,8 +91,7 @@ void PluginRack::process(juce::AudioBuffer<float>& buffer)
         if (slot == nullptr || slot->instance == nullptr || slot->bypassed.load())
             continue;
 
-        scratchMidi.clear();
-        slot->instance->processBlock(buffer, scratchMidi);
+        slot->instance->processBlock(buffer, midi);
     }
 }
 

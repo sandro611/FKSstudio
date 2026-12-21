@@ -157,9 +157,11 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 else if (std::abs(c.stretchRatio - 1.0f) > 0.01f) title += " [" + juce::String(c.stretchRatio, 2) + "x]";
                 if (std::abs(c.gain - 1.0f) > 0.01f) title += " G:" + juce::String(c.gain, 2);
             }
-            else if (laneObject->type == LaneType::midi)
+            else if (laneObject->type == LaneType::midi || laneObject->type == LaneType::vst)
             {
-                title = "MIDI CLIP";
+                title = laneObject->type == LaneType::vst ? "VST CLIP" : "MIDI CLIP";
+                if (!c.midiNotes.empty())
+                    title += " (" + juce::String(static_cast<int>(c.midiNotes.size())) + ")";
             }
             else
             {
@@ -167,7 +169,31 @@ void TimelineCanvas::paint(juce::Graphics& g)
             }
             g.drawText(title, area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
 
-            if (laneObject->type == LaneType::audio && c.audioData != nullptr && c.audioData->getNumSamples() > 0)
+            if ((laneObject->type == LaneType::midi || laneObject->type == LaneType::vst) && !c.midiNotes.empty())
+            {
+                const auto noteArea = area.reduced(4.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(6.0f);
+                if (noteArea.getHeight() > 4.0f && noteArea.getWidth() > 4.0f)
+                {
+                    int minN = 127, maxN = 0;
+                    for (const auto& mn : c.midiNotes)
+                    {
+                        minN = juce::jmin(minN, mn.note);
+                        maxN = juce::jmax(maxN, mn.note);
+                    }
+                    const float span = static_cast<float>(juce::jmax(12, maxN - minN + 2));
+                    const float clipLenF = static_cast<float>(juce::jmax(1, c.lengthBeats));
+                    g.setColour(colour.withAlpha(0.90f));
+                    for (const auto& mn : c.midiNotes)
+                    {
+                        const float nx = noteArea.getX() + (static_cast<float>(mn.startBeat) / clipLenF) * noteArea.getWidth();
+                        const float nw = juce::jmax(2.0f, (static_cast<float>(mn.lengthBeats) / clipLenF) * noteArea.getWidth());
+                        const float nyNorm = 1.0f - (static_cast<float>(mn.note - minN + 1) / span);
+                        const float ny = noteArea.getY() + nyNorm * (noteArea.getHeight() - 3.0f);
+                        g.fillRoundedRectangle(nx, ny, juce::jmin(nw, noteArea.getRight() - nx), 3.0f, 1.0f);
+                    }
+                }
+            }
+            else if (laneObject->type == LaneType::audio && c.audioData != nullptr && c.audioData->getNumSamples() > 0)
             {
                 const auto waveArea = area.reduced(4.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(11.0f);
                 const int total = c.audioData->getNumSamples();
@@ -289,19 +315,19 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 const auto sq = iterationRectFor(lane, c, iter);
                 if (sq.getWidth() < 4.0f)
                     continue;
-                const bool customized = c.iterations[static_cast<size_t>(iter)] >= 0;
+                const bool customized = laneObject->processor != nullptr
+                                        && laneObject->processor->isClipIterationCustom(c.pattern, iter);
                 const bool active = (iter == activeIter);
-                const int pat = c.patternForIteration(iter);
 
-                g.setColour(customized ? colour.withAlpha(0.55f) : panelRaised);
+                g.setColour(customized ? colour.withAlpha(0.60f) : panelRaised);
                 g.fillRoundedRectangle(sq, 2.0f);
                 g.setColour(active ? accent : (customized ? colour : colour.withAlpha(0.45f)));
                 g.drawRoundedRectangle(sq.reduced(0.5f), 2.0f, active ? 1.5f : 1.0f);
 
-                if (sq.getWidth() >= 18.0f)
+                if (sq.getWidth() >= 12.0f)
                 {
                     g.setColour(customized ? textColour : dimText);
-                    g.drawText(patternText(pat), sq.toNearestInt(), juce::Justification::centred, false);
+                    g.drawText(juce::String(iter + 1), sq.toNearestInt(), juce::Justification::centred, false);
                 }
             }
         }
@@ -481,7 +507,7 @@ void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
         return;
     }
 
-    if (lane->type == LaneType::midi)
+    if (lane->type == LaneType::midi || lane->type == LaneType::vst)
     {
         Clip clip;
         clip.id = lane->nextClipId++;
@@ -688,52 +714,50 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
 void TimelineCanvas::showIterationMenu(int laneIndex, int clipId, int iterIndex)
 {
     auto* lane = engine.getLane(laneIndex);
-    if (lane == nullptr)
+    if (lane == nullptr || lane->processor == nullptr)
         return;
 
     int mainPattern = 0;
-    int stored = -1;
     for (const auto& c : *lane->getClips())
     {
         if (c.id == clipId)
         {
             mainPattern = c.pattern;
-            stored = c.iterations[static_cast<size_t>(iterIndex)];
             break;
         }
     }
 
+    const bool custom = lane->processor->isClipIterationCustom(mainPattern, iterIndex);
+
     juce::PopupMenu menu;
-    menu.addItem(1, "Follow main clip (" + patternText(mainPattern) + ")", true, stored < 0);
-    menu.addItem(2, "Open pattern in Tracker");
+    menu.addItem(1, "Edit iteration " + juce::String(iterIndex + 1) + " in Tracker");
+    menu.addItem(2, "Edit main clip (" + patternText(mainPattern) + ") in Tracker");
     menu.addSeparator();
-    for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
-        menu.addItem(100 + pattern, "Iteration -> Pattern " + patternText(pattern), true, stored == pattern);
+    menu.addItem(3, "Reset to follow main clip", custom);
 
     juce::Component::SafePointer<TimelineCanvas> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, clipId, iterIndex, mainPattern, stored](int result)
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, iterIndex, mainPattern](int result)
     {
         if (safe == nullptr || result == 0)
             return;
 
-        if (result == 2)
+        if (result == 1)
         {
             if (safe->onOpenClip)
-                safe->onOpenClip(laneIndex, stored >= 0 ? stored : mainPattern);
-            return;
+                safe->onOpenClip(laneIndex, mainPattern, iterIndex);
         }
-
-        safe->modifyClips(laneIndex, [clipId, iterIndex, result](ClipList& list)
+        else if (result == 2)
         {
-            auto it = std::find_if(list.begin(), list.end(), [clipId](const Clip& c) { return c.id == clipId; });
-            if (it == list.end())
-                return;
-
-            if (result == 1)
-                it->iterations[static_cast<size_t>(iterIndex)] = -1;
-            else if (result >= 100)
-                it->iterations[static_cast<size_t>(iterIndex)] = result - 100;
-        });
+            if (safe->onOpenClip)
+                safe->onOpenClip(laneIndex, mainPattern, -1);
+        }
+        else if (result == 3)
+        {
+            if (auto* l = safe->engine.getLane(laneIndex))
+                if (l->processor != nullptr)
+                    l->processor->resetClipIterationToMain(mainPattern, iterIndex);
+            safe->repaint();
+        }
     });
 }
 
@@ -788,7 +812,16 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
 
     if (hit.iteration >= 0)
     {
-        showIterationMenu(hit.lane, hit.clipId, hit.iteration);
+        if (event.mods.isPopupMenu())
+        {
+            showIterationMenu(hit.lane, hit.clipId, hit.iteration);
+        }
+        else if (auto* lane = engine.getLane(hit.lane))
+        {
+            for (const auto& c : *lane->getClips())
+                if (c.id == hit.clipId && onOpenClip)
+                    onOpenClip(hit.lane, c.pattern, hit.iteration);
+        }
         repaint();
         return;
     }
@@ -872,9 +905,17 @@ void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
     if (hit.clipId >= 0)
     {
         if (auto* lane = engine.getLane(hit.lane))
+        {
+            if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+            {
+                if (onOpenMidiClip)
+                    onOpenMidiClip(hit.lane, hit.clipId);
+                return;
+            }
             for (const auto& c : *lane->getClips())
                 if (c.id == hit.clipId && onOpenClip)
-                    onOpenClip(hit.lane, hit.iteration >= 0 ? c.patternForIteration(hit.iteration) : c.pattern);
+                    onOpenClip(hit.lane, c.pattern, hit.iteration);
+        }
         return;
     }
 
@@ -934,7 +975,8 @@ LaneHeaders::LaneHeaders(StudioEngine& engineToUse) : engine(engineToUse)
         juce::PopupMenu menu;
         menu.addItem(1, "Tracker Lane (8 tracks, 16 clips)");
         menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
-        menu.addItem(3, "MIDI Lane (VST3 / MIDI routing)");
+        menu.addItem(3, "MIDI Lane (Piano Roll + MIDI routing)");
+        menu.addItem(4, "VST Lane (VST3 instrument + Piano Roll)");
         juce::Component::SafePointer<LaneHeaders> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addButton),
                            [safe](int result)
@@ -944,6 +986,7 @@ LaneHeaders::LaneHeaders(StudioEngine& engineToUse) : engine(engineToUse)
             if (result == 1) safe->engine.addLane(LaneType::tracker);
             else if (result == 2) safe->engine.addLane(LaneType::audio);
             else if (result == 3) safe->engine.addLane(LaneType::midi);
+            else if (result == 4) safe->engine.addLane(LaneType::vst);
         });
     };
     addAndMakeVisible(addButton);
@@ -1017,10 +1060,34 @@ void LaneHeaders::rebuild()
                 });
             };
         }
-        else if (lane->type == LaneType::midi)
+        else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
         {
-            header->edit.setButtonText("MIDI");
-            header->edit.setEnabled(false);
+            header->edit.setButtonText("ROLL");
+            header->edit.setTooltip("Open Piano Roll for this MIDI / VST lane");
+            header->edit.onClick = [this, i]
+            {
+                auto* l = engine.getLane(i);
+                if (l == nullptr)
+                    return;
+                auto list = *l->getClips();
+                int targetClipId = -1;
+                if (list.empty())
+                {
+                    Clip clip;
+                    clip.id = l->nextClipId++;
+                    clip.startBeat = 0;
+                    clip.lengthBeats = 16;
+                    targetClipId = clip.id;
+                    list.push_back(clip);
+                    l->setClips(std::move(list));
+                }
+                else
+                {
+                    targetClipId = list.front().id;
+                }
+                if (onOpenMidiClip && targetClipId >= 0)
+                    onOpenMidiClip(i, targetClipId);
+            };
         }
         else
         {
@@ -1110,8 +1177,10 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
     viewport.setSingleStepSizes(48, 48);
     addAndMakeVisible(viewport);
 
-    canvas.onOpenClip = [this](int lane, int pattern) { if (onOpenClip) onOpenClip(lane, pattern); };
+    canvas.onOpenClip = [this](int lane, int pattern, int iter) { if (onOpenClip) onOpenClip(lane, pattern, iter); };
+    canvas.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
     headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
+    headers.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
 
     lanesChanged();
 }
