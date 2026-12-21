@@ -4,6 +4,7 @@
 #include "ArrangerView.h"
 #include "MixerView.h"
 #include "PianoRollView.h"
+#include "AudioClipPanel.h"
 #include "../Editor.h"
 #include "../Shared.h"
 
@@ -285,7 +286,7 @@ class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
     StudioMainComponent()
-        : arranger(engine), mixer(engine), pianoRoll(engine)
+        : arranger(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -311,9 +312,11 @@ public:
             if (showingMixer)
             {
                 showingPianoRoll = false;
+                showingAudioControls = false;
                 pianoRoll.setVisible(false);
+                audioClipPanel.setVisible(false);
             }
-            mixer.setVisible(!showingTracker && showingMixer && !showingPianoRoll);
+            mixer.setVisible(!showingTracker && showingMixer && !showingPianoRoll && !showingAudioControls);
             resized();
         };
 
@@ -360,7 +363,22 @@ public:
                 trackerEditor->remapColours();
             mixer.refreshTheme();
             pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            applyTopBarColours();
+            audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            scaleBox.addItem("AUTO", 1);
+        scaleBox.addItem("65%", 2);
+        scaleBox.addItem("75%", 3);
+        scaleBox.addItem("85%", 4);
+        scaleBox.addItem("100%", 5);
+        scaleBox.addItem("115%", 6);
+        scaleBox.addItem("125%", 7);
+        scaleBox.addItem("150%", 8);
+        scaleBox.setTooltip("UI scale (AUTO adjusts automatically for small screens)");
+        scaleBox.setSelectedId(1, juce::dontSendNotification);
+        scaleBox.onChange = [this] { applyStudioScale(scaleBox.getSelectedId()); };
+        addAndMakeVisible(scaleBox);
+        applyStudioScale(1);
+
+        applyTopBarColours();
             repaint();
         };
 
@@ -380,6 +398,15 @@ public:
         };
         pianoRoll.onNotesChanged = [this] { arranger.repaint(); };
         addChildComponent(pianoRoll);
+        audioClipPanel.onClose = [this]
+        {
+            showingAudioControls = false;
+            audioClipPanel.setVisible(false);
+            mixer.setVisible(!showingTracker && showingMixer && !showingPianoRoll);
+            resized();
+        };
+        audioClipPanel.onClipChanged = [this] { arranger.repaint(); };
+        addChildComponent(audioClipPanel);
         trackerViewport.setViewedComponent(nullptr, false);
         addChildComponent(trackerViewport);
 
@@ -395,11 +422,24 @@ public:
         };
         arranger.onOpenMidiClip = [this](int lane, int clipId)
         {
+            showingAudioControls = false;
+            audioClipPanel.setVisible(false);
             pianoRoll.setTargetClip(lane, clipId);
             showingPianoRoll = true;
             showTracker(false);
             mixer.setVisible(false);
             pianoRoll.setVisible(true);
+            resized();
+        };
+        arranger.onOpenAudioClip = [this](int lane, int clipId)
+        {
+            showingPianoRoll = false;
+            pianoRoll.setVisible(false);
+            audioClipPanel.setTargetClip(lane, clipId);
+            showingAudioControls = true;
+            showTracker(false);
+            mixer.setVisible(false);
+            audioClipPanel.setVisible(true);
             resized();
         };
 
@@ -432,6 +472,8 @@ public:
         trackerBtn.setBounds(top.removeFromLeft(82));
         top.removeFromLeft(4);
         mixerBtn.setBounds(top.removeFromLeft(68));
+        top.removeFromLeft(6);
+        scaleBox.setBounds(top.removeFromLeft(70));
         top.removeFromLeft(8);
         laneBox.setBounds(top.removeFromLeft(110));
         top.removeFromLeft(14);
@@ -461,6 +503,11 @@ public:
             const int rollH = juce::jlimit(240, 380, arrangerBody.getHeight() / 2);
             pianoRoll.setBounds(arrangerBody.removeFromBottom(rollH));
         }
+        else if (showingAudioControls)
+        {
+            const int panelH = juce::jlimit(220, 340, arrangerBody.getHeight() / 2);
+            audioClipPanel.setBounds(arrangerBody.removeFromBottom(panelH));
+        }
         else if (showingMixer)
         {
             const int mixerH = juce::jlimit(220, 320, arrangerBody.getHeight() / 3);
@@ -470,7 +517,7 @@ public:
         arranger.setBounds(arrangerBody);
         trackerViewport.setBounds(fullBody);
         if (trackerEditor != nullptr)
-            trackerEditor->setSize(juce::jmax(1100, fullBody.getWidth()), juce::jmax(760, fullBody.getHeight()));
+            trackerEditor->setSize(juce::jmax(1100, fullBody.getWidth()), juce::jmax(640, fullBody.getHeight()));
     }
 
     bool keyPressed(const juce::KeyPress& key) override
@@ -506,7 +553,8 @@ private:
         trackerBtn.setToggleState(show, juce::dontSendNotification);
         arranger.setVisible(!show);
         pianoRoll.setVisible(!show && showingPianoRoll);
-        mixer.setVisible(!show && showingMixer && !showingPianoRoll);
+        audioClipPanel.setVisible(!show && showingAudioControls);
+        mixer.setVisible(!show && showingMixer && !showingPianoRoll && !showingAudioControls);
         trackerViewport.setVisible(show);
         if (show && trackerEditor == nullptr && engine.getNumLanes() > 0)
             openLane(juce::jlimit(0, engine.getNumLanes() - 1, currentLane), -1);
@@ -533,7 +581,7 @@ private:
         {
             trackerEditor->setEmbedded(true);
             trackerEditor->setSize(juce::jmax(1100, trackerViewport.getWidth()),
-                                   juce::jmax(760, trackerViewport.getHeight()));
+                                   juce::jmax(640, trackerViewport.getHeight()));
             trackerViewport.setViewedComponent(trackerEditor.get(), false);
         }
     }
@@ -604,6 +652,36 @@ private:
         opts.launchAsync();
     }
 
+    void applyStudioScale(int choiceId)
+    {
+        float s = 1.0f;
+        switch (choiceId)
+        {
+            case 2: s = 0.65f; break;
+            case 3: s = 0.75f; break;
+            case 4: s = 0.85f; break;
+            case 5: s = 1.00f; break;
+            case 6: s = 1.15f; break;
+            case 7: s = 1.25f; break;
+            case 8: s = 1.50f; break;
+            default: // AUTO
+            {
+                if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                {
+                    const int h = display->userArea.getHeight();
+                    if (h < 760) s = 0.72f;
+                    else if (h < 860) s = 0.82f;
+                    else if (h < 960) s = 0.90f;
+                    else s = 1.0f;
+                }
+                break;
+            }
+        }
+        juce::Desktop::getInstance().setGlobalScaleFactor(s);
+        resized();
+        repaint();
+    }
+
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<juce::TextButton*> {
@@ -615,6 +693,9 @@ private:
             b->setColour(juce::TextButton::textColourOnId, accent);
         }
         posLabel.setColour(juce::Label::textColourId, accent);
+        scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        scaleBox.setColour(juce::ComboBox::textColourId, textColour);
+        scaleBox.setColour(juce::ComboBox::outlineColourId, lineColour);
         tempoSlider.setColour(juce::Slider::trackColourId, accent);
         tempoSlider.setColour(juce::Slider::thumbColourId, textColour);
         tempoSlider.setColour(juce::Slider::backgroundColourId, panelRaised);
@@ -634,6 +715,7 @@ private:
     studio::ArrangerView arranger;
     studio::MixerView mixer;
     studio::PianoRollView pianoRoll;
+    studio::AudioClipPanel audioClipPanel;
     juce::Viewport trackerViewport;
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -642,6 +724,7 @@ private:
     juce::TextButton trackerBtn  { "TRACKER" };
     juce::TextButton mixerBtn    { "MIXER" };
     juce::ComboBox laneBox;
+    juce::ComboBox scaleBox;
     juce::TextButton rewindBtn   { "|<" };
     juce::TextButton playBtn     { "PLAY" };
     juce::Label posLabel;
@@ -656,6 +739,7 @@ private:
     bool showingTracker = false;
     bool showingMixer = true;
     bool showingPianoRoll = false;
+    bool showingAudioControls = false;
 };
 
 class MainWindow final : public juce::DocumentWindow

@@ -912,6 +912,12 @@ void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
                     onOpenMidiClip(hit.lane, hit.clipId);
                 return;
             }
+            if (lane->type == LaneType::audio)
+            {
+                if (onOpenAudioClip)
+                    onOpenAudioClip(hit.lane, hit.clipId);
+                return;
+            }
             for (const auto& c : *lane->getClips())
                 if (c.id == hit.clipId && onOpenClip)
                     onOpenClip(hit.lane, c.pattern, hit.iteration);
@@ -1179,8 +1185,10 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
 
     canvas.onOpenClip = [this](int lane, int pattern, int iter) { if (onOpenClip) onOpenClip(lane, pattern, iter); };
     canvas.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
+    canvas.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };
     headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
     headers.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
+    headers.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };
 
     lanesChanged();
 }

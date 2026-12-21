@@ -113,24 +113,57 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
     const int lengthBeats = hasClip ? juce::jmax(1, clip.lengthBeats) : 16;
     const int gridRight = xForBeat(static_cast<double>(lengthBeats));
 
-    // Horizontal pitch rows.
+    int selectedNotePitch = -1;
+    if (hasClip && selectedNoteId >= 0)
+        for (const auto& mn : clip.midiNotes)
+            if (mn.id == selectedNoteId) { selectedNotePitch = mn.note; break; }
+
+    // Alternating bar/beat vertical tinting matching TrackerGrid row cadence.
+    const double step = snapBeats > 0.0 ? snapBeats : 1.0;
+    for (double b = 0.0; b < static_cast<double>(lengthBeats) - 1.0e-6; b += 1.0)
+    {
+        const int x = xForBeat(b);
+        const int w = xForBeat(b + 1.0) - x;
+        const bool isBar = std::abs(std::fmod(b, static_cast<double>(beatsPerBar))) < 1.0e-5;
+        if (isBar)
+        {
+            g.setColour(owner.panelColour.withAlpha(0.72f));
+            g.fillRect(x, 0, w, getHeight());
+        }
+        else if (static_cast<int>(std::round(b)) % 2 == 0)
+        {
+            g.setColour(owner.panelColour.withAlpha(0.30f));
+            g.fillRect(x, 0, w, getHeight());
+        }
+    }
+
+    const auto clipBounds = g.getClipBounds();
+
+    // Horizontal pitch rows matching TrackerGrid styling (clip-culled).
     for (int note = lowestNote; note <= highestNote; ++note)
     {
         const int y = yForNote(note);
-        const bool black = isBlackKey(note);
+        if (y + rowHeight < clipBounds.getY() || y > clipBounds.getBottom())
+            continue;
         const bool isC = ((note % 12) + 12) % 12 == 0;
+        const bool isSelectedRow = (note == selectedNotePitch);
 
-        if (black)
+        if (isSelectedRow)
         {
-            g.setColour(owner.panelColour.darker(0.18f));
+            g.setColour(owner.accentColour.withAlpha(0.10f));
             g.fillRect(keyWidth, y, getWidth() - keyWidth, rowHeight);
+            g.setColour(owner.accentColour.withAlpha(0.55f));
+            g.drawHorizontalLine(y, static_cast<float>(keyWidth), static_cast<float>(getWidth()));
+            g.drawHorizontalLine(y + rowHeight - 1, static_cast<float>(keyWidth), static_cast<float>(getWidth()));
         }
-        g.setColour(isC ? owner.lineColour.brighter(0.25f) : owner.lineColour.withAlpha(0.55f));
-        g.drawHorizontalLine(y + rowHeight - 1, static_cast<float>(keyWidth), static_cast<float>(getWidth()));
+        else
+        {
+            g.setColour(owner.lineColour.withAlpha(isC ? 0.85f : 0.38f));
+            g.drawHorizontalLine(y + rowHeight - 1, static_cast<float>(keyWidth), static_cast<float>(getWidth()));
+        }
     }
 
-    // Vertical grid lines (snap, beat, bar).
-    const double step = snapBeats > 0.0 ? snapBeats : 1.0;
+    // Vertical snap/beat/bar dividers.
     for (double b = 0.0; b <= static_cast<double>(lengthBeats) + 1.0e-6; b += step)
     {
         const int x = xForBeat(b);
@@ -140,9 +173,9 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
         if (isBar)
             g.setColour(owner.lineColour.brighter(0.45f));
         else if (isBeat)
-            g.setColour(owner.lineColour.brighter(0.12f));
+            g.setColour(owner.lineColour.withAlpha(0.85f));
         else
-            g.setColour(owner.lineColour.withAlpha(0.45f));
+            g.setColour(owner.lineColour.withAlpha(0.32f));
 
         g.drawVerticalLine(x, 0.0f, static_cast<float>(getHeight()));
     }
@@ -150,65 +183,81 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
     // Shade beyond clip end.
     if (gridRight < getWidth())
     {
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.setColour(owner.bgColour.withAlpha(0.60f));
         g.fillRect(gridRight, 0, getWidth() - gridRight, getHeight());
     }
 
-    // Notes.
+    // Playhead column band matching TrackerGrid active line highlight.
+    if (hasClip && owner.engine.isPlaying())
+    {
+        const double pos = owner.engine.getPositionBeats();
+        if (pos >= static_cast<double>(clip.startBeat) && pos < static_cast<double>(clip.endBeat()))
+        {
+            const double rel = pos - static_cast<double>(clip.startBeat);
+            const int px = xForBeat(rel);
+            const int bandW = juce::jmax(10, static_cast<int>(step * pixelsPerBeat));
+            g.setColour(owner.accentColour.withAlpha(0.13f));
+            g.fillRect(px, 0, bandW, getHeight());
+            g.setColour(owner.accentColour);
+            g.drawVerticalLine(px, 0.0f, static_cast<float>(getHeight()));
+        }
+    }
+
+    // Notes drawn as TrackerGrid-style rounded pill cells: "C-4 64" (note + hex velocity).
     if (hasClip)
     {
         for (const auto& mn : clip.midiNotes)
         {
             const auto r = rectForNote(mn);
             const bool selected = (mn.id == selectedNoteId);
-            const float velAlpha = 0.45f + 0.55f * (static_cast<float>(mn.velocity) / 127.0f);
+            const float fillAlpha = selected ? 0.34f : (0.14f + 0.16f * (static_cast<float>(mn.velocity) / 127.0f));
 
-            g.setColour(owner.accentColour.withAlpha(velAlpha));
-            g.fillRoundedRectangle(r, 2.0f);
+            g.setColour(owner.accentColour.withAlpha(fillAlpha));
+            g.fillRoundedRectangle(r, 3.0f);
 
-            g.setColour(selected ? owner.textColour : owner.accentColour.darker(0.55f));
-            g.drawRoundedRectangle(r.reduced(0.5f), 2.0f, selected ? 1.5f : 1.0f);
+            g.setColour(selected ? owner.textColour : owner.accentColour.withAlpha(0.90f));
+            g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, selected ? 1.5f : 1.0f);
 
-            if (r.getWidth() >= 24.0f)
+            if (r.getWidth() >= 22.0f)
             {
-                g.setColour(juce::Colours::black.withAlpha(0.75f));
-                g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
                 const int oct = (mn.note / 12) - 1;
-                const juce::String name = juce::String(kNoteNames[mn.note % 12]) + juce::String(oct);
-                g.drawText(name, r.reduced(3.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, false);
+                juce::String nStr = juce::String(kNoteNames[mn.note % 12]);
+                if (nStr.length() == 1) nStr += "-";
+                nStr += juce::String(oct);
+                if (r.getWidth() >= 48.0f)
+                    nStr += " " + juce::String::toHexString(mn.velocity).toUpperCase().paddedLeft('0', 2);
+
+                g.setColour(selected ? owner.textColour : owner.accentColour);
+                g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+                g.drawText(nStr, r.reduced(4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, false);
             }
         }
     }
 
-    // Playhead relative to this clip.
-    if (hasClip && owner.engine.isPlaying())
-    {
-        const double pos = owner.engine.getPositionBeats();
-        if (pos >= static_cast<double>(clip.startBeat) && pos < static_cast<double>(clip.endBeat()))
-        {
-            const int px = xForBeat(pos - static_cast<double>(clip.startBeat));
-            g.setColour(owner.accentColour);
-            g.drawVerticalLine(px, 0.0f, static_cast<float>(getHeight()));
-        }
-    }
-
-    // Piano keyboard strip on the left.
-    g.setFont(juce::Font(juce::FontOptions(9.0f)));
+    // Dark Tracker-styled note column strip on the left.
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
     for (int note = lowestNote; note <= highestNote; ++note)
     {
         const int y = yForNote(note);
         const bool black = isBlackKey(note);
         const bool isC = ((note % 12) + 12) % 12 == 0;
+        const bool isSelectedRow = (note == selectedNotePitch);
 
-        g.setColour(black ? juce::Colour(0xff23262e) : juce::Colour(0xffdfe4ec));
-        g.fillRect(0, y, keyWidth - 1, rowHeight - 1);
+        g.setColour(isSelectedRow ? owner.accentColour.withAlpha(0.22f)
+                                  : (black ? owner.bgColour.darker(0.15f) : owner.panelColour));
+        g.fillRect(0, y, keyWidth - 1, rowHeight);
 
-        if (isC)
+        g.setColour(owner.lineColour.withAlpha(isC ? 0.85f : 0.38f));
+        g.drawHorizontalLine(y + rowHeight - 1, 0.0f, static_cast<float>(keyWidth));
+
+        if (isC || isSelectedRow)
         {
             const int oct = (note / 12) - 1;
-            g.setColour(juce::Colours::black.withAlpha(0.75f));
-            g.drawText("C" + juce::String(oct), 4, y, keyWidth - 8, rowHeight,
-                       juce::Justification::centredRight, false);
+            juce::String lbl = juce::String(kNoteNames[note % 12]);
+            if (lbl.length() == 1) lbl += "-";
+            lbl += juce::String(oct);
+            g.setColour(isC ? owner.accentColour : owner.textColour);
+            g.drawText(lbl, 4, y, keyWidth - 10, rowHeight, juce::Justification::centredRight, false);
         }
     }
     g.setColour(owner.lineColour.brighter(0.25f));
