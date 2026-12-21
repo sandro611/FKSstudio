@@ -138,8 +138,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
             if (x > clip.getRight() || x + w < clip.getX())
                 continue;
 
-            const auto area = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(rulerHeight + lane * laneHeight + 5),
-                                                     static_cast<float>(w - 1), static_cast<float>(laneHeight - 11));
+            const auto area = clipRectFor(lane, c);
             const auto selected = lane == selectedLane && c.id == selectedClipId;
 
             g.setColour(colour.withAlpha(selected ? 0.42f : 0.24f));
@@ -233,6 +232,41 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 g.setColour(colour.withAlpha(0.8f));
                 g.fillRect(juce::Rectangle<float>(area.getRight() - 4.0f, area.getY() + 8.0f, 2.0f, area.getHeight() - 16.0f));
             }
+
+            // 4 Clip Iteration squares underneath the clip rectangle.
+            const double playBeat = engine.getPositionBeats();
+            const bool isPlayingClip = engine.isPlaying()
+                && playBeat >= static_cast<double>(c.startBeat) - 1.0e-9
+                && playBeat < static_cast<double>(c.endBeat()) - 1.0e-9;
+            int activeIter = -1;
+            if (isPlayingClip)
+            {
+                const double iterLen = static_cast<double>(c.lengthBeats) / static_cast<double>(Clip::iterationCount);
+                activeIter = juce::jlimit(0, Clip::iterationCount - 1,
+                                          static_cast<int>(std::floor((playBeat - static_cast<double>(c.startBeat)) / iterLen)));
+            }
+
+            g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+            for (int iter = 0; iter < Clip::iterationCount; ++iter)
+            {
+                const auto sq = iterationRectFor(lane, c, iter);
+                if (sq.getWidth() < 4.0f)
+                    continue;
+                const bool customized = c.iterations[static_cast<size_t>(iter)] >= 0;
+                const bool active = (iter == activeIter);
+                const int pat = c.patternForIteration(iter);
+
+                g.setColour(customized ? colour.withAlpha(0.55f) : panelRaised);
+                g.fillRoundedRectangle(sq, 2.0f);
+                g.setColour(active ? accent : (customized ? colour : colour.withAlpha(0.45f)));
+                g.drawRoundedRectangle(sq.reduced(0.5f), 2.0f, active ? 1.5f : 1.0f);
+
+                if (sq.getWidth() >= 18.0f)
+                {
+                    g.setColour(customized ? textColour : dimText);
+                    g.drawText(patternText(pat), sq.toNearestInt(), juce::Justification::centred, false);
+                }
+            }
         }
     }
 
@@ -254,6 +288,27 @@ int TimelineCanvas::laneAtY(int y) const
     return lane < engine.getNumLanes() ? lane : -1;
 }
 
+juce::Rectangle<float> TimelineCanvas::clipRectFor(int laneIndex, const Clip& c) const
+{
+    const auto x = xForBeat(c.startBeat);
+    const auto w = juce::jmax(3, xForBeat(c.endBeat()) - x);
+    return juce::Rectangle<float>(static_cast<float>(x),
+                                 static_cast<float>(rulerHeight + laneIndex * laneHeight + 4),
+                                 static_cast<float>(w - 1),
+                                 static_cast<float>(laneHeight - 27));
+}
+
+juce::Rectangle<float> TimelineCanvas::iterationRectFor(int laneIndex, const Clip& c, int iterIndex) const
+{
+    const auto clipArea = clipRectFor(laneIndex, c);
+    constexpr float gap = 3.0f;
+    const float sqW = (clipArea.getWidth() - gap * static_cast<float>(Clip::iterationCount - 1))
+                    / static_cast<float>(Clip::iterationCount);
+    const float sqX = clipArea.getX() + static_cast<float>(iterIndex) * (sqW + gap);
+    const float sqY = clipArea.getBottom() + 3.0f;
+    return juce::Rectangle<float>(sqX, sqY, juce::jmax(1.0f, sqW), 14.0f);
+}
+
 TimelineCanvas::Hit TimelineCanvas::hitTest(juce::Point<int> position) const
 {
     Hit hit;
@@ -261,16 +316,26 @@ TimelineCanvas::Hit TimelineCanvas::hitTest(juce::Point<int> position) const
     if (hit.lane < 0)
         return hit;
 
+    const auto pt = position.toFloat();
     if (auto* lane = engine.getLane(hit.lane))
     {
         for (const auto& c : *lane->getClips())
         {
-            const auto x0 = xForBeat(c.startBeat);
-            const auto x1 = xForBeat(c.endBeat());
-            if (position.x >= x0 && position.x < x1)
+            for (int iter = 0; iter < Clip::iterationCount; ++iter)
+            {
+                if (iterationRectFor(hit.lane, c, iter).contains(pt))
+                {
+                    hit.clipId = c.id;
+                    hit.iteration = iter;
+                    return hit;
+                }
+            }
+
+            const auto rect = clipRectFor(hit.lane, c);
+            if (rect.contains(pt))
             {
                 hit.clipId = c.id;
-                hit.onRightEdge = position.x >= x1 - 7 && (x1 - x0) > 16;
+                hit.onRightEdge = pt.x >= rect.getRight() - 7.0f && rect.getWidth() > 16.0f;
                 break;
             }
         }
@@ -432,6 +497,58 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
     });
 }
 
+void TimelineCanvas::showIterationMenu(int laneIndex, int clipId, int iterIndex)
+{
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+
+    int mainPattern = 0;
+    int stored = -1;
+    for (const auto& c : *lane->getClips())
+    {
+        if (c.id == clipId)
+        {
+            mainPattern = c.pattern;
+            stored = c.iterations[static_cast<size_t>(iterIndex)];
+            break;
+        }
+    }
+
+    juce::PopupMenu menu;
+    menu.addItem(1, "Follow main clip (" + patternText(mainPattern) + ")", true, stored < 0);
+    menu.addItem(2, "Open pattern in Tracker");
+    menu.addSeparator();
+    for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
+        menu.addItem(100 + pattern, "Iteration -> Pattern " + patternText(pattern), true, stored == pattern);
+
+    juce::Component::SafePointer<TimelineCanvas> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, clipId, iterIndex, mainPattern, stored](int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        if (result == 2)
+        {
+            if (safe->onOpenClip)
+                safe->onOpenClip(laneIndex, stored >= 0 ? stored : mainPattern);
+            return;
+        }
+
+        safe->modifyClips(laneIndex, [clipId, iterIndex, result](ClipList& list)
+        {
+            auto it = std::find_if(list.begin(), list.end(), [clipId](const Clip& c) { return c.id == clipId; });
+            if (it == list.end())
+                return;
+
+            if (result == 1)
+                it->iterations[static_cast<size_t>(iterIndex)] = -1;
+            else if (result >= 100)
+                it->iterations[static_cast<size_t>(iterIndex)] = result - 100;
+        });
+    });
+}
+
 void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
 {
     grabKeyboardFocus();
@@ -478,6 +595,13 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
             }
             showPlaceClipMenu(hit.lane, startBeat);
         }
+        return;
+    }
+
+    if (hit.iteration >= 0)
+    {
+        showIterationMenu(hit.lane, hit.clipId, hit.iteration);
+        repaint();
         return;
     }
 
@@ -562,7 +686,7 @@ void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
         if (auto* lane = engine.getLane(hit.lane))
             for (const auto& c : *lane->getClips())
                 if (c.id == hit.clipId && onOpenClip)
-                    onOpenClip(hit.lane, c.pattern);
+                    onOpenClip(hit.lane, hit.iteration >= 0 ? c.patternForIteration(hit.iteration) : c.pattern);
         return;
     }
 

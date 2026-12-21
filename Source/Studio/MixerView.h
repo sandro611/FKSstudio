@@ -1,0 +1,99 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include <memory>
+#include <vector>
+
+#include "StudioEngine.h"
+
+namespace studio
+{
+class LevelMeter final : public juce::Component
+{
+public:
+    void pushPeaks(float newL, float newR);
+    void paint(juce::Graphics& g) override;
+
+private:
+    static float toNormalisedDb(float linear);
+
+    float levelL = 0.0f;
+    float levelR = 0.0f;
+    float holdL = 0.0f;
+    float holdR = 0.0f;
+    int holdTicksL = 0;
+    int holdTicksR = 0;
+};
+
+class ChannelStrip final : public juce::Component
+{
+public:
+    ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster); // -1 = Master
+    ~ChannelStrip() override;
+
+    void syncFromEngine();
+    void updateMeters();
+    void rebuildSlots();
+    void refreshTheme();
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    bool isMaster() const { return laneIndex < 0; }
+    int getLaneIndex() const { return laneIndex; }
+
+private:
+    PluginRack* getRack() const;
+    void showAddEffectMenu();
+    void browseVst3AndAdd();
+    void updateGainLabel();
+
+    struct SlotRow
+    {
+        juce::TextButton bypassBtn { "B" };
+        juce::TextButton nameBtn;
+        juce::TextButton removeBtn { "x" };
+    };
+
+    StudioEngine& engine;
+    int laneIndex = -1;
+
+    juce::Label nameLabel;
+    juce::TextButton addFxBtn { "+ FX" };
+    juce::Viewport fxViewport;
+    juce::Component fxListContent;
+    std::vector<std::unique_ptr<SlotRow>> slotRows;
+
+    juce::Slider fader;
+    juce::Label gainLabel;
+    LevelMeter meter;
+    juce::Slider panKnob;
+    juce::TextButton muteBtn { "M" };
+    juce::TextButton soloBtn { "S" };
+
+    std::unique_ptr<juce::FileChooser> fileChooser;
+};
+
+class MixerView final : public juce::Component, private juce::Timer
+{
+public:
+    explicit MixerView(StudioEngine& engineToUse);
+    ~MixerView() override;
+
+    void lanesChanged();
+    void refreshTheme();
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+
+    StudioEngine& engine;
+    juce::Viewport lanesViewport;
+    juce::Component lanesContainer;
+    std::vector<std::unique_ptr<ChannelStrip>> laneStrips;
+    std::unique_ptr<ChannelStrip> masterStrip;
+};
+} // namespace studio

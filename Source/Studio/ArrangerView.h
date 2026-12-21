@@ -17,7 +17,7 @@ class TimelineCanvas final : public juce::Component, private juce::Timer
 {
 public:
     static constexpr int rulerHeight = 28;
-    static constexpr int laneHeight = 64;
+    static constexpr int laneHeight = 80;
 
     explicit TimelineCanvas(StudioEngine& engineToUse);
     ~TimelineCanvas() override { stopTimer(); }
@@ -42,6 +42,7 @@ private:
         int lane = -1;
         int clipId = -1;
         bool onRightEdge = false;
+        int iteration = -1;   // 0..3 when hitting one of the 4 iteration squares under a clip
     };
 
     void timerCallback() override;
@@ -51,7 +52,10 @@ private:
     int xForBeat(double beat) const { return static_cast<int>(std::lround(beat * pixelsPerBeat)); }
     void modifyClips(int laneIndex, const std::function<void(ClipList&)>& change);
     static bool overlaps(const ClipList& clips, const Clip& candidate, int ignoreId);
+    juce::Rectangle<float> clipRectFor(int laneIndex, const Clip& c) const;
+    juce::Rectangle<float> iterationRectFor(int laneIndex, const Clip& c, int iterIndex) const;
     void showClipMenu(int laneIndex, int clipId);
+    void showIterationMenu(int laneIndex, int clipId, int iterIndex);
     void showPlaceClipMenu(int laneIndex, int startBeat);
     void addClipAt(int laneIndex, int startBeat, int pattern = -1);
     void deleteSelected();
