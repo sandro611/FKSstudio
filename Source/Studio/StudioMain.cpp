@@ -273,7 +273,7 @@ private:
 
         pluginNames.clear();
         for (const auto& desc : engine.getKnownPlugins().getTypes())
-            pluginNames.add(desc.name + "  —  " + desc.manufacturerName);
+            pluginNames.add(desc.name + "  -  " + desc.manufacturerName);
         pluginList.updateContent();
         const int bl = engine.getBlacklistedVst3Count();
         juce::String msg = juce::String(pluginNames.size()) + " known VST3 plugin(s).";
@@ -323,7 +323,7 @@ class ManualPrefsTab final : public juce::Component
 public:
     ManualPrefsTab()
     {
-        headerLabel.setText("FKSTRACKER STUDIO — INSTRUCTION MANUAL", juce::dontSendNotification);
+        headerLabel.setText("FKSTRACKER STUDIO - INSTRUCTION MANUAL", juce::dontSendNotification);
         headerLabel.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
         headerLabel.setColour(juce::Label::textColourId, accent);
         addAndMakeVisible(headerLabel);
@@ -336,7 +336,7 @@ public:
         manualText.setColour(juce::TextEditor::backgroundColourId, background);
         manualText.setColour(juce::TextEditor::textColourId, textColour);
         manualText.setColour(juce::TextEditor::outlineColourId, lineColour);
-        manualText.setFont(juce::Font(juce::FontOptions(12.5f)));
+        manualText.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain)));
         manualText.setText(getManualText(), false);
         manualText.setCaretPosition(0);
         addAndMakeVisible(manualText);
@@ -359,11 +359,11 @@ private:
             "TOP BAR & NAVIGATION\n"
             "  ARRANGER / TRACKER / BAKE   Switch between the timeline, the 8-track tracker, and offline export.\n"
             "  MIXER                       Toggle the bottom mixer dock inside the Arranger page.\n"
-            "  Scale (AUTO / 65%–150%)     Scales the entire Studio UI. AUTO adapts to smaller screens.\n"
+            "  Scale (AUTO / 65%-150%)     Scales the entire Studio UI. AUTO adapts to smaller screens.\n"
             "  UNDO / REDO                 40-step undo/redo stack for arranger edits (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z).\n"
             "  Lane selector               Pick the active lane to edit in the Tracker page.\n"
             "  |< / PLAY / STOP            Rewind to bar 1 or start/stop transport (Spacebar).\n"
-            "  BPM slider                  Project tempo (20.0–300.0 BPM).\n"
+            "  BPM slider                  Project tempo (20.0-300.0 BPM).\n"
             "  NEW / OPEN / SAVE           Create, load, or save .fks studio projects.\n"
             "  PREFERENCES                 Open Audio (incl. ASIO on Windows), MIDI Clock, Plugins, and this Manual.\n"
             "  Theme selector              Switch colour themes across all pages, Mixer, Piano Roll, and Audio panel.\n"
@@ -376,8 +376,8 @@ private:
             "\n"
             "  Tracker Grid:\n"
             "    Wheel                     Scroll the pattern grid vertically.\n"
-            "    Shift + Wheel             Transpose the note under the cursor (or default input note) by ±1 semitone.\n"
-            "    Alt + Wheel               Adjust velocity of the note under the cursor (±5, range 1–127).\n"
+            "    Shift + Wheel             Transpose the note under the cursor (or default input note) by +/-1 semitone.\n"
+            "    Alt + Wheel               Adjust velocity of the note under the cursor (+/-5, range 1-127).\n"
             "    Ctrl / Cmd + Wheel        Cycle the sample slice index on the note under the cursor.\n"
             "    Effect Key + Wheel        Hold an effect key and scroll to adjust its parameters live.\n"
             "                              The command column highlights with an accent pill and floating badge.\n"
@@ -398,7 +398,7 @@ private:
             "    Double-click Audio clip   Open the Audio Clip Controls dock at the bottom.\n"
             "    Drag audio from PC        Drop .wav/.aiff/.flac/.ogg/.mp3/.m4a onto an audio lane\n"
             "                              (or below the last lane to create a new audio lane).\n"
-            "    Click iteration 1–4       Jump straight to that clip iteration in the Tracker.\n"
+            "    Click iteration 1-4       Jump straight to that clip iteration in the Tracker.\n"
             "\n"
             "  Tracker:\n"
             "    Delete / Backspace        Clear selected cell.\n"
@@ -407,31 +407,35 @@ private:
             "    Ctrl / Cmd + Y / Shift+Z  Redo tracker edit.\n"
             "    Enter                     Apply selected effect command to the current line.\n"
             "    Up / Down arrows          Step through the effect command list.\n"
-            "    Click iter square 1–4     Edit that independent clip iteration (click again for main clip).\n"
-            "    Right-click iter 1–4      Menu to reset the iteration back to following the main clip.\n"
+            "    Click iter square 1-4     Edit that independent clip iteration (click again for main clip).\n"
+            "    Right-click iter 1-4      Menu to reset the iteration back to following the main clip.\n"
             "\n"
             "  Piano Roll (MIDI / VST Lanes):\n"
-            "    Alt + Wheel               Adjust velocity of the note under the cursor (±5, range 1–127).\n"
+            "    Shift + Click / S         Split note at cursor (Shift+Click) or in half (S / SPLIT).\n"
+            "    Right-click note          Menu: Split, Extend, Shorten, Duplicate, Cut, Copy, Delete.\n"
+            "    Ctrl+X / C / V            Cut / Copy / Paste note.\n"
+            "    + / - or Left / Right     Extend (EXT) / Shorten (SHR) selected note by snap step.\n"
+            "    Alt + Wheel               Adjust velocity of the note under the cursor (+/-5, range 1-127).\n"
             "    Delete / Backspace        Delete selected note.\n"
             "\n"
             "TRACKER EFFECT KEYS (PRESS TO APPLY, HOLD + WHEEL TO ADJUST)\n"
-            "  1 / X   Extend              Slice count (0 = off, 1–6).\n"
-            "  2       Vibrato             Speed (0–15), Depth (0–15).\n"
-            "  3       Arpeggio            First semitone (0–15), Second semitone (0–15).\n"
-            "  4       Roll                Repeats/line (1–15), Lines (1–15), Volume step %, Pitch step, Gate %.\n"
-            "  5       Delay               Ticks into the line (0–5).\n"
-            "  6       Cut                 Ticks into the line (0–5).\n"
-            "  7       Stretch             Amount (0–255), Window (0–5), Start %, Blur %, Mono %.\n"
-            "  8       Retrigger           Every N ticks (0–15), Fade per hit (0–15).\n"
+            "  1 / X   Extend              Slice count (0 = off, 1-6).\n"
+            "  2       Vibrato             Speed (0-15), Depth (0-15).\n"
+            "  3       Arpeggio            First semitone (0-15), Second semitone (0-15).\n"
+            "  4       Roll                Repeats/line (1-15), Lines (1-15), Volume step %, Pitch step, Gate %.\n"
+            "  5       Delay               Ticks into the line (0-5).\n"
+            "  6       Cut                 Ticks into the line (0-5).\n"
+            "  7       Stretch             Amount (0-255), Window (0-5), Start %, Blur %, Mono %.\n"
+            "  8       Retrigger           Every N ticks (0-15), Fade per hit (0-15).\n"
             "  9       Reverse             Backwards playback (0 = off, 1 = on).\n"
-            "  U       Slide Up            Speed (0–255).\n"
-            "  N       Slide Down          Speed (0–255).\n"
-            "  T       Tremolo             Speed (0–15), Depth (0–15).\n"
-            "  A       Volume Slide        Up per tick (0–15), Down per tick (0–15).\n"
-            "  P       Pan                 0–255 (128 = centre).\n"
-            "  O       Sample Offset       Start position (0–255).\n"
-            "  W       Stretch Window      Window size (0–4).\n"
-            "  L       Level               0–255 (255 = full).\n"
+            "  U       Slide Up            Speed (0-255).\n"
+            "  N       Slide Down          Speed (0-255).\n"
+            "  T       Tremolo             Speed (0-15), Depth (0-15).\n"
+            "  A       Volume Slide        Up per tick (0-15), Down per tick (0-15).\n"
+            "  P       Pan                 0-255 (128 = centre).\n"
+            "  O       Sample Offset       Start position (0-255).\n"
+            "  W       Stretch Window      Window size (0-4).\n"
+            "  L       Level               0-255 (255 = full).\n"
             "\n"
             "TRACKER MEMO BUTTONS\n"
             "  SMO (Solo Memo)             Save/recall per-clip solo state.\n"
@@ -449,8 +453,8 @@ private:
             "BAKE PAGE (OFFLINE EXPORT)\n"
             "  Renders the whole arrangement to a single file.\n"
             "  Formats                     WAV 16/24/32-bit float, AIFF 16/24-bit, FLAC 16/24-bit,\n"
-            "                              Ogg Vorbis (64–500 kbps). MP3 is not offered (no encoder included).\n"
-            "  Sample Rate & Tail          44.1 / 48 / 88.2 / 96 kHz, plus 0–16 s tail after the last clip.\n"
+            "                              Ogg Vorbis (64-500 kbps). MP3 is not offered (no encoder included).\n"
+            "  Sample Rate & Tail          44.1 / 48 / 88.2 / 96 kHz, plus 0-16 s tail after the last clip.\n"
             "  Loudness (BS.1770-4/R128)   Streaming (-14 LUFS), Podcast (-16 LUFS), Club (-9 LUFS),\n"
             "                              Live broadcast (-23 LUFS), or Raw (no loudness change).\n"
             "  Peak Limiter & Dither       Look-ahead peak limiter keeps sample peaks under -1 dBFS.\n"

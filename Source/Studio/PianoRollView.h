@@ -42,6 +42,12 @@ private:
 
         void refreshSize();
         void deleteSelectedNote();
+        void cutSelectedNote();
+        void copySelectedNote();
+        void pasteNoteAt(double beat);
+        void splitNote(int noteId, double splitBeat);
+        void resizeSelectedNoteBy(double deltaBeats, double factor = 1.0);
+        void showNoteMenu(int noteId, double clickBeat);
 
         int selectedNoteId = -1;
         double snapBeats = 0.25;      // 1/16 note default
@@ -72,6 +78,8 @@ private:
         MidiNote dragOriginal {};
         double dragGrabBeatOffset = 0.0;
         int dragGrabNoteOffset = 0;
+        bool hasClipboardNote = false;
+        MidiNote clipboardNote {};
     };
 
     void timerCallback() override;
@@ -100,6 +108,10 @@ private:
     juce::ComboBox snapBox;
     juce::Label velLabel;
     juce::Slider velSlider;
+    juce::TextButton splitBtn { "SPLIT" };
+    juce::TextButton extendBtn { "EXT" };
+    juce::TextButton shortenBtn { "SHR" };
+    juce::TextButton cutBtn { "CUT" };
     juce::TextButton clearBtn { "CLEAR" };
     juce::TextButton closeBtn { "X" };
 

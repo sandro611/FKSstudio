@@ -332,7 +332,7 @@ void AudioClipPanel::refreshFromClip()
     Clip clip;
     if (lane == nullptr || findClipCopy(clip) == nullptr)
     {
-        titleLabel.setText("AUDIO CONTROLS  ·  No clip selected", juce::dontSendNotification);
+        titleLabel.setText("AUDIO CONTROLS  |  No clip selected", juce::dontSendNotification);
         infoLabel.setText("Click LOAD to add an audio clip.", juce::dontSendNotification);
         updating = false;
         repaint();
@@ -343,7 +343,7 @@ void AudioClipPanel::refreshFromClip()
     const juce::String fname = clip.audioFile.existsAsFile()
                                    ? clip.audioFile.getFileName()
                                    : "Audio Clip";
-    titleLabel.setText("AUDIO CONTROLS  ·  " + lane->name + "  ·  " + fname,
+    titleLabel.setText("AUDIO CONTROLS  |  " + lane->name + "  |  " + fname,
                        juce::dontSendNotification);
 
     double durSec = 0.0;
@@ -351,8 +351,8 @@ void AudioClipPanel::refreshFromClip()
         durSec = static_cast<double>(clip.audioData->getNumSamples()) / clip.audioSampleRate;
 
     infoLabel.setText("Bar " + juce::String(bar)
-                      + "  (" + juce::String(clip.lengthBeats) + " beats)   ·   "
-                      + juce::String(durSec, 2) + " s   ·   "
+                      + "  (" + juce::String(clip.lengthBeats) + " beats)   |   "
+                      + juce::String(durSec, 2) + " s   |   "
                       + juce::String(static_cast<int>(std::round(clip.audioSampleRate))) + " Hz",
                       juce::dontSendNotification);
 
@@ -393,7 +393,7 @@ void AudioClipPanel::paint(juce::Graphics& g)
     {
         g.setColour(dimColour);
         g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText("No audio loaded — click LOAD", waveBounds, juce::Justification::centred, false);
+        g.drawText("No audio loaded - click LOAD", waveBounds, juce::Justification::centred, false);
         return;
     }
 

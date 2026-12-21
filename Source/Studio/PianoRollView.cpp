@@ -260,6 +260,188 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
     g.drawVerticalLine(keyWidth - 1, 0.0f, static_cast<float>(getHeight()));
 }
 
+void PianoRollView::Grid::cutSelectedNote()
+{
+    copySelectedNote();
+    deleteSelectedNote();
+}
+
+void PianoRollView::Grid::copySelectedNote()
+{
+    if (selectedNoteId < 0)
+        return;
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+    for (const auto& mn : clip.midiNotes)
+    {
+        if (mn.id == selectedNoteId)
+        {
+            clipboardNote = mn;
+            hasClipboardNote = true;
+            return;
+        }
+    }
+}
+
+void PianoRollView::Grid::pasteNoteAt(double beat)
+{
+    if (!hasClipboardNote)
+        return;
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+
+    const double start = juce::jlimit(0.0, juce::jmax(0.0, static_cast<double>(clip.lengthBeats) - 0.0625),
+                                      snapBeat(beat));
+    const double len = juce::jmin(clipboardNote.lengthBeats, static_cast<double>(clip.lengthBeats) - start);
+    if (len <= 0.0)
+        return;
+
+    owner.engine.pushUndoSnapshot();
+    int newId = -1;
+    owner.modifyTargetClip([&](Clip& c)
+    {
+        MidiNote mn = clipboardNote;
+        mn.id = c.nextNoteId++;
+        mn.startBeat = start;
+        mn.lengthBeats = juce::jmax(0.0625, len);
+        newId = mn.id;
+        c.midiNotes.push_back(mn);
+    });
+    selectedNoteId = newId;
+    repaint();
+}
+
+void PianoRollView::Grid::splitNote(int noteId, double splitBeat)
+{
+    if (noteId < 0)
+        return;
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+
+    const double minLen = 0.0625;
+    double targetSplit = snapBeats > 0.0 ? std::round(splitBeat / snapBeats) * snapBeats : splitBeat;
+    bool canSplit = false;
+    for (const auto& mn : clip.midiNotes)
+    {
+        if (mn.id == noteId)
+        {
+            if (targetSplit <= mn.startBeat + minLen || targetSplit >= mn.startBeat + mn.lengthBeats - minLen)
+                targetSplit = mn.startBeat + mn.lengthBeats * 0.5;
+            canSplit = (targetSplit > mn.startBeat + minLen && targetSplit < mn.startBeat + mn.lengthBeats - minLen);
+            break;
+        }
+    }
+    if (!canSplit)
+        return;
+
+    owner.engine.pushUndoSnapshot();
+    int secondId = -1;
+    owner.modifyTargetClip([&](Clip& c)
+    {
+        for (size_t i = 0; i < c.midiNotes.size(); ++i)
+        {
+            auto& mn = c.midiNotes[i];
+            if (mn.id != noteId)
+                continue;
+            const double origEnd = mn.startBeat + mn.lengthBeats;
+            mn.lengthBeats = targetSplit - mn.startBeat;
+
+            MidiNote second;
+            second.id = c.nextNoteId++;
+            second.note = mn.note;
+            second.velocity = mn.velocity;
+            second.startBeat = targetSplit;
+            second.lengthBeats = origEnd - targetSplit;
+            secondId = second.id;
+            c.midiNotes.push_back(second);
+            break;
+        }
+    });
+    if (secondId >= 0)
+        selectedNoteId = secondId;
+    repaint();
+}
+
+void PianoRollView::Grid::resizeSelectedNoteBy(double deltaBeats, double factor)
+{
+    if (selectedNoteId < 0)
+        return;
+    owner.engine.pushUndoSnapshot();
+    const int id = selectedNoteId;
+    owner.modifyTargetClip([id, deltaBeats, factor](Clip& c)
+    {
+        for (auto& mn : c.midiNotes)
+        {
+            if (mn.id != id)
+                continue;
+            const double nextLen = (factor != 1.0) ? (mn.lengthBeats * factor) : (mn.lengthBeats + deltaBeats);
+            const double maxLen = juce::jmax(0.0625, static_cast<double>(c.lengthBeats) - mn.startBeat);
+            mn.lengthBeats = juce::jlimit(0.0625, maxLen, nextLen);
+            break;
+        }
+    });
+    repaint();
+}
+
+void PianoRollView::Grid::showNoteMenu(int noteId, double clickBeat)
+{
+    const double step = snapBeats > 0.0 ? snapBeats : 0.25;
+    juce::PopupMenu menu;
+    if (noteId >= 0)
+    {
+        menu.addItem(1, "Split here (Shift+Click)");
+        menu.addItem(2, "Split in half (S)");
+        menu.addSeparator();
+        menu.addItem(3, "Extend +snap (+)");
+        menu.addItem(4, "Extend x2");
+        menu.addItem(5, "Shorten -snap (-)");
+        menu.addItem(6, "Shorten /2");
+        menu.addSeparator();
+        menu.addItem(7, "Duplicate");
+        menu.addItem(8, "Cut (Ctrl+X)");
+        menu.addItem(9, "Copy (Ctrl+C)");
+        menu.addItem(10, "Delete (Del)");
+    }
+    else
+    {
+        menu.addItem(11, "Paste note here (Ctrl+V)", hasClipboardNote);
+    }
+
+    juce::Component::SafePointer<Grid> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe, noteId, clickBeat, step](int choice)
+    {
+        if (safe == nullptr || choice == 0)
+            return;
+        if (noteId >= 0)
+            safe->selectedNoteId = noteId;
+
+        switch (choice)
+        {
+            case 1:  safe->splitNote(noteId, clickBeat); break;
+            case 2:  safe->splitNote(noteId, -1.0); break;
+            case 3:  safe->resizeSelectedNoteBy(step); break;
+            case 4:  safe->resizeSelectedNoteBy(0.0, 2.0); break;
+            case 5:  safe->resizeSelectedNoteBy(-step); break;
+            case 6:  safe->resizeSelectedNoteBy(0.0, 0.5); break;
+            case 7:
+            {
+                safe->copySelectedNote();
+                if (safe->hasClipboardNote)
+                    safe->pasteNoteAt(safe->clipboardNote.startBeat + safe->clipboardNote.lengthBeats);
+                break;
+            }
+            case 8:  safe->cutSelectedNote(); break;
+            case 9:  safe->copySelectedNote(); break;
+            case 10: safe->deleteSelectedNote(); break;
+            case 11: safe->pasteNoteAt(clickBeat); break;
+            default: break;
+        }
+    });
+}
+
 void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
 {
     grabKeyboardFocus();
@@ -278,16 +460,19 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
     if (event.mods.isPopupMenu())
     {
         if (hitId >= 0)
-        {
             selectedNoteId = hitId;
-            deleteSelectedNote();
-        }
+        showNoteMenu(hitId, beatAtX(event.x));
         return;
     }
 
     if (hitId >= 0)
     {
         selectedNoteId = hitId;
+        if (event.mods.isShiftDown())
+        {
+            splitNote(hitId, beatAtX(event.x));
+            return;
+        }
         for (const auto& mn : clip.midiNotes)
         {
             if (mn.id == hitId)
@@ -415,16 +600,56 @@ void PianoRollView::Grid::mouseWheelMove(const juce::MouseEvent& event, const ju
     if (updatedVel >= 1)
     {
         defaultVelocity = updatedVel;
-        owner.velocitySlider.setValue(static_cast<double>(updatedVel), juce::dontSendNotification);
+        owner.velSlider.setValue(static_cast<double>(updatedVel), juce::dontSendNotification);
     }
     repaint();
 }
 
 bool PianoRollView::Grid::keyPressed(const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    const auto code = key.getKeyCode();
+    const auto ch = key.getTextCharacter();
+    const double step = snapBeats > 0.0 ? snapBeats : 0.25;
+
+    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
     {
         deleteSelectedNote();
+        return true;
+    }
+    if (key == juce::KeyPress('x', juce::ModifierKeys::commandModifier, 0))
+    {
+        cutSelectedNote();
+        return true;
+    }
+    if (key == juce::KeyPress('c', juce::ModifierKeys::commandModifier, 0))
+    {
+        copySelectedNote();
+        return true;
+    }
+    if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+    {
+        double pasteBeat = 0.0;
+        Clip clip;
+        if (owner.findClipCopy(clip) != nullptr && selectedNoteId >= 0)
+            for (const auto& mn : clip.midiNotes)
+                if (mn.id == selectedNoteId)
+                    pasteBeat = mn.startBeat + mn.lengthBeats;
+        pasteNoteAt(pasteBeat);
+        return true;
+    }
+    if (!key.getModifiers().isAnyModifierKeyDown() && (ch == 's' || ch == 'S'))
+    {
+        splitNote(selectedNoteId, -1.0);
+        return true;
+    }
+    if (ch == '+' || ch == '=' || code == juce::KeyPress::rightKey)
+    {
+        resizeSelectedNoteBy(step);
+        return true;
+    }
+    if (ch == '-' || code == juce::KeyPress::leftKey)
+    {
+        resizeSelectedNoteBy(-step);
         return true;
     }
     return false;
@@ -498,6 +723,22 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     };
     addAndMakeVisible(velSlider);
 
+    splitBtn.setTooltip("Split selected note in half (S or Shift+Click)");
+    splitBtn.onClick = [this] { grid.splitNote(grid.selectedNoteId, -1.0); };
+    addAndMakeVisible(splitBtn);
+
+    extendBtn.setTooltip("Extend selected note by snap step (+ or Right)");
+    extendBtn.onClick = [this] { grid.resizeSelectedNoteBy(grid.snapBeats > 0.0 ? grid.snapBeats : 0.25); };
+    addAndMakeVisible(extendBtn);
+
+    shortenBtn.setTooltip("Shorten selected note by snap step (- or Left)");
+    shortenBtn.onClick = [this] { grid.resizeSelectedNoteBy(-(grid.snapBeats > 0.0 ? grid.snapBeats : 0.25)); };
+    addAndMakeVisible(shortenBtn);
+
+    cutBtn.setTooltip("Cut selected note (Ctrl+X)");
+    cutBtn.onClick = [this] { grid.cutSelectedNote(); };
+    addAndMakeVisible(cutBtn);
+
     clearBtn.onClick = [this]
     {
         engine.pushUndoSnapshot();
@@ -565,7 +806,7 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     velSlider.setColour(juce::Slider::backgroundColourId, raisedColour);
     velSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
 
-    for (auto* b : { &instBtn, &clearBtn, &closeBtn })
+    for (auto* b : { &instBtn, &splitBtn, &extendBtn, &shortenBtn, &cutBtn, &clearBtn, &closeBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, raisedColour);
         b->setColour(juce::TextButton::textColourOffId, textColour);
@@ -582,14 +823,14 @@ void PianoRollView::refreshHeader()
     Clip clip;
     if (lane == nullptr || findClipCopy(clip) == nullptr)
     {
-        titleLabel.setText("PIANO ROLL  ·  No clip selected", juce::dontSendNotification);
+        titleLabel.setText("PIANO ROLL  |  No clip selected", juce::dontSendNotification);
         return;
     }
 
     const char* kind = lane->type == LaneType::vst ? "VST" : "MIDI";
     const int bar = (clip.startBeat / beatsPerBar) + 1;
-    titleLabel.setText(juce::String(kind) + " PIANO ROLL  ·  " + lane->name
-                       + "  ·  Bar " + juce::String(bar)
+    titleLabel.setText(juce::String(kind) + " PIANO ROLL  |  " + lane->name
+                       + "  |  Bar " + juce::String(bar)
                        + "  (" + juce::String(clip.lengthBeats) + " beats)",
                        juce::dontSendNotification);
     if (lane->fxRack.getNumSlots() > 0)
@@ -767,8 +1008,16 @@ void PianoRollView::resized()
     auto bar = getLocalBounds().removeFromTop(30).reduced(8, 4);
     closeBtn.setBounds(bar.removeFromRight(26));
     bar.removeFromRight(6);
-    clearBtn.setBounds(bar.removeFromRight(58));
-    bar.removeFromRight(12);
+    clearBtn.setBounds(bar.removeFromRight(54));
+    bar.removeFromRight(4);
+    cutBtn.setBounds(bar.removeFromRight(40));
+    bar.removeFromRight(4);
+    shortenBtn.setBounds(bar.removeFromRight(40));
+    bar.removeFromRight(4);
+    extendBtn.setBounds(bar.removeFromRight(40));
+    bar.removeFromRight(4);
+    splitBtn.setBounds(bar.removeFromRight(48));
+    bar.removeFromRight(10);
     velSlider.setBounds(bar.removeFromRight(120));
     bar.removeFromRight(4);
     velLabel.setBounds(bar.removeFromRight(26));

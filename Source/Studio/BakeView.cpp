@@ -6,7 +6,7 @@ namespace studio
 BakeView::BakeView(StudioEngine& engineIn)
     : engine(engineIn)
 {
-    titleLabel.setText("BAKE — EXPORT ARRANGEMENT", juce::dontSendNotification);
+    titleLabel.setText("BAKE - EXPORT ARRANGEMENT", juce::dontSendNotification);
     titleLabel.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
     addAndMakeVisible(titleLabel);
 
@@ -221,7 +221,7 @@ void BakeView::refreshInfo()
 
     if (endBeat <= 0.0)
     {
-        summaryLabel.setText("Arrangement is empty — add clips on the Arranger page before exporting.",
+        summaryLabel.setText("Arrangement is empty - add clips on the Arranger page before exporting.",
                              juce::dontSendNotification);
     }
     else
@@ -240,7 +240,7 @@ void BakeView::startExport()
 {
     if (engine.getArrangementEndBeat() <= 0.0)
     {
-        statusLabel.setText("Nothing to export — arrangement has no clips.", juce::dontSendNotification);
+        statusLabel.setText("Nothing to export - arrangement has no clips.", juce::dontSendNotification);
         return;
     }
 
