@@ -117,6 +117,47 @@ struct Clip
 
 using ClipList = std::vector<Clip>;
 
+struct AutomationPoint
+{
+    double beat = 0.0;
+    float value = 0.0f; // normalized 0.0 .. 1.0
+};
+
+enum class AutomationParamKind
+{
+    masterGain = 0,
+    laneGain,
+    lanePan,
+    laneMute,
+    pluginParam
+};
+
+struct AutomationParamDesc
+{
+    AutomationParamKind kind = AutomationParamKind::masterGain;
+    int laneIndex = -1;       // -1 = master rack / master gain, 0..7 = lane
+    int pluginSlot = -1;
+    int pluginParamIndex = -1;
+    juce::String label;
+
+    bool matches(const AutomationParamDesc& other) const
+    {
+        return kind == other.kind && laneIndex == other.laneIndex
+            && pluginSlot == other.pluginSlot && pluginParamIndex == other.pluginParamIndex;
+    }
+};
+
+struct AutomationLane
+{
+    int id = 0;
+    AutomationParamDesc target;
+    bool enabled = true;
+    bool armed = false;
+    std::vector<AutomationPoint> points;
+};
+
+using AutomationLaneList = std::vector<AutomationLane>;
+
 //  What a lane's tracker sees as "the host": the arranger's transport, with the position counted
 //  from the start of the clip that is playing.
 class LanePlayHead final : public juce::AudioPlayHead
@@ -222,6 +263,22 @@ public:
     juce::String getClockInputId() const { return clockInId; }
     juce::String getClockOutputId() const { return clockOutId; }
 
+    //  ---- Automation lanes & record-only mode ------------------------------------------------
+    void setAutoRecordOnly(bool shouldRecordOnly) { autoRecordOnly.store(shouldRecordOnly); }
+    bool isAutoRecordOnly() const { return autoRecordOnly.load(); }
+    std::vector<AutomationParamDesc> listAutomatableParameters() const;
+    std::shared_ptr<const AutomationLaneList> getAutomationLanes() const;
+    int addAutomationLane(const AutomationParamDesc& target);
+    void removeAutomationLane(int autoId);
+    void clearAutomationLanePoints(int autoId);
+    void setAutomationLaneEnabled(int autoId, bool enabled);
+    void setAutomationLaneArmed(int autoId, bool armed);
+    void setAutomationLanePoints(int autoId, std::vector<AutomationPoint> points);
+    float readAutomationTargetValue(const AutomationParamDesc& target) const;
+    void recordAutomationTick(); // call from message-thread timer while playing
+    static float evaluateAutomation(const std::vector<AutomationPoint>& points, double beat, float fallback);
+    std::function<void()> onAutomationChanged;
+
     //  ---- Bake / offline export --------------------------------------------------------------
     double getArrangementEndBeat() const;
     BakeResult bakeArrangement(const BakeOptions& options, const juce::File& outputFile,
@@ -259,6 +316,10 @@ private:
     std::vector<std::unique_ptr<Lane>> lanes;
 
     std::atomic<bool> playing { false };
+    std::atomic<bool> autoRecordOnly { false };
+    mutable juce::SpinLock automationLock;
+    std::shared_ptr<const AutomationLaneList> automationLanes = std::make_shared<const AutomationLaneList>();
+    int nextAutomationId = 1;
     std::atomic<double> position { 0.0 };            // quarter notes; the audio thread owns it while it runs
     std::atomic<double> pendingPosition { -1.0 };
     std::atomic<double> tempo { 120.0 };

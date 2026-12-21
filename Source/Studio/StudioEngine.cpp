@@ -951,6 +951,56 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 {
     const auto beatsPerSample = bpm / 60.0 / sampleRate;
 
+    // Apply automation playback (skip armed lanes when record-only mode is active).
+    if (isPlaying)
+    {
+        std::shared_ptr<const AutomationLaneList> autoSnap;
+        {
+            const juce::SpinLock::ScopedLockType scoped(automationLock);
+            autoSnap = automationLanes;
+        }
+        if (autoSnap != nullptr)
+        {
+            const bool recOnly = autoRecordOnly.load();
+            for (const auto& al : *autoSnap)
+            {
+                if (!al.enabled || al.points.empty())
+                    continue;
+                if (recOnly && al.armed)
+                    continue;
+                const float val = evaluateAutomation(al.points, startBeat, 0.0f);
+                switch (al.target.kind)
+                {
+                    case AutomationParamKind::masterGain:
+                        masterGain.store(juce::jlimit(0.0f, 2.0f, val * 2.0f));
+                        break;
+                    case AutomationParamKind::laneGain:
+                        if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
+                            if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
+                                l->gain.store(juce::jlimit(0.0f, 2.0f, val * 2.0f));
+                        break;
+                    case AutomationParamKind::lanePan:
+                        if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
+                            if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
+                                l->pan.store(juce::jlimit(-1.0f, 1.0f, val * 2.0f - 1.0f));
+                        break;
+                    case AutomationParamKind::laneMute:
+                        if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
+                            if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
+                                l->mute.store(val >= 0.5f);
+                        break;
+                    case AutomationParamKind::pluginParam:
+                        if (al.target.laneIndex == -1)
+                            masterRack.setPluginParamValueFromAudio(al.target.pluginSlot, al.target.pluginParamIndex, val);
+                        else if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
+                            if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
+                                l->fxRack.setPluginParamValueFromAudio(al.target.pluginSlot, al.target.pluginParamIndex, val);
+                        break;
+                }
+            }
+        }
+    }
+
     bool anySolo = false;
     for (auto& lane : lanes)
         anySolo = anySolo || lane->solo.load();
@@ -1294,6 +1344,29 @@ bool StudioEngine::saveProject(const juce::File& file) const
     }
     masterRack.saveToXml(root);
 
+    if (const auto autoSnap = getAutomationLanes(); autoSnap != nullptr && !autoSnap->empty())
+    {
+        auto* autoRoot = root.createNewChildElement("AUTOMATION");
+        for (const auto& al : *autoSnap)
+        {
+            auto* ae = autoRoot->createNewChildElement("AUTOLANE");
+            ae->setAttribute("id", al.id);
+            ae->setAttribute("kind", static_cast<int>(al.target.kind));
+            ae->setAttribute("lane", al.target.laneIndex);
+            ae->setAttribute("slot", al.target.pluginSlot);
+            ae->setAttribute("param", al.target.pluginParamIndex);
+            ae->setAttribute("label", al.target.label);
+            ae->setAttribute("enabled", al.enabled);
+            ae->setAttribute("armed", al.armed);
+            for (const auto& pt : al.points)
+            {
+                auto* pe = ae->createNewChildElement("PT");
+                pe->setAttribute("b", pt.beat);
+                pe->setAttribute("v", pt.value);
+            }
+        }
+    }
+
     return root.writeTo(file);
 }
 
@@ -1307,6 +1380,13 @@ void StudioEngine::newProject()
         lanes.clear();
     }
     masterRack.clear();
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        automationLanes = std::make_shared<const AutomationLaneList>();
+        nextAutomationId = 1;
+    }
+    if (onAutomationChanged)
+        onAutomationChanged();
     setPositionBeats(0.0);
     setMasterGain(1.0f);
     addLane();
@@ -1426,8 +1506,43 @@ bool StudioEngine::loadProject(const juce::File& file)
     if (getNumLanes() == 0)
         addLane();
 
+    {
+        AutomationLaneList loaded;
+        int maxId = 0;
+        if (auto* autoRoot = xml->getChildByName("AUTOMATION"))
+        {
+            for (auto* ae : autoRoot->getChildWithTagNameIterator("AUTOLANE"))
+            {
+                AutomationLane al;
+                al.id = ae->getIntAttribute("id", maxId + 1);
+                maxId = juce::jmax(maxId, al.id);
+                al.target.kind = static_cast<AutomationParamKind>(juce::jlimit(0, 4, ae->getIntAttribute("kind", 0)));
+                al.target.laneIndex = ae->getIntAttribute("lane", -1);
+                al.target.pluginSlot = ae->getIntAttribute("slot", -1);
+                al.target.pluginParamIndex = ae->getIntAttribute("param", -1);
+                al.target.label = ae->getStringAttribute("label", "Automation");
+                al.enabled = ae->getBoolAttribute("enabled", true);
+                al.armed = ae->getBoolAttribute("armed", false);
+                for (auto* pe : ae->getChildWithTagNameIterator("PT"))
+                {
+                    AutomationPoint pt;
+                    pt.beat = juce::jlimit(0.0, static_cast<double>(timelineBeats), pe->getDoubleAttribute("b", 0.0));
+                    pt.value = juce::jlimit(0.0f, 1.0f, static_cast<float>(pe->getDoubleAttribute("v", 0.0)));
+                    al.points.push_back(pt);
+                }
+                std::sort(al.points.begin(), al.points.end(),
+                          [](const AutomationPoint& a, const AutomationPoint& b) { return a.beat < b.beat; });
+                loaded.push_back(std::move(al));
+            }
+        }
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(loaded));
+        nextAutomationId = maxId + 1;
+    }
     if (onLanesChanged)
         onLanesChanged();
+    if (onAutomationChanged)
+        onAutomationChanged();
     return true;
 }
 
@@ -1688,5 +1803,274 @@ BakeResult StudioEngine::bakeArrangement(const BakeOptions& options, const juce:
 
     result.ok = true;
     return result;
+}
+
+std::vector<AutomationParamDesc> StudioEngine::listAutomatableParameters() const
+{
+    std::vector<AutomationParamDesc> out;
+
+    AutomationParamDesc mg;
+    mg.kind = AutomationParamKind::masterGain;
+    mg.laneIndex = -1;
+    mg.label = "Master: Gain";
+    out.push_back(std::move(mg));
+
+    const int masterSlots = masterRack.getNumSlots();
+    for (int s = 0; s < masterSlots; ++s)
+    {
+        const auto pName = masterRack.getPluginName(s);
+        const int numParams = juce::jmin(64, masterRack.getNumPluginParams(s));
+        for (int p = 0; p < numParams; ++p)
+        {
+            AutomationParamDesc desc;
+            desc.kind = AutomationParamKind::pluginParam;
+            desc.laneIndex = -1;
+            desc.pluginSlot = s;
+            desc.pluginParamIndex = p;
+            desc.label = "Master [" + pName + "]: " + masterRack.getPluginParamName(s, p);
+            out.push_back(std::move(desc));
+        }
+    }
+
+    const juce::ScopedLock scoped(lanesLock);
+    for (int i = 0; i < static_cast<int>(lanes.size()); ++i)
+    {
+        const auto* lane = lanes[static_cast<size_t>(i)].get();
+        if (lane == nullptr)
+            continue;
+        const auto lname = lane->name.isNotEmpty() ? lane->name : ("Lane " + juce::String(i + 1));
+
+        for (auto kind : { AutomationParamKind::laneGain, AutomationParamKind::lanePan, AutomationParamKind::laneMute })
+        {
+            AutomationParamDesc desc;
+            desc.kind = kind;
+            desc.laneIndex = i;
+            desc.label = lname + (kind == AutomationParamKind::laneGain ? ": Gain"
+                                : (kind == AutomationParamKind::lanePan ? ": Pan" : ": Mute"));
+            out.push_back(std::move(desc));
+        }
+
+        const int slots = lane->fxRack.getNumSlots();
+        for (int s = 0; s < slots; ++s)
+        {
+            const auto pName = lane->fxRack.getPluginName(s);
+            const int numParams = juce::jmin(64, lane->fxRack.getNumPluginParams(s));
+            for (int p = 0; p < numParams; ++p)
+            {
+                AutomationParamDesc desc;
+                desc.kind = AutomationParamKind::pluginParam;
+                desc.laneIndex = i;
+                desc.pluginSlot = s;
+                desc.pluginParamIndex = p;
+                desc.label = lname + " [" + pName + "]: " + lane->fxRack.getPluginParamName(s, p);
+                out.push_back(std::move(desc));
+            }
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<const AutomationLaneList> StudioEngine::getAutomationLanes() const
+{
+    const juce::SpinLock::ScopedLockType scoped(automationLock);
+    return automationLanes;
+}
+
+int StudioEngine::addAutomationLane(const AutomationParamDesc& target)
+{
+    int createdId = -1;
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        auto copy = automationLanes != nullptr ? *automationLanes : AutomationLaneList {};
+        for (const auto& existing : copy)
+        {
+            if (existing.target.matches(target))
+                return existing.id;
+        }
+        AutomationLane al;
+        al.id = nextAutomationId++;
+        al.target = target;
+        al.enabled = true;
+        al.armed = true;
+        createdId = al.id;
+        copy.push_back(std::move(al));
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+    }
+    if (onAutomationChanged)
+        onAutomationChanged();
+    return createdId;
+}
+
+void StudioEngine::removeAutomationLane(int autoId)
+{
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        if (automationLanes == nullptr)
+            return;
+        auto copy = *automationLanes;
+        copy.erase(std::remove_if(copy.begin(), copy.end(),
+                                  [autoId](const AutomationLane& l) { return l.id == autoId; }),
+                   copy.end());
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+    }
+    if (onAutomationChanged)
+        onAutomationChanged();
+}
+
+void StudioEngine::clearAutomationLanePoints(int autoId)
+{
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        if (automationLanes == nullptr)
+            return;
+        auto copy = *automationLanes;
+        for (auto& al : copy)
+            if (al.id == autoId)
+                al.points.clear();
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+    }
+    if (onAutomationChanged)
+        onAutomationChanged();
+}
+
+void StudioEngine::setAutomationLaneEnabled(int autoId, bool enabled)
+{
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        if (automationLanes == nullptr)
+            return;
+        auto copy = *automationLanes;
+        for (auto& al : copy)
+            if (al.id == autoId)
+                al.enabled = enabled;
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+    }
+    if (onAutomationChanged)
+        onAutomationChanged();
+}
+
+void StudioEngine::setAutomationLaneArmed(int autoId, bool armed)
+{
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        if (automationLanes == nullptr)
+            return;
+        auto copy = *automationLanes;
+        for (auto& al : copy)
+            if (al.id == autoId)
+                al.armed = armed;
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+    }
+    if (onAutomationChanged)
+        onAutomationChanged();
+}
+
+void StudioEngine::setAutomationLanePoints(int autoId, std::vector<AutomationPoint> points)
+{
+    std::sort(points.begin(), points.end(),
+              [](const AutomationPoint& a, const AutomationPoint& b) { return a.beat < b.beat; });
+    const juce::SpinLock::ScopedLockType scoped(automationLock);
+    if (automationLanes == nullptr)
+        return;
+    auto copy = *automationLanes;
+    for (auto& al : copy)
+    {
+        if (al.id == autoId)
+        {
+            al.points = std::move(points);
+            break;
+        }
+    }
+    automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+}
+
+float StudioEngine::readAutomationTargetValue(const AutomationParamDesc& target) const
+{
+    switch (target.kind)
+    {
+        case AutomationParamKind::masterGain:
+            return juce::jlimit(0.0f, 1.0f, masterGain.load() * 0.5f);
+        case AutomationParamKind::laneGain:
+            if (auto* l = getLane(target.laneIndex))
+                return juce::jlimit(0.0f, 1.0f, l->gain.load() * 0.5f);
+            return 0.5f;
+        case AutomationParamKind::lanePan:
+            if (auto* l = getLane(target.laneIndex))
+                return juce::jlimit(0.0f, 1.0f, (l->pan.load() + 1.0f) * 0.5f);
+            return 0.5f;
+        case AutomationParamKind::laneMute:
+            if (auto* l = getLane(target.laneIndex))
+                return l->mute.load() ? 1.0f : 0.0f;
+            return 0.0f;
+        case AutomationParamKind::pluginParam:
+            if (target.laneIndex == -1)
+                return masterRack.getPluginParamValue(target.pluginSlot, target.pluginParamIndex);
+            if (auto* l = getLane(target.laneIndex))
+                return l->fxRack.getPluginParamValue(target.pluginSlot, target.pluginParamIndex);
+            return 0.0f;
+    }
+    return 0.0f;
+}
+
+void StudioEngine::recordAutomationTick()
+{
+    if (!playing.load() || !autoRecordOnly.load())
+        return;
+
+    const double beat = juce::jlimit(0.0, static_cast<double>(timelineBeats), position.load());
+    bool changed = false;
+
+    const juce::SpinLock::ScopedLockType scoped(automationLock);
+    if (automationLanes == nullptr)
+        return;
+
+    AutomationLaneList copy = *automationLanes;
+    for (auto& al : copy)
+    {
+        if (!al.armed)
+            continue;
+        const float val = readAutomationTargetValue(al.target);
+
+        auto it = std::lower_bound(al.points.begin(), al.points.end(), beat - 0.04,
+                                   [](const AutomationPoint& pt, double b) { return pt.beat < b; });
+        if (it != al.points.end() && std::abs(it->beat - beat) <= 0.04)
+        {
+            if (std::abs(it->value - val) > 0.002f)
+            {
+                it->value = val;
+                changed = true;
+            }
+        }
+        else
+        {
+            al.points.insert(it, AutomationPoint { beat, val });
+            changed = true;
+        }
+    }
+
+    if (changed)
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+}
+
+float StudioEngine::evaluateAutomation(const std::vector<AutomationPoint>& points, double beat, float fallback)
+{
+    if (points.empty())
+        return fallback;
+    if (beat <= points.front().beat)
+        return points.front().value;
+    if (beat >= points.back().beat)
+        return points.back().value;
+
+    auto upper = std::lower_bound(points.begin(), points.end(), beat,
+                                  [](const AutomationPoint& pt, double b) { return pt.beat < b; });
+    if (upper == points.begin())
+        return upper->value;
+    const auto& p1 = *upper;
+    const auto& p0 = *std::prev(upper);
+    const double span = p1.beat - p0.beat;
+    if (span <= 1.0e-9)
+        return p1.value;
+    const float t = static_cast<float>((beat - p0.beat) / span);
+    return p0.value + (p1.value - p0.value) * t;
 }
 }

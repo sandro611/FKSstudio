@@ -50,6 +50,11 @@ public:
     juce::String getPluginName(int index) const;
     bool isBypassed(int index) const;
     void setBypassed(int index, bool shouldBypass);
+    int getNumPluginParams(int slotIndex) const;
+    juce::String getPluginParamName(int slotIndex, int paramIndex) const;
+    float getPluginParamValue(int slotIndex, int paramIndex) const;
+    void setPluginParamValue(int slotIndex, int paramIndex, float normalizedValue);
+    void setPluginParamValueFromAudio(int slotIndex, int paramIndex, float normalizedValue);
 
     //  Instantiates and appends a plugin from description. Returns true on success.
     bool addPlugin(const juce::PluginDescription& description,

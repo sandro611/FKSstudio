@@ -1,0 +1,662 @@
+#include "AutomationPanel.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace studio
+{
+namespace
+{
+constexpr double kPixelsPerBeat = 24.0;
+constexpr int kTopPad = 18;
+constexpr int kBottomPad = 10;
+
+void styleAutoButton(juce::TextButton& b, bool toggles, bool isRec = false)
+{
+    b.setClickingTogglesState(toggles);
+    b.setColour(juce::TextButton::buttonColourId, panelRaised);
+    b.setColour(juce::TextButton::buttonOnColourId, isRec ? juce::Colour(0xffc93b3b) : accent.darker(0.45f));
+    b.setColour(juce::TextButton::textColourOffId, textColour);
+    b.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+}
+} // namespace
+
+//==============================================================================
+class AutomationCurveCanvas final : public juce::Component
+{
+public:
+    explicit AutomationCurveCanvas(StudioEngine& e) : engine(e)
+    {
+        setSize(static_cast<int>(timelineBeats * kPixelsPerBeat), 200);
+    }
+
+    void setSelectedAutoId(int id)
+    {
+        if (selectedAutoId != id)
+        {
+            selectedAutoId = id;
+            draggingIndex = -1;
+            repaint();
+        }
+    }
+
+    void setStatusCallback(std::function<void(const juce::String&)> cb)
+    {
+        onStatus = std::move(cb);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const int w = getWidth();
+        const int h = getHeight();
+        g.fillAll(background);
+
+        const float plotTop = static_cast<float>(kTopPad);
+        const float plotBot = static_cast<float>(juce::jmax(kTopPad + 10, h - kBottomPad));
+        const float plotH = plotBot - plotTop;
+
+        // Ruler band at top.
+        g.setColour(panel);
+        g.fillRect(0, 0, w, kTopPad);
+        g.setColour(lineColour);
+        g.drawHorizontalLine(kTopPad - 1, 0.0f, static_cast<float>(w));
+
+        // Bar / beat grid.
+        const auto clip = g.getClipBounds();
+        const int firstBeat = juce::jmax(0, static_cast<int>(std::floor(clip.getX() / kPixelsPerBeat)));
+        const int lastBeat = juce::jmin(timelineBeats, static_cast<int>(std::ceil(clip.getRight() / kPixelsPerBeat)) + 1);
+        g.setFont(juce::Font(juce::FontOptions(10.0f)));
+        for (int b = firstBeat; b <= lastBeat; ++b)
+        {
+            const int x = static_cast<int>(std::lround(b * kPixelsPerBeat));
+            const bool isBar = (b % beatsPerBar) == 0;
+            g.setColour(isBar ? lineColour.brighter(0.25f) : lineColour.withAlpha(0.35f));
+            g.drawVerticalLine(x, static_cast<float>(kTopPad), static_cast<float>(h));
+            if (isBar)
+            {
+                g.setColour(dimText);
+                g.drawText(juce::String(b / beatsPerBar + 1), x + 3, 2, 36, kTopPad - 4, juce::Justification::centredLeft);
+            }
+        }
+
+        // Horizontal guide lines (0%, 50%, 100%).
+        for (float frac : { 0.0f, 0.5f, 1.0f })
+        {
+            const float y = valueToY(frac, plotTop, plotH);
+            g.setColour(frac == 0.5f ? lineColour.withAlpha(0.5f) : lineColour.withAlpha(0.25f));
+            g.drawHorizontalLine(static_cast<int>(y), static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
+        }
+
+        // Active automation curve.
+        const auto snap = engine.getAutomationLanes();
+        const AutomationLane* active = nullptr;
+        if (snap != nullptr)
+        {
+            for (const auto& al : *snap)
+            {
+                if (al.id == selectedAutoId)
+                {
+                    active = &al;
+                    break;
+                }
+            }
+        }
+
+        if (active == nullptr)
+        {
+            g.setColour(dimText);
+            g.drawText("Select a parameter and click + ADD to create an automation lane",
+                       clip.getX() + 16, kTopPad + 24, 460, 24, juce::Justification::centredLeft);
+        }
+        else
+        {
+            const bool recArmed = active->armed && engine.isAutoRecordOnly();
+            const juce::Colour curveColour = recArmed ? juce::Colour(0xffe04f4f)
+                                           : (active->enabled ? accent : dimText);
+
+            if (!active->points.empty())
+            {
+                juce::Path line;
+                const auto& pts = active->points;
+                const float firstX = static_cast<float>(pts.front().beat * kPixelsPerBeat);
+                const float firstY = valueToY(pts.front().value, plotTop, plotH);
+                line.startNewSubPath(0.0f, firstY);
+                line.lineTo(firstX, firstY);
+                for (size_t i = 1; i < pts.size(); ++i)
+                    line.lineTo(static_cast<float>(pts[i].beat * kPixelsPerBeat), valueToY(pts[i].value, plotTop, plotH));
+                line.lineTo(static_cast<float>(w), valueToY(pts.back().value, plotTop, plotH));
+
+                juce::Path fill(line);
+                fill.lineTo(static_cast<float>(w), plotBot);
+                fill.lineTo(0.0f, plotBot);
+                fill.closeSubPath();
+                g.setColour(curveColour.withAlpha(0.14f));
+                g.fillPath(fill);
+
+                g.setColour(curveColour);
+                g.strokePath(line, juce::PathStrokeType(2.0f));
+
+                for (size_t i = 0; i < pts.size(); ++i)
+                {
+                    const float px = static_cast<float>(pts[i].beat * kPixelsPerBeat);
+                    if (px < clip.getX() - 10 || px > clip.getRight() + 10)
+                        continue;
+                    const float py = valueToY(pts[i].value, plotTop, plotH);
+                    const float r = (static_cast<int>(i) == draggingIndex) ? 5.5f : 4.0f;
+                    g.setColour(textColour);
+                    g.fillEllipse(px - r, py - r, r * 2.0f, r * 2.0f);
+                    g.setColour(curveColour);
+                    g.drawEllipse(px - r, py - r, r * 2.0f, r * 2.0f, 1.5f);
+                }
+            }
+            else
+            {
+                g.setColour(dimText);
+                g.drawText("Click to add points, Shift+drag to draw, or enable REC AUTO ONLY + PLAY to record",
+                           clip.getX() + 16, kTopPad + 24, 540, 24, juce::Justification::centredLeft);
+            }
+        }
+
+        // Playhead line.
+        const int playX = static_cast<int>(std::lround(engine.getPositionBeats() * kPixelsPerBeat));
+        g.setColour(engine.isAutoRecordOnly() && engine.isPlaying()
+                        ? juce::Colour(0xffe04f4f)
+                        : accent.brighter(0.3f));
+        g.drawVerticalLine(playX, 0.0f, static_cast<float>(h));
+    }
+
+    void mouseDown(const juce::MouseEvent& event) override
+    {
+        if (selectedAutoId < 0)
+            return;
+
+        auto pts = copyActivePoints();
+        const int hit = findPointAt(pts, event.position);
+
+        if (event.mods.isRightButtonDown())
+        {
+            if (hit >= 0)
+            {
+                pts.erase(pts.begin() + hit);
+                engine.setAutomationLanePoints(selectedAutoId, std::move(pts));
+                repaint();
+            }
+            return;
+        }
+
+        if (event.mods.isShiftDown())
+        {
+            drawing = true;
+            upsertPointAt(pts, event.position);
+            engine.setAutomationLanePoints(selectedAutoId, std::move(pts));
+            repaint();
+            return;
+        }
+
+        if (hit >= 0)
+        {
+            draggingIndex = hit;
+        }
+        else
+        {
+            const double b = beatAtX(event.position.x);
+            const float v = yToValue(event.position.y);
+            pts.push_back(AutomationPoint { b, v });
+            std::sort(pts.begin(), pts.end(),
+                      [](const AutomationPoint& a, const AutomationPoint& bPt) { return a.beat < bPt.beat; });
+            draggingIndex = findNearestIndex(pts, b);
+            engine.setAutomationLanePoints(selectedAutoId, std::move(pts));
+            reportStatus(b, v);
+            repaint();
+        }
+    }
+
+    void mouseDrag(const juce::MouseEvent& event) override
+    {
+        if (selectedAutoId < 0)
+            return;
+
+        auto pts = copyActivePoints();
+        const double b = beatAtX(event.position.x);
+        const float v = yToValue(event.position.y);
+
+        if (drawing)
+        {
+            upsertPointAt(pts, event.position);
+            engine.setAutomationLanePoints(selectedAutoId, std::move(pts));
+            reportStatus(b, v);
+            repaint();
+            return;
+        }
+
+        if (draggingIndex >= 0 && draggingIndex < static_cast<int>(pts.size()))
+        {
+            pts[static_cast<size_t>(draggingIndex)].beat = b;
+            pts[static_cast<size_t>(draggingIndex)].value = v;
+            std::sort(pts.begin(), pts.end(),
+                      [](const AutomationPoint& a, const AutomationPoint& bPt) { return a.beat < bPt.beat; });
+            draggingIndex = findNearestIndex(pts, b);
+            engine.setAutomationLanePoints(selectedAutoId, std::move(pts));
+            reportStatus(b, v);
+            repaint();
+        }
+    }
+
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        draggingIndex = -1;
+        drawing = false;
+    }
+
+private:
+    static float valueToY(float value, float plotTop, float plotH)
+    {
+        return plotTop + (1.0f - juce::jlimit(0.0f, 1.0f, value)) * plotH;
+    }
+
+    float yToValue(float y) const
+    {
+        const float plotTop = static_cast<float>(kTopPad);
+        const float plotBot = static_cast<float>(juce::jmax(kTopPad + 10, getHeight() - kBottomPad));
+        return juce::jlimit(0.0f, 1.0f, 1.0f - (y - plotTop) / juce::jmax(1.0f, plotBot - plotTop));
+    }
+
+    static double beatAtX(float x)
+    {
+        return juce::jlimit(0.0, static_cast<double>(timelineBeats), static_cast<double>(x) / kPixelsPerBeat);
+    }
+
+    std::vector<AutomationPoint> copyActivePoints() const
+    {
+        const auto snap = engine.getAutomationLanes();
+        if (snap == nullptr)
+            return {};
+        for (const auto& al : *snap)
+            if (al.id == selectedAutoId)
+                return al.points;
+        return {};
+    }
+
+    int findPointAt(const std::vector<AutomationPoint>& pts, juce::Point<float> pos) const
+    {
+        const float plotTop = static_cast<float>(kTopPad);
+        const float plotH = static_cast<float>(juce::jmax(10, getHeight() - kTopPad - kBottomPad));
+        int best = -1;
+        float bestDist = 10.0f;
+        for (size_t i = 0; i < pts.size(); ++i)
+        {
+            const float px = static_cast<float>(pts[i].beat * kPixelsPerBeat);
+            const float py = valueToY(pts[i].value, plotTop, plotH);
+            const float d = pos.getDistanceFrom({ px, py });
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = static_cast<int>(i);
+            }
+        }
+        return best;
+    }
+
+    static int findNearestIndex(const std::vector<AutomationPoint>& pts, double beat)
+    {
+        int best = -1;
+        double bestD = 1.0e9;
+        for (size_t i = 0; i < pts.size(); ++i)
+        {
+            const double d = std::abs(pts[i].beat - beat);
+            if (d < bestD)
+            {
+                bestD = d;
+                best = static_cast<int>(i);
+            }
+        }
+        return best;
+    }
+
+    void upsertPointAt(std::vector<AutomationPoint>& pts, juce::Point<float> pos) const
+    {
+        const double b = beatAtX(pos.x);
+        const float v = yToValue(pos.y);
+        auto it = std::lower_bound(pts.begin(), pts.end(), b - 0.08,
+                                   [](const AutomationPoint& pt, double beatVal) { return pt.beat < beatVal; });
+        if (it != pts.end() && std::abs(it->beat - b) <= 0.08)
+            it->value = v;
+        else
+            pts.insert(it, AutomationPoint { b, v });
+    }
+
+    void reportStatus(double beat, float val) const
+    {
+        if (onStatus == nullptr)
+            return;
+        const int bar = static_cast<int>(beat / beatsPerBar) + 1;
+        const double beatInBar = std::fmod(beat, static_cast<double>(beatsPerBar)) + 1.0;
+        onStatus("Bar " + juce::String(bar) + "." + juce::String(beatInBar, 1)
+                 + "  |  " + juce::String(val * 100.0f, 1) + "%");
+    }
+
+    StudioEngine& engine;
+    int selectedAutoId = -1;
+    int draggingIndex = -1;
+    bool drawing = false;
+    std::function<void(const juce::String&)> onStatus;
+};
+
+//==============================================================================
+int AutomationPanel::LaneListBoxModel::getNumRows()
+{
+    return static_cast<int>(owner.laneIds.size());
+}
+
+void AutomationPanel::LaneListBoxModel::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected)
+{
+    if (row < 0 || row >= static_cast<int>(owner.laneIds.size()))
+        return;
+
+    const auto snap = owner.engine.getAutomationLanes();
+    const AutomationLane* lane = nullptr;
+    if (snap != nullptr)
+    {
+        for (const auto& al : *snap)
+        {
+            if (al.id == owner.laneIds[static_cast<size_t>(row)])
+            {
+                lane = &al;
+                break;
+            }
+        }
+    }
+    if (lane == nullptr)
+        return;
+
+    g.fillAll(selected ? panelRaised.brighter(0.15f) : panel);
+    g.setColour(lineColour);
+    g.drawHorizontalLine(height - 1, 0.0f, static_cast<float>(width));
+
+    const bool recActive = lane->armed && owner.engine.isAutoRecordOnly();
+    const juce::Colour dot = recActive ? juce::Colour(0xffe04f4f)
+                           : (lane->armed ? juce::Colour(0xffe07f4f)
+                           : (lane->enabled ? accent : dimText));
+    g.setColour(dot);
+    g.fillEllipse(8.0f, (height - 8.0f) * 0.5f, 8.0f, 8.0f);
+
+    g.setColour(lane->enabled ? textColour : dimText);
+    g.setFont(juce::Font(juce::FontOptions(11.0f, selected ? juce::Font::bold : juce::Font::plain)));
+    g.drawText(lane->target.label, 22, 0, width - 26, height, juce::Justification::centredLeft, true);
+}
+
+void AutomationPanel::LaneListBoxModel::selectedRowsChanged(int lastRowSelected)
+{
+    if (lastRowSelected >= 0 && lastRowSelected < static_cast<int>(owner.laneIds.size()))
+        owner.selectAutomationId(owner.laneIds[static_cast<size_t>(lastRowSelected)]);
+}
+
+//==============================================================================
+AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
+    : engine(engineToUse), listModel(*this)
+{
+    paramBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    paramBox.setColour(juce::ComboBox::textColourId, textColour);
+    paramBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    paramBox.setColour(juce::ComboBox::arrowColourId, accent);
+    paramBox.setTextWhenNothingSelected("SELECT PARAMETER...");
+    paramBox.setTooltip("Choose a parameter to automate or record");
+    addAndMakeVisible(paramBox);
+
+    styleAutoButton(refreshBtn, false);
+    refreshBtn.setTooltip("Refresh available lane and plugin parameters");
+    refreshBtn.onClick = [this] { refreshParameterList(); };
+    addAndMakeVisible(refreshBtn);
+
+    styleAutoButton(addBtn, false);
+    addBtn.setTooltip("Add an automation lane for the selected parameter");
+    addBtn.onClick = [this]
+    {
+        const int idx = paramBox.getSelectedId() - 1;
+        if (idx >= 0 && idx < static_cast<int>(availableParams.size()))
+        {
+            const int id = engine.addAutomationLane(availableParams[static_cast<size_t>(idx)]);
+            refreshLaneList();
+            selectAutomationId(id);
+        }
+    };
+    addAndMakeVisible(addBtn);
+
+    styleAutoButton(armBtn, true, true);
+    armBtn.setTooltip("Arm the selected automation lane for recording");
+    armBtn.onClick = [this]
+    {
+        if (!updatingUi && selectedAutoId >= 0)
+            engine.setAutomationLaneArmed(selectedAutoId, armBtn.getToggleState());
+        laneList.repaint();
+        canvas->repaint();
+    };
+    addAndMakeVisible(armBtn);
+
+    styleAutoButton(recOnlyBtn, true, true);
+    recOnlyBtn.setTooltip("Record only automation while playing (leaves MIDI and audio clips untouched)");
+    recOnlyBtn.onClick = [this]
+    {
+        if (!updatingUi)
+            engine.setAutoRecordOnly(recOnlyBtn.getToggleState());
+        syncToolbarButtons();
+        laneList.repaint();
+        canvas->repaint();
+    };
+    addAndMakeVisible(recOnlyBtn);
+
+    styleAutoButton(enableBtn, true);
+    enableBtn.setTooltip("Enable or bypass playback of the selected automation lane");
+    enableBtn.onClick = [this]
+    {
+        if (!updatingUi && selectedAutoId >= 0)
+            engine.setAutomationLaneEnabled(selectedAutoId, enableBtn.getToggleState());
+        laneList.repaint();
+        canvas->repaint();
+    };
+    addAndMakeVisible(enableBtn);
+
+    styleAutoButton(clearBtn, false);
+    clearBtn.setTooltip("Clear all points from the selected automation lane");
+    clearBtn.onClick = [this]
+    {
+        if (selectedAutoId >= 0)
+            engine.clearAutomationLanePoints(selectedAutoId);
+        canvas->repaint();
+    };
+    addAndMakeVisible(clearBtn);
+
+    styleAutoButton(deleteBtn, false);
+    deleteBtn.setTooltip("Remove the selected automation lane");
+    deleteBtn.onClick = [this]
+    {
+        if (selectedAutoId >= 0)
+        {
+            engine.removeAutomationLane(selectedAutoId);
+            selectedAutoId = -1;
+            refreshLaneList();
+        }
+    };
+    addAndMakeVisible(deleteBtn);
+
+    styleAutoButton(closeBtn, false);
+    closeBtn.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible(closeBtn);
+
+    statusLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    statusLabel.setColour(juce::Label::textColourId, dimText);
+    statusLabel.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(statusLabel);
+
+    laneList.setModel(&listModel);
+    laneList.setRowHeight(24);
+    laneList.setColour(juce::ListBox::backgroundColourId, panel);
+    laneList.setColour(juce::ListBox::outlineColourId, lineColour);
+    laneList.setOutlineThickness(1);
+    addAndMakeVisible(laneList);
+
+    canvas = std::make_unique<AutomationCurveCanvas>(engine);
+    canvas->setStatusCallback([this](const juce::String& text)
+    {
+        statusLabel.setText(text, juce::dontSendNotification);
+    });
+    viewport.setViewedComponent(canvas.get(), false);
+    viewport.setScrollBarsShown(false, true);
+    addAndMakeVisible(viewport);
+
+    refreshParameterList();
+    refreshLaneList();
+    startTimerHz(20);
+}
+
+AutomationPanel::~AutomationPanel()
+{
+    stopTimer();
+    laneList.setModel(nullptr);
+    viewport.setViewedComponent(nullptr, false);
+}
+
+void AutomationPanel::refreshParameterList()
+{
+    const int prevId = paramBox.getSelectedId();
+    availableParams = engine.listAutomatableParameters();
+    paramBox.clear(juce::dontSendNotification);
+    for (size_t i = 0; i < availableParams.size(); ++i)
+        paramBox.addItem(availableParams[i].label, static_cast<int>(i) + 1);
+    if (prevId > 0 && prevId <= static_cast<int>(availableParams.size()))
+        paramBox.setSelectedId(prevId, juce::dontSendNotification);
+    else if (!availableParams.empty())
+        paramBox.setSelectedId(1, juce::dontSendNotification);
+}
+
+void AutomationPanel::refreshLaneList()
+{
+    laneIds.clear();
+    const auto snap = engine.getAutomationLanes();
+    int selectedRow = -1;
+    if (snap != nullptr)
+    {
+        for (size_t i = 0; i < snap->size(); ++i)
+        {
+            const int id = (*snap)[i].id;
+            laneIds.push_back(id);
+            if (id == selectedAutoId)
+                selectedRow = static_cast<int>(i);
+        }
+    }
+    if (selectedRow < 0 && !laneIds.empty())
+    {
+        selectedAutoId = laneIds.front();
+        selectedRow = 0;
+    }
+    laneList.updateContent();
+    if (selectedRow >= 0)
+        laneList.selectRow(selectedRow, false, true);
+    canvas->setSelectedAutoId(selectedAutoId);
+    syncToolbarButtons();
+    laneList.repaint();
+    canvas->repaint();
+}
+
+void AutomationPanel::selectAutomationId(int id)
+{
+    selectedAutoId = id;
+    canvas->setSelectedAutoId(id);
+    syncToolbarButtons();
+    canvas->repaint();
+}
+
+const AutomationLane* AutomationPanel::getSelectedLane() const
+{
+    const auto snap = engine.getAutomationLanes();
+    if (snap == nullptr)
+        return nullptr;
+    for (const auto& al : *snap)
+        if (al.id == selectedAutoId)
+            return &al;
+    return nullptr;
+}
+
+void AutomationPanel::syncRecordOnlyButton()
+{
+    const bool rec = engine.isAutoRecordOnly();
+    if (rec != lastRecOnly || recOnlyBtn.getToggleState() != rec)
+    {
+        lastRecOnly = rec;
+        const bool prev = updatingUi;
+        updatingUi = true;
+        recOnlyBtn.setToggleState(rec, juce::dontSendNotification);
+        updatingUi = prev;
+        statusLabel.setText(rec && engine.isPlaying() ? "RECORDING AUTOMATION ONLY" : (rec ? "REC AUTO ARMED" : ""),
+                            juce::dontSendNotification);
+        statusLabel.setColour(juce::Label::textColourId, rec ? juce::Colour(0xffe04f4f) : dimText);
+    }
+}
+
+void AutomationPanel::syncToolbarButtons()
+{
+    const bool prev = updatingUi;
+    updatingUi = true;
+    const auto* lane = getSelectedLane();
+    const bool hasLane = lane != nullptr;
+    armBtn.setEnabled(hasLane);
+    enableBtn.setEnabled(hasLane);
+    clearBtn.setEnabled(hasLane);
+    deleteBtn.setEnabled(hasLane);
+    armBtn.setToggleState(hasLane && lane->armed, juce::dontSendNotification);
+    enableBtn.setToggleState(hasLane && lane->enabled, juce::dontSendNotification);
+    enableBtn.setButtonText(hasLane && !lane->enabled ? "OFF" : "ON");
+    updatingUi = prev;
+    syncRecordOnlyButton();
+}
+
+void AutomationPanel::timerCallback()
+{
+    syncRecordOnlyButton();
+    if (isShowing())
+        canvas->repaint();
+}
+
+void AutomationPanel::paint(juce::Graphics& g)
+{
+    g.fillAll(background);
+    g.setColour(panel);
+    g.fillRect(0, 0, getWidth(), 36);
+    g.setColour(engine.isAutoRecordOnly() && engine.isPlaying() ? juce::Colour(0xffe04f4f) : lineColour);
+    g.drawRect(getLocalBounds(), 1);
+    g.setColour(lineColour);
+    g.drawHorizontalLine(35, 0.0f, static_cast<float>(getWidth()));
+}
+
+void AutomationPanel::resized()
+{
+    auto top = getLocalBounds().removeFromTop(36).reduced(8, 6);
+    paramBox.setBounds(top.removeFromLeft(220));
+    top.removeFromLeft(4);
+    refreshBtn.setBounds(top.removeFromLeft(66));
+    top.removeFromLeft(4);
+    addBtn.setBounds(top.removeFromLeft(58));
+    top.removeFromLeft(10);
+    armBtn.setBounds(top.removeFromLeft(74));
+    top.removeFromLeft(4);
+    recOnlyBtn.setBounds(top.removeFromLeft(110));
+    top.removeFromLeft(6);
+    enableBtn.setBounds(top.removeFromLeft(44));
+    top.removeFromLeft(4);
+    clearBtn.setBounds(top.removeFromLeft(56));
+    top.removeFromLeft(4);
+    deleteBtn.setBounds(top.removeFromLeft(44));
+
+    closeBtn.setBounds(top.removeFromRight(28));
+    top.removeFromRight(8);
+    statusLabel.setBounds(top);
+
+    auto body = getLocalBounds().withTrimmedTop(36);
+    const int listW = juce::jlimit(150, 220, body.getWidth() / 5);
+    laneList.setBounds(body.removeFromLeft(listW));
+    viewport.setBounds(body);
+    if (canvas != nullptr)
+        canvas->setSize(juce::jmax(body.getWidth(), static_cast<int>(timelineBeats * kPixelsPerBeat)),
+                        juce::jmax(100, body.getHeight() - viewport.getScrollBarThickness()));
+}
+} // namespace studio

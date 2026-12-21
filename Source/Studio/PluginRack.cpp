@@ -210,6 +210,73 @@ void PluginRack::setBypassed(int index, bool shouldBypass)
     slots[static_cast<size_t>(index)]->bypassed.store(shouldBypass);
 }
 
+int PluginRack::getNumPluginParams(int slotIndex) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (slotIndex < 0 || slotIndex >= static_cast<int>(slots.size()))
+        return 0;
+    auto* inst = slots[static_cast<size_t>(slotIndex)]->instance.get();
+    return inst != nullptr ? inst->getParameters().size() : 0;
+}
+
+juce::String PluginRack::getPluginParamName(int slotIndex, int paramIndex) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (slotIndex < 0 || slotIndex >= static_cast<int>(slots.size()))
+        return {};
+    auto* inst = slots[static_cast<size_t>(slotIndex)]->instance.get();
+    if (inst == nullptr)
+        return {};
+    const auto& params = inst->getParameters();
+    if (paramIndex < 0 || paramIndex >= params.size())
+        return {};
+    return params[paramIndex]->getName(64);
+}
+
+float PluginRack::getPluginParamValue(int slotIndex, int paramIndex) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (slotIndex < 0 || slotIndex >= static_cast<int>(slots.size()))
+        return 0.0f;
+    auto* inst = slots[static_cast<size_t>(slotIndex)]->instance.get();
+    if (inst == nullptr)
+        return 0.0f;
+    const auto& params = inst->getParameters();
+    if (paramIndex < 0 || paramIndex >= params.size())
+        return 0.0f;
+    return juce::jlimit(0.0f, 1.0f, params[paramIndex]->getValue());
+}
+
+void PluginRack::setPluginParamValue(int slotIndex, int paramIndex, float normalizedValue)
+{
+    const juce::ScopedLock scoped(lock);
+    if (slotIndex < 0 || slotIndex >= static_cast<int>(slots.size()))
+        return;
+    auto* inst = slots[static_cast<size_t>(slotIndex)]->instance.get();
+    if (inst == nullptr)
+        return;
+    const auto& params = inst->getParameters();
+    if (paramIndex < 0 || paramIndex >= params.size())
+        return;
+    params[paramIndex]->setValue(juce::jlimit(0.0f, 1.0f, normalizedValue));
+}
+
+void PluginRack::setPluginParamValueFromAudio(int slotIndex, int paramIndex, float normalizedValue)
+{
+    const juce::ScopedTryLock scoped(lock);
+    if (!scoped.isLocked())
+        return;
+    if (slotIndex < 0 || slotIndex >= static_cast<int>(slots.size()))
+        return;
+    auto* inst = slots[static_cast<size_t>(slotIndex)]->instance.get();
+    if (inst == nullptr)
+        return;
+    const auto& params = inst->getParameters();
+    if (paramIndex < 0 || paramIndex >= params.size())
+        return;
+    params[paramIndex]->setValue(juce::jlimit(0.0f, 1.0f, normalizedValue));
+}
+
 bool PluginRack::addPlugin(const juce::PluginDescription& description,
                            juce::AudioPluginFormatManager& formatManager,
                            double sampleRate,

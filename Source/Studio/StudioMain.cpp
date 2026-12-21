@@ -8,6 +8,7 @@
 #include "PianoRollView.h"
 #include "AudioClipPanel.h"
 #include "BakeView.h"
+#include "AutomationPanel.h"
 #include "../Editor.h"
 #include "../Shared.h"
 
@@ -501,7 +502,7 @@ class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
     StudioMainComponent()
-        : arranger(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), bakeView(engine)
+        : arranger(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), bakeView(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -509,7 +510,8 @@ public:
         if (engine.getNumLanes() == 0)
             engine.addLane();
 
-        engine.onLanesChanged = [this] { refreshLanes(); };
+        engine.onLanesChanged = [this] { refreshLanes(); automationPanel.refreshParameterList(); };
+        engine.onAutomationChanged = [this] { automationPanel.refreshLaneList(); };
 
         arrangerBtn.setClickingTogglesState(true);
         trackerBtn.setClickingTogglesState(true);
@@ -531,11 +533,47 @@ public:
             {
                 showingPianoRoll = false;
                 showingAudioControls = false;
+                showingAutomation = false;
                 pianoRoll.setVisible(false);
                 audioClipPanel.setVisible(false);
+                automationPanel.setVisible(false);
+                autoBtn.setToggleState(false, juce::dontSendNotification);
             }
-            mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls);
+            mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation);
             resized();
+        };
+
+        autoBtn.setClickingTogglesState(true);
+        autoBtn.setTooltip("Show or hide the Automation Lanes panel");
+        autoBtn.onClick = [this]
+        {
+            showingAutomation = autoBtn.getToggleState();
+            if (showingAutomation)
+            {
+                showingPianoRoll = false;
+                showingAudioControls = false;
+                pianoRoll.setVisible(false);
+                audioClipPanel.setVisible(false);
+                mixer.setVisible(false);
+                automationPanel.refreshParameterList();
+                automationPanel.refreshLaneList();
+            }
+            else
+            {
+                mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls);
+            }
+            automationPanel.setVisible(activePage == ActivePage::arranger && showingAutomation);
+            resized();
+        };
+
+        recAutoBtn.setClickingTogglesState(true);
+        recAutoBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffc93b3b));
+        recAutoBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+        recAutoBtn.setTooltip("Record ONLY automation while playing (does not overwrite MIDI or audio clips)");
+        recAutoBtn.onClick = [this]
+        {
+            engine.setAutoRecordOnly(recAutoBtn.getToggleState());
+            automationPanel.syncRecordOnlyButton();
         };
 
         playBtn.setClickingTogglesState(true);
@@ -608,7 +646,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &laneBox, &rewindBtn, &playBtn, &posLabel,
+                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recAutoBtn, &posLabel,
                  &tempoSlider, &newBtn, &openBtn, &saveBtn, &audioBtn, &themeBox })
             addAndMakeVisible(*c);
 
@@ -632,6 +670,15 @@ public:
         };
         audioClipPanel.onClipChanged = [this] { arranger.repaint(); };
         addChildComponent(audioClipPanel);
+        automationPanel.onClose = [this]
+        {
+            showingAutomation = false;
+            autoBtn.setToggleState(false, juce::dontSendNotification);
+            automationPanel.setVisible(false);
+            mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls);
+            resized();
+        };
+        addChildComponent(automationPanel);
         trackerViewport.setViewedComponent(nullptr, false);
         addChildComponent(trackerViewport);
         addChildComponent(bakeView);
@@ -649,7 +696,10 @@ public:
         arranger.onOpenMidiClip = [this](int lane, int clipId)
         {
             showingAudioControls = false;
+            showingAutomation = false;
+            autoBtn.setToggleState(false, juce::dontSendNotification);
             audioClipPanel.setVisible(false);
+            automationPanel.setVisible(false);
             pianoRoll.setTargetClip(lane, clipId);
             showingPianoRoll = true;
             showTracker(false);
@@ -660,7 +710,10 @@ public:
         arranger.onOpenAudioClip = [this](int lane, int clipId)
         {
             showingPianoRoll = false;
+            showingAutomation = false;
+            autoBtn.setToggleState(false, juce::dontSendNotification);
             pianoRoll.setVisible(false);
+            automationPanel.setVisible(false);
             audioClipPanel.setTargetClip(lane, clipId);
             showingAudioControls = true;
             showTracker(false);
@@ -699,7 +752,9 @@ public:
         top.removeFromLeft(4);
         bakeBtn.setBounds(top.removeFromLeft(62));
         top.removeFromLeft(4);
-        mixerBtn.setBounds(top.removeFromLeft(68));
+        mixerBtn.setBounds(top.removeFromLeft(62));
+        top.removeFromLeft(4);
+        autoBtn.setBounds(top.removeFromLeft(56));
         top.removeFromLeft(6);
         scaleBox.setBounds(top.removeFromLeft(70));
         top.removeFromLeft(6);
@@ -712,7 +767,9 @@ public:
 
         rewindBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
-        playBtn.setBounds(top.removeFromLeft(70));
+        playBtn.setBounds(top.removeFromLeft(64));
+        top.removeFromLeft(4);
+        recAutoBtn.setBounds(top.removeFromLeft(78));
         top.removeFromLeft(8);
         posLabel.setBounds(top.removeFromLeft(74));
         top.removeFromLeft(8);
@@ -739,6 +796,11 @@ public:
         {
             const int panelH = juce::jlimit(220, 340, arrangerBody.getHeight() / 2);
             audioClipPanel.setBounds(arrangerBody.removeFromBottom(panelH));
+        }
+        else if (showingAutomation)
+        {
+            const int autoH = juce::jlimit(210, 330, arrangerBody.getHeight() / 2);
+            automationPanel.setBounds(arrangerBody.removeFromBottom(autoH));
         }
         else if (showingMixer)
         {
@@ -797,6 +859,10 @@ private:
         const bool playing = engine.isPlaying();
         playBtn.setToggleState(playing, juce::dontSendNotification);
         playBtn.setButtonText(playing ? "STOP" : "PLAY");
+        const bool recOnly = engine.isAutoRecordOnly();
+        if (recAutoBtn.getToggleState() != recOnly)
+            recAutoBtn.setToggleState(recOnly, juce::dontSendNotification);
+        engine.recordAutomationTick();
 
         const double totalBeats = engine.getPositionBeats();
         const int bar = static_cast<int>(totalBeats / studio::beatsPerBar) + 1;
@@ -829,7 +895,8 @@ private:
         arranger.setVisible(isArranger);
         pianoRoll.setVisible(isArranger && showingPianoRoll);
         audioClipPanel.setVisible(isArranger && showingAudioControls);
-        mixer.setVisible(isArranger && showingMixer && !showingPianoRoll && !showingAudioControls);
+        automationPanel.setVisible(isArranger && showingAutomation && !showingPianoRoll && !showingAudioControls);
+        mixer.setVisible(isArranger && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation);
         trackerViewport.setVisible(isTracker);
         bakeView.setVisible(isBake);
 
@@ -969,7 +1036,7 @@ private:
                  &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &audioBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
-            b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
+            b->setColour(juce::TextButton::buttonOnColourId, b == &recAutoBtn ? juce::Colour(0xffc93b3b) : accent.darker(0.45f));
             b->setColour(juce::TextButton::textColourOffId, textColour);
             b->setColour(juce::TextButton::textColourOnId, accent);
         }
@@ -1000,6 +1067,7 @@ private:
     studio::MixerView mixer;
     studio::PianoRollView pianoRoll;
     studio::AudioClipPanel audioClipPanel;
+    studio::AutomationPanel automationPanel;
     studio::BakeView bakeView;
     juce::Viewport trackerViewport;
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
@@ -1009,10 +1077,12 @@ private:
     juce::TextButton trackerBtn  { "TRACKER" };
     juce::TextButton bakeBtn     { "BAKE" };
     juce::TextButton mixerBtn    { "MIXER" };
+    juce::TextButton autoBtn     { "AUTO" };
     juce::ComboBox laneBox;
     juce::ComboBox scaleBox;
     juce::TextButton rewindBtn   { "|<" };
     juce::TextButton playBtn     { "PLAY" };
+    juce::TextButton recAutoBtn  { "REC AUTO" };
     juce::Label posLabel;
     juce::Slider tempoSlider;
     juce::TextButton undoBtn     { "UNDO" };
@@ -1028,6 +1098,7 @@ private:
     bool showingMixer = true;
     bool showingPianoRoll = false;
     bool showingAudioControls = false;
+    bool showingAutomation = false;
 };
 
 class MainWindow final : public juce::DocumentWindow

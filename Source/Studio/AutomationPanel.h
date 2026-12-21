@@ -1,0 +1,72 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include <functional>
+#include <vector>
+
+#include "../Shared.h"
+#include "StudioEngine.h"
+
+namespace studio
+{
+class AutomationCurveCanvas;
+
+class AutomationPanel final : public juce::Component, private juce::Timer
+{
+public:
+    explicit AutomationPanel(StudioEngine& engineToUse);
+    ~AutomationPanel() override;
+
+    void refreshParameterList();
+    void refreshLaneList();
+    void syncRecordOnlyButton();
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    std::function<void()> onClose;
+
+private:
+    class LaneListBoxModel final : public juce::ListBoxModel
+    {
+    public:
+        explicit LaneListBoxModel(AutomationPanel& o) : owner(o) {}
+        int getNumRows() override;
+        void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override;
+        void selectedRowsChanged(int lastRowSelected) override;
+    private:
+        AutomationPanel& owner;
+    };
+
+    void timerCallback() override;
+    void selectAutomationId(int id);
+    const AutomationLane* getSelectedLane() const;
+    void syncToolbarButtons();
+
+    StudioEngine& engine;
+    std::vector<AutomationParamDesc> availableParams;
+    std::vector<int> laneIds;
+    int selectedAutoId = -1;
+
+    juce::ComboBox paramBox;
+    juce::TextButton refreshBtn { "REFRESH" };
+    juce::TextButton addBtn { "+ ADD" };
+    juce::TextButton armBtn { "ARM REC" };
+    juce::TextButton recOnlyBtn { "REC AUTO ONLY" };
+    juce::TextButton enableBtn { "ON" };
+    juce::TextButton clearBtn { "CLEAR" };
+    juce::TextButton deleteBtn { "DEL" };
+    juce::TextButton closeBtn { "X" };
+
+    LaneListBoxModel listModel;
+    juce::ListBox laneList;
+
+    juce::Viewport viewport;
+    std::unique_ptr<AutomationCurveCanvas> canvas;
+
+    juce::Label statusLabel;
+    bool updatingUi = false;
+    bool lastRecOnly = false;
+};
+} // namespace studio
