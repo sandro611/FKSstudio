@@ -830,19 +830,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                         const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
                         if (noteOn >= startBeat - 1.0e-9 && noteOn < endBeat - 1.0e-9 && noteOn < clipEnd)
                         {
-                            const int offset = juce::jlimit(0, count - 1,
+                            const int evtOffset = juce::jlimit(0, count - 1,
                                 static_cast<int>(std::round((noteOn - startBeat) / beatsPerSample)));
                             lane->midi.addEvent(juce::MidiMessage::noteOn(1,
                                 juce::jlimit(0, 127, mn.note),
-                                static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), offset);
+                                static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), evtOffset);
                         }
                         const double clampedOff = juce::jmin(noteOff, clipEnd);
                         if (clampedOff >= startBeat - 1.0e-9 && clampedOff < endBeat - 1.0e-9)
                         {
-                            const int offset = juce::jlimit(0, count - 1,
+                            const int evtOffset = juce::jlimit(0, count - 1,
                                 static_cast<int>(std::round((clampedOff - startBeat) / beatsPerSample)));
                             lane->midi.addEvent(juce::MidiMessage::noteOff(1,
-                                juce::jlimit(0, 127, mn.note)), offset);
+                                juce::jlimit(0, 127, mn.note)), evtOffset);
                         }
                     }
                 }
@@ -864,20 +864,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 const float gainL = g * std::cos(angle) * juce::MathConstants<float>::sqrt2;
                 const float gainR = g * std::sin(angle) * juce::MathConstants<float>::sqrt2;
 
+                const float* srcL = part.getReadPointer(0);
+                const float* srcR = part.getReadPointer(channels > 1 ? 1 : 0);
                 float maxL = 0.0f, maxR = 0.0f;
-                for (int ch = 0; ch < channels; ++ch)
+                for (int i = 0; i < count; ++i)
                 {
-                    const float chGain = (ch == 0) ? gainL : gainR;
-                    auto* dst = output.getWritePointer(ch);
-                    const auto* src = part.getReadPointer(ch);
-                    for (int i = 0; i < count; ++i)
-                    {
-                        const float s = src[i] * chGain;
-                        dst[i] += s;
-                        const float a = std::abs(s);
-                        if (ch == 0) { if (a > maxL) maxL = a; }
-                        else         { if (a > maxR) maxR = a; }
-                    }
+                    const float l = srcL[i] * gainL;
+                    const float r = srcR[i] * gainR;
+                    if (numOut > 0 && out[0] != nullptr)
+                        out[0][offset + i] += l;
+                    if (numOut > 1 && out[1] != nullptr)
+                        out[1][offset + i] += r;
+                    maxL = juce::jmax(maxL, std::abs(l));
+                    maxR = juce::jmax(maxR, std::abs(r));
                 }
                 float prevL = lane->peakL.load();
                 while (maxL > prevL && !lane->peakL.compare_exchange_weak(prevL, maxL)) {}
