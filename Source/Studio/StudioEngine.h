@@ -204,6 +204,23 @@ public:
     std::atomic<bool> audioInputStereo { false };
     std::atomic<bool> inputMonitor { false };
 
+    // Live audio / MIDI recording state (message thread allocates before play()).
+    struct RecordedMidiEvent
+    {
+        double beat = 0.0;
+        int note = 60;
+        int velocity = 100;
+        bool isNoteOn = false;
+    };
+    std::atomic<bool> recordActive { false };
+    juce::SpinLock recLock;
+    double recStartBeat = 0.0;
+    juce::AudioBuffer<float> recAudioBuffer;
+    int recAudioSamples = 0;
+    int recAudioMaxSamples = 0;
+    int recAudioChannels = 0;
+    std::vector<RecordedMidiEvent> recMidiEvents;
+
     std::shared_ptr<const ClipList> getClips() const;
     void setClips(ClipList list);
 
@@ -250,6 +267,14 @@ public:
     void play();
     void stop();
     bool isPlaying() const { return playing.load(); }
+    void setRecordArmed(bool armed);
+    bool isRecordArmed() const { return recordArmed.load(); }
+    bool isRecording() const { return recording.load(); }
+    void setLoopEnabled(bool enabled);
+    bool isLoopEnabled() const { return loopEnabled.load(); }
+    void setLoopRange(double startBeat, double endBeat);
+    double getLoopStartBeat() const { return loopStartBeat.load(); }
+    double getLoopEndBeat() const { return loopEndBeat.load(); }
     double getPositionBeats() const { return position.load(); }
     void setPositionBeats(double beats);
     double getTempo() const;                // the tempo in use (the external one while following a clock)
@@ -346,6 +371,13 @@ private:
     std::vector<std::unique_ptr<Lane>> lanes;
 
     std::atomic<bool> playing { false };
+    std::atomic<bool> loopEnabled { false };
+    std::atomic<double> loopStartBeat { 0.0 };
+    std::atomic<double> loopEndBeat { 16.0 };
+    std::atomic<bool> recordArmed { false };
+    std::atomic<bool> recording { false };
+    double recordStartBeat = 0.0;
+    void finalizeRecording(double stopBeat);
     std::atomic<bool> autoRecordOnly { false };
     mutable juce::SpinLock automationLock;
     std::shared_ptr<const AutomationLaneList> automationLanes = std::make_shared<const AutomationLaneList>();

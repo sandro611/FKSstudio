@@ -923,6 +923,20 @@ void PianoRollView::Grid::mouseUp(const juce::MouseEvent& event)
     repaint();
 }
 
+void PianoRollView::Grid::mouseMove(const juce::MouseEvent& event)
+{
+    if (event.x < keyWidth)
+    {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
+
+    bool onRightEdge = false;
+    const int hitId = findNoteAt(event.getPosition(), onRightEdge);
+    setMouseCursor(hitId >= 0 && onRightEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                             : juce::MouseCursor::NormalCursor);
+}
+
 void PianoRollView::Grid::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
     if (!event.mods.isAltDown())

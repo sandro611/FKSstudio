@@ -77,7 +77,7 @@ private:
     int selectedLane = -1;
     int selectedClipId = -1;
 
-    enum class Drag { none, move, resize };
+    enum class Drag { none, move, resize, loopStart, loopEnd };
     Drag drag = Drag::none;
     int dragLane = -1;
     int dragClipId = -1;

@@ -668,6 +668,15 @@ public:
             resized();
         };
 
+        recBtn.setClickingTogglesState(true);
+        recBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffc93b3b));
+        recBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+        recBtn.setTooltip("Arm recording: press PLAY to record audio inputs on audio lanes and MIDI notes on MIDI/VST lanes");
+        recBtn.onClick = [this]
+        {
+            engine.setRecordArmed(recBtn.getToggleState());
+        };
+
         recAutoBtn.setClickingTogglesState(true);
         recAutoBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffc93b3b));
         recAutoBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
@@ -676,6 +685,14 @@ public:
         {
             engine.setAutoRecordOnly(recAutoBtn.getToggleState());
             automationPanel.syncRecordOnlyButton();
+        };
+
+        loopBtn.setClickingTogglesState(true);
+        loopBtn.setTooltip("Toggle loop playback between the two ruler loop markers (double-click loop bar on ruler)");
+        loopBtn.onClick = [this]
+        {
+            engine.setLoopEnabled(loopBtn.getToggleState());
+            arranger.repaint();
         };
 
         playBtn.setClickingTogglesState(true);
@@ -761,7 +778,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recAutoBtn, &posLabel,
+                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &posLabel,
                  &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &themeBox })
             addAndMakeVisible(*c);
 
@@ -887,7 +904,11 @@ public:
         top.removeFromLeft(4);
         playBtn.setBounds(top.removeFromLeft(64));
         top.removeFromLeft(4);
+        recBtn.setBounds(top.removeFromLeft(54));
+        top.removeFromLeft(4);
         recAutoBtn.setBounds(top.removeFromLeft(78));
+        top.removeFromLeft(4);
+        loopBtn.setBounds(top.removeFromLeft(50));
         top.removeFromLeft(8);
         posLabel.setBounds(top.removeFromLeft(74));
         top.removeFromLeft(8);
@@ -961,6 +982,11 @@ public:
             if (engine.isPlaying()) engine.stop(); else engine.play();
             return true;
         }
+        if (key.getKeyCode() == juce::KeyPress::numberPadDecimalPoint || key.getTextCharacter() == '.')
+        {
+            engine.setPositionBeats(0.0);
+            return true;
+        }
         return false;
     }
 
@@ -993,9 +1019,16 @@ private:
         const bool playing = engine.isPlaying();
         playBtn.setToggleState(playing, juce::dontSendNotification);
         playBtn.setButtonText(playing ? "STOP" : "PLAY");
+        const bool isRec = engine.isRecording();
+        const bool isArmed = engine.isRecordArmed();
+        recBtn.setToggleState(isRec || isArmed, juce::dontSendNotification);
+        recBtn.setButtonText(isRec ? "REC*" : "REC");
         const bool recOnly = engine.isAutoRecordOnly();
         if (recAutoBtn.getToggleState() != recOnly)
             recAutoBtn.setToggleState(recOnly, juce::dontSendNotification);
+        const bool loopOn = engine.isLoopEnabled();
+        if (loopBtn.getToggleState() != loopOn)
+            loopBtn.setToggleState(loopOn, juce::dontSendNotification);
         engine.recordAutomationTick();
 
         const double totalBeats = engine.getPositionBeats();
@@ -1249,7 +1282,7 @@ private:
                  &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
-            b->setColour(juce::TextButton::buttonOnColourId, b == &recAutoBtn ? juce::Colour(0xffc93b3b) : accent.darker(0.45f));
+            b->setColour(juce::TextButton::buttonOnColourId, (b == &recAutoBtn || b == &recBtn) ? juce::Colour(0xffc93b3b) : accent.darker(0.45f));
             b->setColour(juce::TextButton::textColourOffId, textColour);
             b->setColour(juce::TextButton::textColourOnId, accent);
         }
@@ -1295,7 +1328,9 @@ private:
     juce::ComboBox scaleBox;
     juce::TextButton rewindBtn   { "|<" };
     juce::TextButton playBtn     { "PLAY" };
+    juce::TextButton recBtn      { "REC" };
     juce::TextButton recAutoBtn  { "REC AUTO" };
+    juce::TextButton loopBtn     { "LOOP" };
     juce::Label posLabel;
     juce::Slider tempoSlider;
     juce::TextButton undoBtn     { "UNDO" };

@@ -83,6 +83,42 @@ void TimelineCanvas::paint(juce::Graphics& g)
     // Ruler.
     g.setColour(panel);
     g.fillRect(clip.getX(), 0, clip.getWidth(), rulerHeight);
+
+    // Loop selection band across ruler and subtle vertical tint over lanes.
+    {
+        const double lStart = engine.getLoopStartBeat();
+        const double lEnd = engine.getLoopEndBeat();
+        const bool lOn = engine.isLoopEnabled();
+        const int lx0 = xForBeat(lStart);
+        const int lx1 = xForBeat(lEnd);
+        if (lx1 > lx0)
+        {
+            const juce::Colour bandCol = lOn ? accent : dimText;
+            g.setColour(bandCol.withAlpha(lOn ? 0.30f : 0.16f));
+            g.fillRect(lx0, 0, lx1 - lx0, rulerHeight - 1);
+            g.setColour(bandCol.withAlpha(lOn ? 0.07f : 0.02f));
+            g.fillRect(lx0, rulerHeight, lx1 - lx0, laneCount * laneHeight);
+
+            g.setColour(bandCol.withAlpha(lOn ? 0.95f : 0.55f));
+            g.fillRect(lx0, 0, 2, rulerHeight);
+            g.fillRect(lx1 - 2, 0, 2, rulerHeight);
+            g.fillRect(lx0, 0, lx1 - lx0, 2);
+
+            // Start / End triangular marker flags.
+            juce::Path startFlag;
+            startFlag.addTriangle(static_cast<float>(lx0), 2.0f,
+                                  static_cast<float>(lx0 + 9), 2.0f,
+                                  static_cast<float>(lx0), 12.0f);
+            g.fillPath(startFlag);
+
+            juce::Path endFlag;
+            endFlag.addTriangle(static_cast<float>(lx1), 2.0f,
+                                  static_cast<float>(lx1 - 9), 2.0f,
+                                  static_cast<float>(lx1), 12.0f);
+            g.fillPath(endFlag);
+        }
+    }
+
     g.setColour(lineColour);
     g.drawHorizontalLine(rulerHeight - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
 
@@ -919,6 +955,33 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
 
     if (event.y < rulerHeight)
     {
+        const int lx0 = xForBeat(engine.getLoopStartBeat());
+        const int lx1 = xForBeat(engine.getLoopEndBeat());
+        if (event.mods.isPopupMenu())
+        {
+            juce::PopupMenu menu;
+            menu.addItem(1, engine.isLoopEnabled() ? "Disable Loop" : "Enable Loop");
+            menu.addItem(2, "Reset Loop (Bars 1-5)");
+            juce::Component::SafePointer<TimelineCanvas> safe(this);
+            menu.showMenuAsync(juce::PopupMenu::Options(), [safe](int res)
+            {
+                if (safe == nullptr) return;
+                if (res == 1) safe->engine.setLoopEnabled(!safe->engine.isLoopEnabled());
+                else if (res == 2) safe->engine.setLoopRange(0.0, 16.0);
+                safe->repaint();
+            });
+            return;
+        }
+        if (std::abs(event.x - lx0) <= 9)
+        {
+            drag = Drag::loopStart;
+            return;
+        }
+        if (std::abs(event.x - lx1) <= 9)
+        {
+            drag = Drag::loopEnd;
+            return;
+        }
         engine.setPositionBeats(std::round(beatAtX(event.x)));
         return;
     }
@@ -1010,6 +1073,23 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
     const auto snap = event.mods.isAltDown() ? 1 : beatsPerBar;
     const auto beat = beatAtX(event.x);
 
+    if (drag == Drag::loopStart)
+    {
+        const double snapped = juce::jmax(0.0, std::round(beat / snap) * snap);
+        const double endB = engine.getLoopEndBeat();
+        engine.setLoopRange(juce::jmin(snapped, endB - 1.0), endB);
+        repaint();
+        return;
+    }
+    if (drag == Drag::loopEnd)
+    {
+        const double snapped = juce::jlimit(1.0, static_cast<double>(timelineBeats), std::round(beat / snap) * snap);
+        const double startB = engine.getLoopStartBeat();
+        engine.setLoopRange(startB, juce::jmax(snapped, startB + 1.0));
+        repaint();
+        return;
+    }
+
     modifyClips(dragLane, [&](ClipList& list)
     {
         auto it = std::find_if(list.begin(), list.end(), [this](const Clip& c) { return c.id == dragClipId; });
@@ -1040,6 +1120,15 @@ void TimelineCanvas::mouseUp(const juce::MouseEvent&)
 
 void TimelineCanvas::mouseMove(const juce::MouseEvent& event)
 {
+    if (event.y < rulerHeight)
+    {
+        const int lx0 = xForBeat(engine.getLoopStartBeat());
+        const int lx1 = xForBeat(engine.getLoopEndBeat());
+        const bool onMarker = std::abs(event.x - lx0) <= 9 || std::abs(event.x - lx1) <= 9;
+        setMouseCursor(onMarker ? juce::MouseCursor::LeftRightResizeCursor
+                                : juce::MouseCursor::NormalCursor);
+        return;
+    }
     const auto hit = hitTest(event.getPosition());
     setMouseCursor(hit.clipId >= 0 && hit.onRightEdge ? juce::MouseCursor::LeftRightResizeCursor
                                                       : juce::MouseCursor::NormalCursor);
@@ -1047,8 +1136,19 @@ void TimelineCanvas::mouseMove(const juce::MouseEvent& event)
 
 void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
 {
-    if (!event.mods.isLeftButtonDown() || event.y < rulerHeight)
+    if (!event.mods.isLeftButtonDown())
         return;
+    if (event.y < rulerHeight)
+    {
+        const int lx0 = xForBeat(engine.getLoopStartBeat());
+        const int lx1 = xForBeat(engine.getLoopEndBeat());
+        if (event.x >= lx0 && event.x <= lx1)
+        {
+            engine.setLoopEnabled(!engine.isLoopEnabled());
+            repaint();
+        }
+        return;
+    }
 
     const auto hit = hitTest(event.getPosition());
     if (hit.lane < 0)

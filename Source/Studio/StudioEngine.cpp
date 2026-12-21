@@ -715,6 +715,29 @@ bool StudioEngine::redo()
 
 //  ---- Transport --------------------------------------------------------------------------------
 
+void StudioEngine::setLoopEnabled(bool enabled)
+{
+    loopEnabled.store(enabled);
+    dirty.store(true);
+}
+
+void StudioEngine::setLoopRange(double startBeat, double endBeat)
+{
+    const double maxB = static_cast<double>(timelineBeats);
+    startBeat = juce::jlimit(0.0, maxB - 1.0, startBeat);
+    endBeat = juce::jlimit(startBeat + 1.0, maxB, endBeat);
+    loopStartBeat.store(startBeat);
+    loopEndBeat.store(endBeat);
+    dirty.store(true);
+}
+
+void StudioEngine::setRecordArmed(bool armed)
+{
+    recordArmed.store(armed);
+    if (!armed && !playing.load())
+        recording.store(false);
+}
+
 void StudioEngine::play()
 {
     if (playing.load())
@@ -729,6 +752,37 @@ void StudioEngine::play()
                 (lane->type == LaneType::tracker && lane->processor == nullptr) ||
                 lane->buffer.getNumChannels() < 2 || lane->buffer.getNumSamples() < maxChunk)
                 return;
+
+        if (recordArmed.load())
+        {
+            recordStartBeat = position.load();
+            const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
+            const int maxRecSamples = static_cast<int>(sr * 120.0); // up to 2 min continuous take per lane
+            for (auto& lane : lanes)
+            {
+                const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
+                lane->recStartBeat = recordStartBeat;
+                lane->recAudioSamples = 0;
+                lane->recMidiEvents.clear();
+                if (lane->type == LaneType::audio && lane->audioInputChannel.load() >= 0)
+                {
+                    lane->recAudioChannels = lane->audioInputStereo.load() ? 2 : 1;
+                    lane->recAudioBuffer.setSize(lane->recAudioChannels, maxRecSamples, false, true, false);
+                    lane->recAudioMaxSamples = lane->recAudioBuffer.getNumSamples();
+                    lane->recordActive.store(true);
+                }
+                else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+                {
+                    lane->recMidiEvents.reserve(8192);
+                    lane->recordActive.store(true);
+                }
+                else
+                {
+                    lane->recordActive.store(false);
+                }
+            }
+            recording.store(true);
+        }
     }
     if (!followingClock.load())
         pendingMidiTransport.store(position.load() < 1.0e-6 ? 1 : 2);
@@ -741,7 +795,177 @@ void StudioEngine::stop()
         return;
     if (!followingClock.load())
         pendingMidiTransport.store(3);
+    const double stopBeat = position.load();
     playing.store(false);
+    if (recording.load())
+    {
+        recording.store(false);
+        recordArmed.store(false);
+        finalizeRecording(stopBeat);
+    }
+}
+
+void StudioEngine::finalizeRecording(double stopBeat)
+{
+    bool anyRecorded = false;
+    bool pushedUndo = false;
+    const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
+
+    auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                             .getChildFile("FKStrackerStudio")
+                             .getChildFile("Recordings");
+
+    const int numLanes = getNumLanes();
+    for (int i = 0; i < numLanes; ++i)
+    {
+        Lane* lane = getLane(i);
+        if (lane == nullptr)
+            continue;
+
+        lane->recordActive.store(false);
+
+        if (lane->type == LaneType::audio)
+        {
+            juce::AudioBuffer<float> captured;
+            double startB = 0.0;
+            {
+                const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
+                const int nSamp = lane->recAudioSamples;
+                if (nSamp > 0 && lane->recAudioChannels > 0)
+                {
+                    captured.setSize(lane->recAudioChannels, nSamp);
+                    for (int c = 0; c < lane->recAudioChannels; ++c)
+                        captured.copyFrom(c, 0, lane->recAudioBuffer, c, 0, nSamp);
+                    startB = lane->recStartBeat;
+                }
+                lane->recAudioSamples = 0;
+                lane->recAudioMaxSamples = 0;
+                lane->recAudioBuffer.setSize(0, 0);
+            }
+
+            if (captured.getNumSamples() > 0)
+            {
+                if (!pushedUndo)
+                {
+                    pushUndoSnapshot();
+                    pushedUndo = true;
+                }
+                recordingsDir.createDirectory();
+                const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+                juce::File wavFile = recordingsDir.getChildFile(
+                    "rec_lane" + juce::String(i + 1) + "_" + stamp + ".wav");
+                int suffix = 1;
+                while (wavFile.existsAsFile())
+                {
+                    wavFile = recordingsDir.getChildFile(
+                        "rec_lane" + juce::String(i + 1) + "_" + stamp + "_" + juce::String(suffix++) + ".wav");
+                }
+
+                juce::WavAudioFormat wav;
+                if (auto outStream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream()))
+                {
+                    if (auto writer = std::unique_ptr<juce::AudioFormatWriter>(
+                            wav.createWriterFor(outStream.get(), sr, static_cast<unsigned int>(captured.getNumChannels()), 24, {}, 0)))
+                    {
+                        outStream.release();
+                        writer->writeFromAudioSampleBuffer(captured, 0, captured.getNumSamples());
+                        writer.reset();
+                        const int startBeatInt = juce::jmax(0, static_cast<int>(std::floor(startB)));
+                        if (loadAudioClip(i, startBeatInt, wavFile))
+                            anyRecorded = true;
+                    }
+                }
+            }
+        }
+        else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+        {
+            std::vector<Lane::RecordedMidiEvent> events;
+            double startB = 0.0;
+            {
+                const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
+                events.swap(lane->recMidiEvents);
+                startB = lane->recStartBeat;
+            }
+
+            if (!events.empty())
+            {
+                if (!pushedUndo)
+                {
+                    pushUndoSnapshot();
+                    pushedUndo = true;
+                }
+
+                const int clipStartBeat = juce::jmax(0, static_cast<int>(std::floor(startB)));
+                const double endB = juce::jmax(static_cast<double>(clipStartBeat + 1), stopBeat);
+                Clip newClip;
+                newClip.id = lane->nextClipId++;
+                newClip.startBeat = clipStartBeat;
+                newClip.lengthBeats = juce::jmax(1, static_cast<int>(std::ceil(endB - static_cast<double>(clipStartBeat))));
+
+                struct ActiveNote { double startRel; int vel; };
+                std::array<std::vector<ActiveNote>, 128> active;
+                int nextNoteId = 1;
+
+                for (const auto& ev : events)
+                {
+                    const int noteNum = juce::jlimit(0, 127, ev.note);
+                    const double relBeat = juce::jmax(0.0, ev.beat - static_cast<double>(clipStartBeat));
+                    if (ev.isNoteOn)
+                    {
+                        active[static_cast<size_t>(noteNum)].push_back({ relBeat, juce::jlimit(1, 127, ev.velocity) });
+                    }
+                    else
+                    {
+                        auto& stack = active[static_cast<size_t>(noteNum)];
+                        if (!stack.empty())
+                        {
+                            const auto on = stack.back();
+                            stack.pop_back();
+                            MidiNote mn;
+                            mn.id = nextNoteId++;
+                            mn.note = noteNum;
+                            mn.velocity = on.vel;
+                            mn.startBeat = on.startRel;
+                            mn.lengthBeats = juce::jmax(0.0625, relBeat - on.startRel);
+                            newClip.midiNotes.push_back(mn);
+                        }
+                    }
+                }
+
+                // Close any still-held notes at stopBeat
+                const double endRel = juce::jmax(0.0625, endB - static_cast<double>(clipStartBeat));
+                for (int noteNum = 0; noteNum < 128; ++noteNum)
+                {
+                    for (const auto& on : active[static_cast<size_t>(noteNum)])
+                    {
+                        MidiNote mn;
+                        mn.id = nextNoteId++;
+                        mn.note = noteNum;
+                        mn.velocity = on.vel;
+                        mn.startBeat = on.startRel;
+                        mn.lengthBeats = juce::jmax(0.0625, endRel - on.startRel);
+                        newClip.midiNotes.push_back(mn);
+                    }
+                }
+                newClip.nextNoteId = nextNoteId;
+
+                if (!newClip.midiNotes.empty())
+                {
+                    ClipList list = *lane->getClips();
+                    list.push_back(std::move(newClip));
+                    lane->setClips(std::move(list));
+                    anyRecorded = true;
+                }
+            }
+        }
+    }
+
+    if (anyRecorded)
+    {
+        dirty.store(true);
+        if (onLanesChanged)
+            onLanesChanged();
+    }
 }
 
 void StudioEngine::setPositionBeats(double beats)
@@ -952,7 +1176,16 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
         const auto count = juce::jmin(maxChunk, numSamples - done);
         renderChunk(out, numOut, done, count, beat, bpm, isPlaying);
         if (isPlaying)
+        {
             beat += beatsPerSample * count;
+            if (loopEnabled.load())
+            {
+                const double ls = loopStartBeat.load();
+                const double le = loopEndBeat.load();
+                if (le > ls + 0.25 && beat >= le)
+                    beat = ls + std::fmod(beat - ls, le - ls);
+            }
+        }
         done += count;
     }
 
@@ -1125,18 +1358,31 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
 
-            if (lane->inputMonitor.load() && liveInputData != nullptr && liveInputChannels > 0)
+            if (liveInputData != nullptr && liveInputChannels > 0)
             {
                 const int inCh = lane->audioInputChannel.load();
                 const bool stereo = lane->audioInputStereo.load();
                 if (inCh >= 0 && inCh < liveInputChannels && liveInputData[inCh] != nullptr)
                 {
-                    part.addFrom(0, 0, liveInputData[inCh] + offset, count, 1.0f);
-                    if (channels > 1)
+                    const int rCh = (stereo && inCh + 1 < liveInputChannels && liveInputData[inCh + 1] != nullptr)
+                                      ? (inCh + 1) : inCh;
+                    if (lane->inputMonitor.load())
                     {
-                        const int rCh = (stereo && inCh + 1 < liveInputChannels && liveInputData[inCh + 1] != nullptr)
-                                          ? (inCh + 1) : inCh;
-                        part.addFrom(1, 0, liveInputData[rCh] + offset, count, 1.0f);
+                        part.addFrom(0, 0, liveInputData[inCh] + offset, count, 1.0f);
+                        if (channels > 1)
+                            part.addFrom(1, 0, liveInputData[rCh] + offset, count, 1.0f);
+                    }
+                    if (isPlaying && lane->recordActive.load())
+                    {
+                        const juce::SpinLock::ScopedTryLockType recScoped(lane->recLock);
+                        if (recScoped.isLocked() && lane->recAudioSamples < lane->recAudioMaxSamples)
+                        {
+                            const int copyN = juce::jmin(count, lane->recAudioMaxSamples - lane->recAudioSamples);
+                            lane->recAudioBuffer.copyFrom(0, lane->recAudioSamples, liveInputData[inCh] + offset, copyN);
+                            if (lane->recAudioChannels > 1)
+                                lane->recAudioBuffer.copyFrom(1, lane->recAudioSamples, liveInputData[rCh] + offset, copyN);
+                            lane->recAudioSamples += copyN;
+                        }
                     }
                 }
             }
@@ -1235,6 +1481,22 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 const juce::SpinLock::ScopedTryLockType midiScoped(lane->midiInLock);
                 if (midiScoped.isLocked() && !lane->liveMidiIn.isEmpty())
                 {
+                    if (isPlaying && lane->recordActive.load())
+                    {
+                        const juce::SpinLock::ScopedTryLockType recScoped(lane->recLock);
+                        if (recScoped.isLocked())
+                        {
+                            for (const auto meta : lane->liveMidiIn)
+                            {
+                                const auto msg = meta.getMessage();
+                                const double evtBeat = startBeat + beatsPerSample * static_cast<double>(meta.samplePosition);
+                                if (msg.isNoteOn() && msg.getVelocity() > 0)
+                                    lane->recMidiEvents.push_back({ evtBeat, msg.getNoteNumber(), msg.getVelocity(), true });
+                                else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+                                    lane->recMidiEvents.push_back({ evtBeat, msg.getNoteNumber(), 0, false });
+                            }
+                        }
+                    }
                     lane->midi.addEvents(lane->liveMidiIn, 0, count, 0);
                     if (lane->midiOut != nullptr && !sameDevice)
                         lane->outgoingMidi.addEvents(lane->liveMidiIn, 0, count, 0);
@@ -1387,6 +1649,9 @@ bool StudioEngine::saveProject(const juce::File& file)
     root.setAttribute("version", 1);
     root.setAttribute("tempo", tempo.load());
     root.setAttribute("masterGain", masterGain.load());
+    root.setAttribute("loopEnabled", loopEnabled.load());
+    root.setAttribute("loopStart", loopStartBeat.load());
+    root.setAttribute("loopEnd", loopEndBeat.load());
 
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -1516,6 +1781,8 @@ bool StudioEngine::loadProject(const juce::File& file)
 
     setTempo(xml->getDoubleAttribute("tempo", 120.0));
     setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", 1.0)));
+    setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));
+    setLoopRange(xml->getDoubleAttribute("loopStart", 0.0), xml->getDoubleAttribute("loopEnd", 16.0));
     setPositionBeats(0.0);
 
     for (auto* element : xml->getChildWithTagNameIterator("LANE"))
