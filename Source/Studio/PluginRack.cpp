@@ -53,14 +53,14 @@ void configurePluginBuses(juce::AudioPluginInstance& instance, bool isInstrument
 
     // Try a clean stereo main bus layout if supported by the plugin.
     juce::AudioProcessor::BusesLayout layout = instance.getBusesLayout();
-    if (layout.outputBuses.size() > 0 && instance.isBusesLayoutSupported(layout))
+    if (layout.outputBuses.size() > 0 && instance.checkBusesLayoutSupported(layout))
     {
         if (layout.getMainOutputChannelSet().isDisabled())
         {
             layout.getMainOutputChannelSet() = juce::AudioChannelSet::stereo();
             if (isInstrument && layout.inputBuses.size() > 0)
                 layout.getMainInputChannelSet() = juce::AudioChannelSet::disabled();
-            if (instance.isBusesLayoutSupported(layout))
+            if (instance.checkBusesLayoutSupported(layout))
                 instance.setBusesLayout(layout);
         }
     }
@@ -70,7 +70,7 @@ void configurePluginBuses(juce::AudioPluginInstance& instance, bool isInstrument
         if (!isInstrument)
             stereoLayout.inputBuses.add(juce::AudioChannelSet::stereo());
         stereoLayout.outputBuses.add(juce::AudioChannelSet::stereo());
-        if (instance.isBusesLayoutSupported(stereoLayout))
+        if (instance.checkBusesLayoutSupported(stereoLayout))
             instance.setBusesLayout(stereoLayout);
     }
 }
