@@ -1157,7 +1157,9 @@ public:
     {
         return settings.monoActive() || settings.panActive() || panGainL != 1.0f || panGainR != 1.0f
                || settings.hpfActive() || settings.lpfActive() || settings.eqActive()
-               || settings.compActive() || settings.satActive() || settings.echoActive() || settings.reverbActive();
+               || settings.compActive() || settings.satActive() || settings.echoActive() || settings.reverbActive()
+               || settings.widthActive() || settings.delayActive() || settings.phaserActive()
+               || settings.chorusActive() || settings.flangerActive();
     }
 
     void process(float* left, float* right, int count)

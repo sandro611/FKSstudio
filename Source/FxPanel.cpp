@@ -521,6 +521,63 @@ FxPanel::FxPanel(FrankensteinAudioProcessor& processorToUse) : processor(process
     setupModToggle(chorusOnBtn,  [](fx::TrackFxSettings& s, bool v){ s.chorus.on = v; },  "Toggle stereo Chorus");
     setupModToggle(flangerOnBtn, [](fx::TrackFxSettings& s, bool v){ s.flanger.on = v; }, "Toggle stereo Flanger");
 
+    modSelectBox.addItem("DELAY", 1);
+    modSelectBox.addItem("PHASER", 2);
+    modSelectBox.addItem("CHORUS", 3);
+    modSelectBox.addItem("FLANGER", 4);
+    modSelectBox.setSelectedId(1, juce::dontSendNotification);
+    modSelectBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    modSelectBox.setColour(juce::ComboBox::textColourId, textColour);
+    modSelectBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    modSelectBox.onChange = [this] { refreshModControls(); };
+    addAndMakeVisible(modSelectBox);
+
+    auto setupModParam = [this](juce::Label& lbl, WheelSlider& sl, int paramIdx)
+    {
+        styleFxLabel(lbl);
+        styleFxSlider(sl);
+        sl.onValueChange = [this, paramIdx, &sl]
+        {
+            if (updating) return;
+            const float v = static_cast<float>(sl.getValue());
+            const int mode = modSelectBox.getSelectedId();
+            if (mode == 1)
+            {
+                if (paramIdx == 1) current.delay.timeMs = v;
+                else if (paramIdx == 2) current.delay.feedback = v;
+                else if (paramIdx == 3) current.delay.mix = v;
+            }
+            else if (mode == 2)
+            {
+                if (paramIdx == 1) current.phaser.rateHz = v;
+                else if (paramIdx == 2) current.phaser.depth = v;
+                else if (paramIdx == 3) current.phaser.feedback = v;
+                else if (paramIdx == 4) current.phaser.mix = v;
+            }
+            else if (mode == 3)
+            {
+                if (paramIdx == 1) current.chorus.rateHz = v;
+                else if (paramIdx == 2) current.chorus.depth = v;
+                else if (paramIdx == 3) current.chorus.mix = v;
+            }
+            else if (mode == 4)
+            {
+                if (paramIdx == 1) current.flanger.rateHz = v;
+                else if (paramIdx == 2) current.flanger.depth = v;
+                else if (paramIdx == 3) current.flanger.feedback = v;
+                else if (paramIdx == 4) current.flanger.mix = v;
+            }
+            commit(false);
+        };
+        addAndMakeVisible(lbl);
+        addAndMakeVisible(sl);
+    };
+    setupModParam(modP1Label, modP1Slider, 1);
+    setupModParam(modP2Label, modP2Slider, 2);
+    setupModParam(modP3Label, modP3Slider, 3);
+    setupModParam(modP4Label, modP4Slider, 4);
+    refreshModControls();
+
     styleFxButton(soloButton, true);
     soloButton.setTooltip("Solo this track (the same solo switch as in the main window)");
     addAndMakeVisible(soloButton);
@@ -761,6 +818,7 @@ void FxPanel::refreshControls()
     phaserOnBtn.setToggleState(current.phaser.on, juce::dontSendNotification);
     chorusOnBtn.setToggleState(current.chorus.on, juce::dontSendNotification);
     flangerOnBtn.setToggleState(current.flanger.on, juce::dontSendNotification);
+    refreshModControls();
     satOnButton.setToggleState(current.sat.on, juce::dontSendNotification);
     echoOnButton.setToggleState(current.echo.on, juce::dontSendNotification);
     reverbOnButton.setToggleState(current.reverb.on, juce::dontSendNotification);
@@ -845,6 +903,57 @@ void FxPanel::paint(juce::Graphics& g)
     }
 }
 
+void FxPanel::refreshModControls()
+{
+    updating = true;
+    const int mode = modSelectBox.getSelectedId();
+    if (mode == 1) // DELAY
+    {
+        modP1Label.setText("TIME MS", juce::dontSendNotification);
+        modP1Slider.setRange(1.0, 2000.0, 1.0); modP1Slider.setValue(current.delay.timeMs, juce::dontSendNotification);
+        modP2Label.setText("FEEDBACK", juce::dontSendNotification);
+        modP2Slider.setRange(0.0, 95.0, 1.0); modP2Slider.setValue(current.delay.feedback, juce::dontSendNotification);
+        modP3Label.setText("MIX %", juce::dontSendNotification);
+        modP3Slider.setRange(0.0, 100.0, 1.0); modP3Slider.setValue(current.delay.mix, juce::dontSendNotification);
+        modP4Label.setVisible(false); modP4Slider.setVisible(false);
+    }
+    else if (mode == 2) // PHASER
+    {
+        modP1Label.setText("RATE HZ", juce::dontSendNotification);
+        modP1Slider.setRange(0.05, 10.0, 0.05); modP1Slider.setValue(current.phaser.rateHz, juce::dontSendNotification);
+        modP2Label.setText("DEPTH %", juce::dontSendNotification);
+        modP2Slider.setRange(0.0, 100.0, 1.0); modP2Slider.setValue(current.phaser.depth, juce::dontSendNotification);
+        modP3Label.setText("FEEDBACK", juce::dontSendNotification);
+        modP3Slider.setRange(0.0, 90.0, 1.0); modP3Slider.setValue(current.phaser.feedback, juce::dontSendNotification);
+        modP4Label.setText("MIX %", juce::dontSendNotification);
+        modP4Slider.setRange(0.0, 100.0, 1.0); modP4Slider.setValue(current.phaser.mix, juce::dontSendNotification);
+        modP4Label.setVisible(true); modP4Slider.setVisible(true);
+    }
+    else if (mode == 3) // CHORUS
+    {
+        modP1Label.setText("RATE HZ", juce::dontSendNotification);
+        modP1Slider.setRange(0.05, 8.0, 0.05); modP1Slider.setValue(current.chorus.rateHz, juce::dontSendNotification);
+        modP2Label.setText("DEPTH %", juce::dontSendNotification);
+        modP2Slider.setRange(0.0, 100.0, 1.0); modP2Slider.setValue(current.chorus.depth, juce::dontSendNotification);
+        modP3Label.setText("MIX %", juce::dontSendNotification);
+        modP3Slider.setRange(0.0, 100.0, 1.0); modP3Slider.setValue(current.chorus.mix, juce::dontSendNotification);
+        modP4Label.setVisible(false); modP4Slider.setVisible(false);
+    }
+    else // FLANGER
+    {
+        modP1Label.setText("RATE HZ", juce::dontSendNotification);
+        modP1Slider.setRange(0.05, 8.0, 0.05); modP1Slider.setValue(current.flanger.rateHz, juce::dontSendNotification);
+        modP2Label.setText("DEPTH %", juce::dontSendNotification);
+        modP2Slider.setRange(0.0, 100.0, 1.0); modP2Slider.setValue(current.flanger.depth, juce::dontSendNotification);
+        modP3Label.setText("FEEDBACK", juce::dontSendNotification);
+        modP3Slider.setRange(0.0, 90.0, 1.0); modP3Slider.setValue(current.flanger.feedback, juce::dontSendNotification);
+        modP4Label.setText("MIX %", juce::dontSendNotification);
+        modP4Slider.setRange(0.0, 100.0, 1.0); modP4Slider.setValue(current.flanger.mix, juce::dontSendNotification);
+        modP4Label.setVisible(true); modP4Slider.setVisible(true);
+    }
+    updating = false;
+}
+
 void FxPanel::resized()
 {
     const int w = getWidth(), h = getHeight();
@@ -870,7 +979,13 @@ void FxPanel::resized()
     delayOnBtn.setBounds(ux, 46, 58, 20); ux += 60;
     phaserOnBtn.setBounds(ux, 46, 64, 20); ux += 66;
     chorusOnBtn.setBounds(ux, 46, 66, 20); ux += 68;
-    flangerOnBtn.setBounds(ux, 46, 70, 20);
+    flangerOnBtn.setBounds(ux, 46, 70, 20); ux += 76;
+    modSelectBox.setBounds(ux, 46, 86, 20); ux += 92;
+    const int mw = 74;
+    modP1Label.setBounds(ux, 36, mw, 12); modP1Slider.setBounds(ux, 49, mw, 16); ux += mw + 6;
+    modP2Label.setBounds(ux, 36, mw, 12); modP2Slider.setBounds(ux, 49, mw, 16); ux += mw + 6;
+    modP3Label.setBounds(ux, 36, mw, 12); modP3Slider.setBounds(ux, 49, mw, 16); ux += mw + 6;
+    modP4Label.setBounds(ux, 36, mw, 12); modP4Slider.setBounds(ux, 49, mw, 16);
     outputStatusLabel.setBounds(ux, 44, juce::jmax(90, w - ux - margin), 25);
     const int y = 80;
     const int leftW = juce::jmax(160, w * 44 / 100);

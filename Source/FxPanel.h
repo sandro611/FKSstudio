@@ -110,6 +110,10 @@ private:
     juce::ToggleButton phaserOnBtn  { "PHASER" };
     juce::ToggleButton chorusOnBtn  { "CHORUS" };
     juce::ToggleButton flangerOnBtn { "FLANGER" };
+    juce::ComboBox modSelectBox;
+    juce::Label modP1Label, modP2Label, modP3Label, modP4Label;
+    WheelSlider modP1Slider, modP2Slider, modP3Slider, modP4Slider;
+    void refreshModControls();
     static juce::String panText(float pan);
     void syncSoloButton();
     juce::TextButton resetEffectsButton { "RESET EFFECTS" };
