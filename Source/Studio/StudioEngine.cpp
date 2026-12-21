@@ -1062,12 +1062,20 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
                     for (const auto& mn : clip.midiNotes)
                     {
+                        if (mn.muted)
+                            continue;
                         const double noteOn = clipStart + mn.startBeat;
                         const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
                         if (noteOn >= startBeat - 1.0e-9 && noteOn < endBeat - 1.0e-9 && noteOn < clipEnd)
                         {
                             const int evtOffset = juce::jlimit(0, count - 1,
                                 static_cast<int>(std::round((noteOn - startBeat) / beatsPerSample)));
+                            if (mn.pitchBend != 0)
+                                lane->midi.addEvent(juce::MidiMessage::pitchWheel(1,
+                                    juce::jlimit(0, 16383, 8192 + mn.pitchBend)), evtOffset);
+                            if (mn.modulation > 0)
+                                lane->midi.addEvent(juce::MidiMessage::controllerEvent(1, 1,
+                                    juce::jlimit(0, 127, mn.modulation)), evtOffset);
                             lane->midi.addEvent(juce::MidiMessage::noteOn(1,
                                 juce::jlimit(0, 127, mn.note),
                                 static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), evtOffset);
@@ -1079,6 +1087,8 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                 static_cast<int>(std::round((clampedOff - startBeat) / beatsPerSample)));
                             lane->midi.addEvent(juce::MidiMessage::noteOff(1,
                                 juce::jlimit(0, 127, mn.note)), evtOffset);
+                            if (mn.pitchBend != 0)
+                                lane->midi.addEvent(juce::MidiMessage::pitchWheel(1, 8192), evtOffset);
                         }
                     }
                 }
@@ -1267,6 +1277,9 @@ bool StudioEngine::saveProject(const juce::File& file) const
                     n->setAttribute("v", mn.velocity);
                     n->setAttribute("s", mn.startBeat);
                     n->setAttribute("l", mn.lengthBeats);
+                if (mn.muted) n->setAttribute("m", 1);
+                if (mn.pitchBend != 0) n->setAttribute("pb", mn.pitchBend);
+                if (mn.modulation > 0) n->setAttribute("mod", mn.modulation);
                 }
             }
 
@@ -1383,6 +1396,9 @@ bool StudioEngine::loadProject(const juce::File& file)
                 mn.velocity = juce::jlimit(1, 127, n->getIntAttribute("v", 100));
                 mn.startBeat = juce::jmax(0.0, n->getDoubleAttribute("s", 0.0));
                 mn.lengthBeats = juce::jmax(0.03125, n->getDoubleAttribute("l", 0.5));
+                mn.muted = n->getIntAttribute("m", 0) != 0;
+                mn.pitchBend = juce::jlimit(-8192, 8191, n->getIntAttribute("pb", 0));
+                mn.modulation = juce::jlimit(0, 127, n->getIntAttribute("mod", 0));
                 clip.midiNotes.push_back(mn);
             }
             list.push_back(clip);

@@ -46,10 +46,15 @@ private:
         void copySelectedNote();
         void pasteNoteAt(double beat);
         void splitNote(int noteId, double splitBeat);
+        void joinSelectedNote();
+        void toggleMuteSelectedNote();
+        void quantizeNotes();
+        void generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01);
         void resizeSelectedNoteBy(double deltaBeats, double factor = 1.0);
         void showNoteMenu(int noteId, double clickBeat);
 
         int selectedNoteId = -1;
+        bool brushMode = false;
         double snapBeats = 0.25;      // 1/16 note default
         double defaultLength = 0.5;   // 1/8 note default
         int defaultVelocity = 100;
@@ -80,10 +85,12 @@ private:
         int dragGrabNoteOffset = 0;
         bool hasClipboardNote = false;
         MidiNote clipboardNote {};
+        int lastBrushCellKey = -1;
     };
 
     void timerCallback() override;
     void refreshHeader();
+    void syncExpressionFromSelected();
     const Clip* findClipCopy(Clip& outClip) const;
     void modifyTargetClip(const std::function<void(Clip&)>& fn);
 
@@ -114,6 +121,28 @@ private:
     juce::TextButton cutBtn { "CUT" };
     juce::TextButton clearBtn { "CLEAR" };
     juce::TextButton closeBtn { "X" };
+
+    // Right-hand side panel (fills space beside the grid)
+    juce::Label sideToolsLabel;
+    juce::TextButton drawToolBtn { "DRAW" };
+    juce::TextButton brushToolBtn { "BRUSH" };
+    juce::TextButton joinBtn { "JOIN" };
+    juce::TextButton muteBtn { "MUTE" };
+    juce::TextButton quantBtn { "QUANT" };
+
+    juce::Label sideExprLabel;
+    juce::Label bendLabel;
+    juce::Slider bendSlider;
+    juce::Label modLabel;
+    juce::Slider modSlider;
+
+    juce::Label sideRandLabel;
+    juce::ComboBox scaleBox;
+    juce::ComboBox rootBox;
+    juce::ComboBox octBox;
+    juce::Label densityLabel;
+    juce::Slider densitySlider;
+    juce::TextButton genRandomBtn { "GEN RANDOM" };
 
     juce::Viewport viewport;
     Grid grid;

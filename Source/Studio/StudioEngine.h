@@ -74,6 +74,9 @@ struct MidiNote
     int velocity = 100;     // 1..127
     double startBeat = 0.0; // relative to clip start
     double lengthBeats = 0.5;
+    bool muted = false;     // mute note without deleting it
+    int pitchBend = 0;      // -8192..8191 per-note pitch wheel
+    int modulation = 0;     // 0..127 per-note CC1 modulation
 };
 
 //  A clip placed on a lane: pattern number 0..15 (tracker), audio file region (audio), or MIDI clip.
