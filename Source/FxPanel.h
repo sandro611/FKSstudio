@@ -77,7 +77,7 @@ private:
 
     int page = 0;
     juce::TextButton eqPageButton { "EQ + COMPRESSOR" };
-    juce::TextButton fxPageButton { "SATURATION, ECHO, REVERB" };
+    juce::TextButton fxPageButton { "EFFECTS (6)" };
     juce::TextButton ownOutputButton { "OWN OUTPUT" };
     juce::TextButton monoButton { "STEREO" };
     juce::TextButton soloButton { "SOLO" };
@@ -121,7 +121,14 @@ private:
     static constexpr int effectParams = 5;
     std::array<WheelSlider, effectParams> satSliders, echoSliders, reverbSliders;
     std::array<juce::Label, effectParams> satLabels, echoLabels, reverbLabels;
+    juce::TextButton delayOnButton { "DELAY ON" };
+    juce::TextButton chorusOnButton { "CHORUS ON" };
+    juce::TextButton phaserOnButton { "PHASER ON" };
+    static constexpr int modEffectParams = 4;
+    std::array<WheelSlider, modEffectParams> delaySliders, chorusSliders, phaserSliders;
+    std::array<juce::Label, modEffectParams> delayLabels, chorusLabels, phaserLabels;
     std::array<juce::Rectangle<int>, 3> effectHeaders;
+    std::array<juce::Rectangle<int>, 3> modEffectHeaders;
     juce::Rectangle<int> orderNoteArea;
     std::vector<juce::Component*> pageOne, pageTwo;
 

@@ -40,6 +40,27 @@ const FxPanel::ParamSpec kReverbParams[5] = {
     { "MIX", 0.0, 100.0, 1.0, 25.0, 0.0, " %" }
 };
 
+const FxPanel::ParamSpec kDelayParams[4] = {
+    { "TIME", 10.0, 2000.0, 1.0, 250.0, 300.0, " ms" },
+    { "FEEDBACK", 0.0, 92.0, 1.0, 35.0, 0.0, " %" },
+    { "STEREO SPREAD", 0.0, 100.0, 1.0, 35.0, 0.0, " %" },
+    { "MIX", 0.0, 100.0, 1.0, 30.0, 0.0, " %" }
+};
+
+const FxPanel::ParamSpec kChorusParams[4] = {
+    { "RATE", 0.05, 5.0, 0.01, 0.8, 0.8, " Hz" },
+    { "DEPTH", 0.0, 100.0, 1.0, 50.0, 0.0, " %" },
+    { "DELAY", 2.0, 30.0, 0.1, 12.0, 10.0, " ms" },
+    { "MIX", 0.0, 100.0, 1.0, 35.0, 0.0, " %" }
+};
+
+const FxPanel::ParamSpec kPhaserParams[4] = {
+    { "RATE", 0.05, 5.0, 0.01, 0.5, 0.6, " Hz" },
+    { "DEPTH", 0.0, 100.0, 1.0, 70.0, 0.0, " %" },
+    { "FEEDBACK", -90.0, 90.0, 1.0, 45.0, 0.0, " %" },
+    { "MIX", 0.0, 100.0, 1.0, 40.0, 0.0, " %" }
+};
+
 juce::String formatFreq(double f)
 {
     if (f >= 1000.0)
@@ -590,6 +611,57 @@ FxPanel::FxPanel(FrankensteinAudioProcessor& processorToUse) : processor(process
         switch (i) { case 0: r.size = v; break; case 1: r.damping = v; break; case 2: r.preDelay = v; break; case 3: r.width = v; break; default: r.mix = v; break; }
     });
 
+    for (auto* button : { &delayOnButton, &chorusOnButton, &phaserOnButton })
+    {
+        styleFxButton(*button, true);
+        addAndMakeVisible(*button);
+    }
+    delayOnButton.setTooltip("Stereo digital delay with left/right time spread. After the reverb");
+    chorusOnButton.setTooltip("Stereo modulated chorus for width and movement");
+    phaserOnButton.setTooltip("4-stage stereo all-pass phaser with feedback");
+    delayOnButton.onClick = [this] { if (!updating) { current.delay.on = delayOnButton.getToggleState(); commit(false); } };
+    chorusOnButton.onClick = [this] { if (!updating) { current.chorus.on = chorusOnButton.getToggleState(); commit(false); } };
+    phaserOnButton.onClick = [this] { if (!updating) { current.phaser.on = phaserOnButton.getToggleState(); commit(false); } };
+
+    const auto setUpMod = [this](auto& sliders, auto& labels, const ParamSpec* specs, auto onChange)
+    {
+        for (size_t i = 0; i < modEffectParams; ++i)
+        {
+            auto& slider = sliders[i];
+            slider.setRange(specs[i].minimum, specs[i].maximum, specs[i].step);
+            if (specs[i].skewMidPoint > specs[i].minimum && specs[i].skewMidPoint < specs[i].maximum)
+                slider.setSkewFactorFromMidPoint(specs[i].skewMidPoint);
+            slider.setDoubleClickReturnValue(true, specs[i].defaultValue);
+            styleFxSlider(slider);
+            addAndMakeVisible(slider);
+            styleFxLabel(labels[i]);
+            addAndMakeVisible(labels[i]);
+            slider.onValueChange = [this, i, onChange, &sliders]
+            {
+                if (updating)
+                    return;
+                onChange(i, static_cast<float>(sliders[i].getValue()));
+                commit(false);
+            };
+        }
+    };
+
+    setUpMod(delaySliders, delayLabels, kDelayParams, [this](size_t i, float v)
+    {
+        auto& d = current.delay;
+        switch (i) { case 0: d.timeMs = v; break; case 1: d.feedback = v; break; case 2: d.spread = v; break; default: d.mix = v; break; }
+    });
+    setUpMod(chorusSliders, chorusLabels, kChorusParams, [this](size_t i, float v)
+    {
+        auto& c = current.chorus;
+        switch (i) { case 0: c.rate = v; break; case 1: c.depth = v; break; case 2: c.delayMs = v; break; default: c.mix = v; break; }
+    });
+    setUpMod(phaserSliders, phaserLabels, kPhaserParams, [this](size_t i, float v)
+    {
+        auto& p = current.phaser;
+        switch (i) { case 0: p.rate = v; break; case 1: p.depth = v; break; case 2: p.feedback = v; break; default: p.mix = v; break; }
+    });
+
     // Which controls belong to which page.
     for (auto* component : std::initializer_list<juce::Component*> { graph.get(), &eqOnButton, &compOnButton, &resetEqButton, &resetCompButton,
                                                                       &bandLabel, &freqLabel, &gainLabel, &qLabel, &freqSlider, &gainSlider, &qSlider })
@@ -616,6 +688,11 @@ FxPanel::FxPanel(FrankensteinAudioProcessor& processorToUse) : processor(process
         pageTwo.push_back(component);
     for (size_t i = 0; i < effectParams; ++i)
         for (auto* component : std::initializer_list<juce::Component*> { &satSliders[i], &satLabels[i], &echoSliders[i], &echoLabels[i], &reverbSliders[i], &reverbLabels[i] })
+            pageTwo.push_back(component);
+    for (auto* component : std::initializer_list<juce::Component*> { &delayOnButton, &chorusOnButton, &phaserOnButton })
+        pageTwo.push_back(component);
+    for (size_t i = 0; i < modEffectParams; ++i)
+        for (auto* component : std::initializer_list<juce::Component*> { &delaySliders[i], &delayLabels[i], &chorusSliders[i], &chorusLabels[i], &phaserSliders[i], &phaserLabels[i] })
             pageTwo.push_back(component);
 
     setTrack(0);
@@ -757,6 +834,18 @@ void FxPanel::refreshControls()
         echoSliders[i].setVisible(page == 1 && (i != 0 || !current.echo.sync) && (i != 1 || current.echo.sync));
         echoLabels[i].setVisible(echoSliders[i].isVisible());
     }
+    delayOnButton.setToggleState(current.delay.on, juce::dontSendNotification);
+    chorusOnButton.setToggleState(current.chorus.on, juce::dontSendNotification);
+    phaserOnButton.setToggleState(current.phaser.on, juce::dontSendNotification);
+    const double d[4] { current.delay.timeMs, current.delay.feedback, current.delay.spread, current.delay.mix };
+    const double c[4] { current.chorus.rate, current.chorus.depth, current.chorus.delayMs, current.chorus.mix };
+    const double p[4] { current.phaser.rate, current.phaser.depth, current.phaser.feedback, current.phaser.mix };
+    for (size_t i = 0; i < modEffectParams; ++i)
+    {
+        delaySliders[i].setValue(d[i], juce::dontSendNotification);
+        chorusSliders[i].setValue(c[i], juce::dontSendNotification);
+        phaserSliders[i].setValue(p[i], juce::dontSendNotification);
+    }
     widthMeter.setLevel(current.width * 0.5f);
     refreshOutputStatus(false);
     refreshLabels();
@@ -787,6 +876,12 @@ void FxPanel::refreshLabels()
         satLabels[i].setText(juce::String(kSatParams[i].name) + "  " + juce::String(satSliders[i].getValue(), 1) + kSatParams[i].suffix, juce::dontSendNotification);
         echoLabels[i].setText(juce::String(kEchoParams[i].name) + "  " + juce::String(echoSliders[i].getValue(), 1) + kEchoParams[i].suffix, juce::dontSendNotification);
         reverbLabels[i].setText(juce::String(kReverbParams[i].name) + "  " + juce::String(reverbSliders[i].getValue(), 1) + kReverbParams[i].suffix, juce::dontSendNotification);
+    }
+    for (size_t i = 0; i < modEffectParams; ++i)
+    {
+        delayLabels[i].setText(juce::String(kDelayParams[i].name) + "  " + juce::String(delaySliders[i].getValue(), 1) + kDelayParams[i].suffix, juce::dontSendNotification);
+        chorusLabels[i].setText(juce::String(kChorusParams[i].name) + "  " + juce::String(chorusSliders[i].getValue(), i == 0 ? 2 : 1) + kChorusParams[i].suffix, juce::dontSendNotification);
+        phaserLabels[i].setText(juce::String(kPhaserParams[i].name) + "  " + juce::String(phaserSliders[i].getValue(), i == 0 ? 2 : 1) + kPhaserParams[i].suffix, juce::dontSendNotification);
     }
     graph->repaint();
 }
@@ -821,8 +916,15 @@ void FxPanel::paint(juce::Graphics& g)
         const char* titles[3] { "SATURATION", "ECHO", "REVERB" };
         for (size_t i = 0; i < effectHeaders.size(); ++i)
             g.drawText(titles[i], effectHeaders[i], juce::Justification::centredLeft);
+        g.setColour(lineColour);
+        if (!modEffectHeaders[0].isEmpty())
+            g.drawHorizontalLine(modEffectHeaders[0].getY() - 10, 12.0f, static_cast<float>(getWidth() - 12));
+        g.setColour(textColour);
+        const char* modTitles[3] { "DELAY", "CHORUS", "PHASER" };
+        for (size_t i = 0; i < modEffectHeaders.size(); ++i)
+            g.drawText(modTitles[i], modEffectHeaders[i], juce::Justification::centredLeft);
         g.setColour(dimText);
-        g.drawFittedText("SIGNAL: EQ > SATURATION > COMPRESSOR > ECHO > REVERB", orderNoteArea, juce::Justification::centredLeft, 1);
+        g.drawFittedText("SIGNAL: EQ > SATURATION > COMPRESSOR > ECHO > REVERB > DELAY > CHORUS > PHASER", orderNoteArea, juce::Justification::centredLeft, 1);
     }
 }
 
@@ -904,25 +1006,45 @@ void FxPanel::resized()
             compSliders[static_cast<size_t>(band)][static_cast<size_t>(i)].setBounds(cx, cy + 17, bandWidth - 5, 20);
         }
     }
-    // Effects share three responsive columns on page two.
+    // Effects share three responsive columns in two rows on page two.
     const int third = juce::jmax(100, (w - margin * 2 - gap * 2) / 3);
+    const int rowStep = (h >= 720) ? 46 : 40;
     std::array<juce::TextButton*, 3> effectOn { &satOnButton, &echoOnButton, &reverbOnButton };
     for (int col = 0; col < 3; ++col)
     {
         const int cx = margin + col * (third + gap);
-        effectHeaders[static_cast<size_t>(col)] = {cx, 90, third, 24};
-        effectOn[static_cast<size_t>(col)]->setBounds(cx, 118, third, 25);
+        effectHeaders[static_cast<size_t>(col)] = {cx, 84, third, 22};
+        effectOn[static_cast<size_t>(col)]->setBounds(cx, 108, third, 24);
         for (int i = 0; i < effectParams; ++i)
         {
             auto* lab = col == 0 ? &satLabels[static_cast<size_t>(i)] : (col == 1 ? &echoLabels[static_cast<size_t>(i)] : &reverbLabels[static_cast<size_t>(i)]);
             auto* slider = col == 0 ? &satSliders[static_cast<size_t>(i)] : (col == 1 ? &echoSliders[static_cast<size_t>(i)] : &reverbSliders[static_cast<size_t>(i)]);
-            const int cy = 157 + i * 52;
-            lab->setBounds(cx, cy, third, 18);
-            slider->setBounds(cx, cy + 19, third, 25);
+            const int cy = 140 + i * rowStep;
+            lab->setBounds(cx, cy, third, 16);
+            slider->setBounds(cx, cy + 16, third, 21);
         }
     }
-    echoSyncButton.setBounds(margin + third + gap, 435, third / 2 - 3, 25);
-    echoPingPongButton.setBounds(margin + third + gap + third / 2, 435, third / 2, 25);
-    resetEffectsButton.setBounds(margin, 435, third, 25);
-    orderNoteArea = {margin, juce::jmax(468, h - 32), w - margin * 2, 20};
+    const int row1BtnY = 140 + effectParams * rowStep + 4;
+    echoSyncButton.setBounds(margin + third + gap, row1BtnY, third / 2 - 3, 24);
+    echoPingPongButton.setBounds(margin + third + gap + third / 2, row1BtnY, third / 2, 24);
+    resetEffectsButton.setBounds(margin, row1BtnY, third, 24);
+
+    const int row2HeaderY = row1BtnY + 42;
+    std::array<juce::TextButton*, 3> modOn { &delayOnButton, &chorusOnButton, &phaserOnButton };
+    for (int col = 0; col < 3; ++col)
+    {
+        const int cx = margin + col * (third + gap);
+        modEffectHeaders[static_cast<size_t>(col)] = {cx, row2HeaderY, third, 22};
+        modOn[static_cast<size_t>(col)]->setBounds(cx, row2HeaderY + 24, third, 24);
+        for (int i = 0; i < modEffectParams; ++i)
+        {
+            auto* lab = col == 0 ? &delayLabels[static_cast<size_t>(i)] : (col == 1 ? &chorusLabels[static_cast<size_t>(i)] : &phaserLabels[static_cast<size_t>(i)]);
+            auto* slider = col == 0 ? &delaySliders[static_cast<size_t>(i)] : (col == 1 ? &chorusSliders[static_cast<size_t>(i)] : &phaserSliders[static_cast<size_t>(i)]);
+            const int cy = row2HeaderY + 56 + i * rowStep;
+            lab->setBounds(cx, cy, third, 16);
+            slider->setBounds(cx, cy + 16, third, 21);
+        }
+    }
+    const int bottomY = row2HeaderY + 56 + modEffectParams * rowStep + 6;
+    orderNoteArea = {margin, juce::jmax(bottomY, h - 28), w - margin * 2, 20};
 }

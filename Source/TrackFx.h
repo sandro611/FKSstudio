@@ -87,6 +87,33 @@ struct ReverbSettings
     float mix = 25.0f;
 };
 
+struct DelaySettings
+{
+    bool on = false;
+    float timeMs = 250.0f;   // 10 .. 2000 ms
+    float feedback = 35.0f;  // 0 .. 92 %
+    float spread = 35.0f;    // 0 .. 100 % stereo offset
+    float mix = 30.0f;       // 0 .. 100 %
+};
+
+struct ChorusSettings
+{
+    bool on = false;
+    float rate = 0.8f;       // 0.05 .. 5.0 Hz
+    float depth = 50.0f;     // 0 .. 100 %
+    float delayMs = 12.0f;   // 2 .. 30 ms
+    float mix = 35.0f;       // 0 .. 100 %
+};
+
+struct PhaserSettings
+{
+    bool on = false;
+    float rate = 0.5f;       // 0.05 .. 5.0 Hz
+    float depth = 70.0f;     // 0 .. 100 %
+    float feedback = 45.0f;  // -90 .. 90 %
+    float mix = 40.0f;       // 0 .. 100 %
+};
+
 struct TrackFxSettings
 {
     bool eqOn = true;
@@ -102,6 +129,9 @@ struct TrackFxSettings
     SatSettings sat;
     EchoSettings echo;
     ReverbSettings reverb;
+    DelaySettings delay;
+    ChorusSettings chorus;
+    PhaserSettings phaser;
 
     TrackFxSettings() { resetEq(); }
 
@@ -151,12 +181,18 @@ struct TrackFxSettings
         sat = SatSettings();
         echo = EchoSettings();
         reverb = ReverbSettings();
+        delay = DelaySettings();
+        chorus = ChorusSettings();
+        phaser = PhaserSettings();
     }
 
     bool compActive() const { return compOn; }
     bool satActive() const { return sat.on; }
     bool echoActive() const { return echo.on; }
     bool reverbActive() const { return reverb.on; }
+    bool delayActive() const { return delay.on; }
+    bool chorusActive() const { return chorus.on; }
+    bool phaserActive() const { return phaser.on; }
 
     void sanitize()
     {
@@ -207,6 +243,21 @@ struct TrackFxSettings
         reverb.preDelay = std::clamp(reverb.preDelay, 0.0f, 150.0f);
         reverb.width = std::clamp(reverb.width, 0.0f, 100.0f);
         reverb.mix = std::clamp(reverb.mix, 0.0f, 100.0f);
+
+        delay.timeMs = std::clamp(delay.timeMs, 10.0f, 2000.0f);
+        delay.feedback = std::clamp(delay.feedback, 0.0f, 92.0f);
+        delay.spread = std::clamp(delay.spread, 0.0f, 100.0f);
+        delay.mix = std::clamp(delay.mix, 0.0f, 100.0f);
+
+        chorus.rate = std::clamp(chorus.rate, 0.05f, 5.0f);
+        chorus.depth = std::clamp(chorus.depth, 0.0f, 100.0f);
+        chorus.delayMs = std::clamp(chorus.delayMs, 2.0f, 30.0f);
+        chorus.mix = std::clamp(chorus.mix, 0.0f, 100.0f);
+
+        phaser.rate = std::clamp(phaser.rate, 0.05f, 5.0f);
+        phaser.depth = std::clamp(phaser.depth, 0.0f, 100.0f);
+        phaser.feedback = std::clamp(phaser.feedback, -90.0f, 90.0f);
+        phaser.mix = std::clamp(phaser.mix, 0.0f, 100.0f);
     }
 };
 
@@ -231,6 +282,9 @@ inline std::string toString(const TrackFxSettings& s)
     out << ' ' << (s.mono ? 1 : 0);
     out << ' ' << s.pan;
     out << ' ' << s.width;
+    out << ' ' << (s.delay.on ? 1 : 0) << ' ' << s.delay.timeMs << ' ' << s.delay.feedback << ' ' << s.delay.spread << ' ' << s.delay.mix;
+    out << ' ' << (s.chorus.on ? 1 : 0) << ' ' << s.chorus.rate << ' ' << s.chorus.depth << ' ' << s.chorus.delayMs << ' ' << s.chorus.mix;
+    out << ' ' << (s.phaser.on ? 1 : 0) << ' ' << s.phaser.rate << ' ' << s.phaser.depth << ' ' << s.phaser.feedback << ' ' << s.phaser.mix;
     return out.str();
 }
 
@@ -300,6 +354,13 @@ inline bool fromString(const std::string& text, TrackFxSettings& s)
         float w = 1.0f;
         if (in >> w)
             loaded.width = w;
+        int dOn = 0, cOn = 0, pOn = 0;
+        if (in >> dOn >> loaded.delay.timeMs >> loaded.delay.feedback >> loaded.delay.spread >> loaded.delay.mix)
+            loaded.delay.on = dOn != 0;
+        if (in >> cOn >> loaded.chorus.rate >> loaded.chorus.depth >> loaded.chorus.delayMs >> loaded.chorus.mix)
+            loaded.chorus.on = cOn != 0;
+        if (in >> pOn >> loaded.phaser.rate >> loaded.phaser.depth >> loaded.phaser.feedback >> loaded.phaser.mix)
+            loaded.phaser.on = pOn != 0;
     }
 
 
@@ -808,6 +869,224 @@ private:
     float feedback = 0.84f, damping = 0.5f, wet = 0.25f, wet1 = 1.0f, wet2 = 0.0f;
 };
 
+
+class StereoDelay
+{
+public:
+    void prepare(double rate)
+    {
+        sampleRate = std::max(1.0, rate);
+        const auto size = static_cast<size_t>(std::ceil(sampleRate * 2.2)) + 8;
+        buf[0].assign(size, 0.0f);
+        buf[1].assign(size, 0.0f);
+        writePos = 0;
+        smoothedDelay = static_cast<float>(sampleRate * 0.25);
+    }
+
+    void reset()
+    {
+        std::fill(buf[0].begin(), buf[0].end(), 0.0f);
+        std::fill(buf[1].begin(), buf[1].end(), 0.0f);
+        writePos = 0;
+    }
+
+    void configure(const DelaySettings& s) { settings = s; }
+
+    void process(float* l, float* r, int count)
+    {
+        const size_t size = buf[0].size();
+        if (size < 8) return;
+
+        const float targetDelay = std::clamp(settings.timeMs * 0.001f * static_cast<float>(sampleRate),
+                                             1.0f, static_cast<float>(size - 4));
+        const float fb = std::clamp(settings.feedback * 0.01f, 0.0f, 0.92f);
+        const float spreadSamples = settings.spread * 0.01f * targetDelay * 0.25f;
+        const float wet = std::clamp(settings.mix * 0.01f, 0.0f, 1.0f);
+        const float dry = 1.0f - wet * 0.5f;
+
+        for (int i = 0; i < count; ++i)
+        {
+            smoothedDelay += (targetDelay - smoothedDelay) * 0.002f;
+            const float dL = std::clamp(smoothedDelay, 1.0f, static_cast<float>(size - 4));
+            const float dR = std::clamp(smoothedDelay + spreadSamples, 1.0f, static_cast<float>(size - 4));
+
+            const float tapL = readLinear(buf[0], writePos, dL);
+            const float tapR = readLinear(buf[1], writePos, dR);
+
+            buf[0][writePos] = std::tanh(l[i] + tapL * fb);
+            buf[1][writePos] = std::tanh(r[i] + tapR * fb);
+
+            l[i] = l[i] * dry + tapL * wet;
+            r[i] = r[i] * dry + tapR * wet;
+
+            if (++writePos >= size) writePos = 0;
+        }
+    }
+
+private:
+    static float readLinear(const std::vector<float>& b, size_t wp, float delaySamples)
+    {
+        const size_t size = b.size();
+        float rp = static_cast<float>(wp) - delaySamples;
+        while (rp < 0.0f) rp += static_cast<float>(size);
+        const size_t i0 = static_cast<size_t>(rp) % size;
+        const size_t i1 = (i0 + 1) % size;
+        const float frac = rp - std::floor(rp);
+        return b[i0] + (b[i1] - b[i0]) * frac;
+    }
+
+    double sampleRate = 44100.0;
+    DelaySettings settings;
+    std::array<std::vector<float>, 2> buf;
+    size_t writePos = 0;
+    float smoothedDelay = 11025.0f;
+};
+
+class StereoChorus
+{
+public:
+    void prepare(double rate)
+    {
+        sampleRate = std::max(1.0, rate);
+        const auto size = static_cast<size_t>(std::ceil(sampleRate * 0.06)) + 8;
+        buf[0].assign(size, 0.0f);
+        buf[1].assign(size, 0.0f);
+        writePos = 0;
+        phase = 0.0;
+    }
+
+    void reset()
+    {
+        std::fill(buf[0].begin(), buf[0].end(), 0.0f);
+        std::fill(buf[1].begin(), buf[1].end(), 0.0f);
+        writePos = 0;
+        phase = 0.0;
+    }
+
+    void configure(const ChorusSettings& s) { settings = s; }
+
+    void process(float* l, float* r, int count)
+    {
+        const size_t size = buf[0].size();
+        if (size < 8) return;
+
+        const double inc = 2.0 * 3.14159265358979323846 * static_cast<double>(settings.rate) / sampleRate;
+        const float baseSamples = settings.delayMs * 0.001f * static_cast<float>(sampleRate);
+        const float modSamples = (settings.depth * 0.01f) * 0.006f * static_cast<float>(sampleRate);
+        const float wet = std::clamp(settings.mix * 0.01f, 0.0f, 1.0f);
+        const float dry = 1.0f - wet * 0.4f;
+
+        for (int i = 0; i < count; ++i)
+        {
+            buf[0][writePos] = l[i];
+            buf[1][writePos] = r[i];
+
+            const float lfoL = static_cast<float>(std::sin(phase));
+            const float lfoR = static_cast<float>(std::sin(phase + 1.5707963267948966));
+
+            const float dL = std::clamp(baseSamples + lfoL * modSamples, 1.0f, static_cast<float>(size - 4));
+            const float dR = std::clamp(baseSamples + lfoR * modSamples, 1.0f, static_cast<float>(size - 4));
+
+            const float cL = readLinear(buf[0], writePos, dL);
+            const float cR = readLinear(buf[1], writePos, dR);
+
+            l[i] = l[i] * dry + cL * wet;
+            r[i] = r[i] * dry + cR * wet;
+
+            phase += inc;
+            if (phase >= 6.283185307179586) phase -= 6.283185307179586;
+            if (++writePos >= size) writePos = 0;
+        }
+    }
+
+private:
+    static float readLinear(const std::vector<float>& b, size_t wp, float delaySamples)
+    {
+        const size_t size = b.size();
+        float rp = static_cast<float>(wp) - delaySamples;
+        while (rp < 0.0f) rp += static_cast<float>(size);
+        const size_t i0 = static_cast<size_t>(rp) % size;
+        const size_t i1 = (i0 + 1) % size;
+        const float frac = rp - std::floor(rp);
+        return b[i0] + (b[i1] - b[i0]) * frac;
+    }
+
+    double sampleRate = 44100.0;
+    ChorusSettings settings;
+    std::array<std::vector<float>, 2> buf;
+    size_t writePos = 0;
+    double phase = 0.0;
+};
+
+class StereoPhaser
+{
+public:
+    void prepare(double rate)
+    {
+        sampleRate = std::max(1.0, rate);
+        reset();
+    }
+
+    void reset()
+    {
+        for (auto& ch : z1) ch.fill(0.0f);
+        fbState.fill(0.0f);
+        phase = 0.0;
+    }
+
+    void configure(const PhaserSettings& s) { settings = s; }
+
+    void process(float* l, float* r, int count)
+    {
+        const double inc = 2.0 * 3.14159265358979323846 * static_cast<double>(settings.rate) / sampleRate;
+        const float depth = std::clamp(settings.depth * 0.01f, 0.0f, 1.0f);
+        const float fb = std::clamp(settings.feedback * 0.01f, -0.9f, 0.9f);
+        const float wet = std::clamp(settings.mix * 0.01f, 0.0f, 1.0f);
+        const float dry = 1.0f - wet * 0.5f;
+
+        for (int i = 0; i < count; ++i)
+        {
+            const float in[2] = { l[i], r[i] };
+            const float lfo[2] = {
+                0.5f * (1.0f + static_cast<float>(std::sin(phase))),
+                0.5f * (1.0f + static_cast<float>(std::sin(phase + 1.5707963267948966)))
+            };
+
+            float out[2];
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float freq = 220.0f + lfo[ch] * depth * 2200.0f;
+                const float t = static_cast<float>(std::tan(3.14159265358979323846 * std::min(freq, static_cast<float>(sampleRate * 0.42)) / sampleRate));
+                const float a1 = (1.0f - t) / (1.0f + t);
+
+                float x = std::tanh(in[ch] + fbState[static_cast<size_t>(ch)] * fb);
+                for (int st = 0; st < 4; ++st)
+                {
+                    float& z = z1[static_cast<size_t>(ch)][static_cast<size_t>(st)];
+                    const float y = -a1 * x + z;
+                    z = x + a1 * y;
+                    x = y;
+                }
+                fbState[static_cast<size_t>(ch)] = x;
+                out[ch] = in[ch] * dry + x * wet;
+            }
+
+            l[i] = out[0];
+            r[i] = out[1];
+
+            phase += inc;
+            if (phase >= 6.283185307179586) phase -= 6.283185307179586;
+        }
+    }
+
+private:
+    double sampleRate = 44100.0;
+    PhaserSettings settings;
+    std::array<std::array<float, 4>, 2> z1 {};
+    std::array<float, 2> fbState {};
+    double phase = 0.0;
+};
+
 class TrackFx
 {
 public:
@@ -817,6 +1096,9 @@ public:
         saturator.prepare(sampleRate);
         echo.prepare(sampleRate);
         reverb.prepare(sampleRate);
+        delay.prepare(sampleRate);
+        chorus.prepare(sampleRate);
+        phaser.prepare(sampleRate);
         reset();
         configure(settings);
     }
@@ -842,6 +1124,9 @@ public:
         saturator.reset();
         echo.reset();
         reverb.reset();
+        delay.reset();
+        chorus.reset();
+        phaser.reset();
         widthMeterLevel = 0.0f;
     }
 
@@ -890,6 +1175,9 @@ public:
         saturator.configure(settings.sat);
         echo.configure(settings.echo, framesPerLine);
         reverb.configure(settings.reverb);
+        delay.configure(settings.delay);
+        chorus.configure(settings.chorus);
+        phaser.configure(settings.phaser);
     }
 
     void setLineLength(double frames)
@@ -906,7 +1194,7 @@ public:
     {
         return settings.monoActive() || settings.panActive() || panGainL != 1.0f || panGainR != 1.0f
                || settings.hpfActive() || settings.lpfActive() || settings.eqActive()
-               || settings.compActive() || settings.satActive() || settings.echoActive() || settings.reverbActive()
+               || settings.compActive() || settings.satActive() || settings.echoActive() || settings.reverbActive() || settings.delayActive() || settings.chorusActive() || settings.phaserActive()
                || settings.widthActive();
     }
 
@@ -964,6 +1252,15 @@ public:
 
         if (settings.reverbActive())
             reverb.process(left, right, count);
+
+        if (settings.delayActive())
+            delay.process(left, right, count);
+
+        if (settings.chorusActive())
+            chorus.process(left, right, count);
+
+        if (settings.phaserActive())
+            phaser.process(left, right, count);
 
         // Mono: both sides carry the average, so the track sits in the middle.
         if (settings.monoActive())
@@ -1137,6 +1434,9 @@ private:
     Saturator saturator;
     Echo echo;
     Reverb reverb;
+    StereoDelay delay;
+    StereoChorus chorus;
+    StereoPhaser phaser;
     float widthMeterLevel = 0.0f;
     double framesPerLine = 5512.5;
 };
