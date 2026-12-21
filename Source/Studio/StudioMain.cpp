@@ -555,6 +555,9 @@ public:
     }
 
 private:
+    enum class ActivePage { arranger, tracker, bake };
+    ActivePage activePage = ActivePage::arranger;
+
     bool performUndo()
     {
         if (!engine.undo())
@@ -807,8 +810,6 @@ private:
     juce::ComboBox themeBox;
 
     int currentLane = 0;
-    enum class ActivePage { arranger, tracker, bake };
-    ActivePage activePage = ActivePage::arranger;
     bool showingTracker = false;
     bool showingMixer = true;
     bool showingPianoRoll = false;
