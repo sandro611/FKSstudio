@@ -672,7 +672,7 @@ public:
         };
 
         cpuMeter.setTooltip("Audio engine CPU utilization");
-        newBtn.onClick    = [this] { currentProjectFile = {}; engine.newProject(); updateWindowTitle(); };
+        newBtn.onClick    = [this] { currentProjectFile = juce::File(); engine.newProject(); updateWindowTitle(); };
         openBtn.onClick   = [this] { openProject(); };
         saveBtn.onClick   = [this] { saveProject(); };
         saveAsBtn.onClick = [this] { saveProjectAs(); };

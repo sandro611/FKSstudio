@@ -1542,8 +1542,10 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
 void PianoRollView::timerCallback()
 {
     if (isVisible() && engine.isPlaying())
+    {
         grid.repaint();
         velocityLane.repaint();
+    }
 }
 
 void PianoRollView::paint(juce::Graphics& g)
