@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include <juce_opengl/juce_opengl.h>
 #include <atomic>
 #include <thread>
 
@@ -527,7 +528,7 @@ private:
     juce::TabbedComponent tabs;
 };
 
-class CpuMeter final : public juce::Component
+class CpuMeter final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     void setCpuUsage(double fraction)
