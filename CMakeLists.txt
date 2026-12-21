@@ -80,6 +80,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/StudioMain.cpp
     Source/Studio/StudioEngine.cpp
     Source/Studio/ArrangerView.cpp
+    Source/Studio/PluginRack.cpp
+    Source/Studio/MixerView.cpp
     Source/Processor.cpp
     Source/Editor.cpp
     Source/FxPanel.cpp
@@ -89,6 +91,7 @@ target_compile_definitions(FKStrackerStudio PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_PLUGINHOST_VST3=1
 )
 
 #  ASIO (Windows). Steinberg's ASIO SDK is not part of this repository and has its own licence:
