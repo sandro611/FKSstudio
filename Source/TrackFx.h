@@ -87,40 +87,6 @@ struct ReverbSettings
     float mix = 25.0f;
 };
 
-struct DelaySettings
-{
-    bool on = false;
-    float timeMs = 300.0f;      // 1 .. 2000 ms
-    float feedback = 35.0f;     // 0 .. 95 %
-    float mix = 25.0f;          // 0 .. 100 %
-};
-
-struct PhaserSettings
-{
-    bool on = false;
-    float rateHz = 0.6f;        // 0.05 .. 10 Hz
-    float depth = 60.0f;        // 0 .. 100 %
-    float feedback = 35.0f;     // 0 .. 90 %
-    float mix = 40.0f;          // 0 .. 100 %
-};
-
-struct ChorusSettings
-{
-    bool on = false;
-    float rateHz = 0.8f;        // 0.05 .. 8 Hz
-    float depth = 50.0f;        // 0 .. 100 %
-    float mix = 35.0f;          // 0 .. 100 %
-};
-
-struct FlangerSettings
-{
-    bool on = false;
-    float rateHz = 0.35f;       // 0.05 .. 8 Hz
-    float depth = 65.0f;        // 0 .. 100 %
-    float feedback = 40.0f;     // 0 .. 90 %
-    float mix = 35.0f;          // 0 .. 100 %
-};
-
 struct TrackFxSettings
 {
     bool eqOn = true;
@@ -136,10 +102,6 @@ struct TrackFxSettings
     SatSettings sat;
     EchoSettings echo;
     ReverbSettings reverb;
-    DelaySettings delay;
-    PhaserSettings phaser;
-    ChorusSettings chorus;
-    FlangerSettings flanger;
 
     TrackFxSettings() { resetEq(); }
 
@@ -189,18 +151,10 @@ struct TrackFxSettings
         sat = SatSettings();
         echo = EchoSettings();
         reverb = ReverbSettings();
-        delay = DelaySettings();
-        phaser = PhaserSettings();
-        chorus = ChorusSettings();
-        flanger = FlangerSettings();
     }
 
     bool compActive() const { return compOn; }
     bool satActive() const { return sat.on; }
-    bool delayActive() const { return delay.on; }
-    bool phaserActive() const { return phaser.on; }
-    bool chorusActive() const { return chorus.on; }
-    bool flangerActive() const { return flanger.on; }
     bool echoActive() const { return echo.on; }
     bool reverbActive() const { return reverb.on; }
 
@@ -212,20 +166,6 @@ struct TrackFxSettings
         lpf.q = std::clamp(lpf.q, 0.3f, 10.0f);
         pan = std::clamp(pan, -1.0f, 1.0f);
         width = std::clamp(width, 0.0f, 2.0f);
-        delay.timeMs = std::clamp(delay.timeMs, 1.0f, 2000.0f);
-        delay.feedback = std::clamp(delay.feedback, 0.0f, 95.0f);
-        delay.mix = std::clamp(delay.mix, 0.0f, 100.0f);
-        phaser.rateHz = std::clamp(phaser.rateHz, 0.05f, 10.0f);
-        phaser.depth = std::clamp(phaser.depth, 0.0f, 100.0f);
-        phaser.feedback = std::clamp(phaser.feedback, 0.0f, 90.0f);
-        phaser.mix = std::clamp(phaser.mix, 0.0f, 100.0f);
-        chorus.rateHz = std::clamp(chorus.rateHz, 0.05f, 8.0f);
-        chorus.depth = std::clamp(chorus.depth, 0.0f, 100.0f);
-        chorus.mix = std::clamp(chorus.mix, 0.0f, 100.0f);
-        flanger.rateHz = std::clamp(flanger.rateHz, 0.05f, 8.0f);
-        flanger.depth = std::clamp(flanger.depth, 0.0f, 100.0f);
-        flanger.feedback = std::clamp(flanger.feedback, 0.0f, 90.0f);
-        flanger.mix = std::clamp(flanger.mix, 0.0f, 100.0f);
 
         for (auto& band : eq)
         {
@@ -291,10 +231,6 @@ inline std::string toString(const TrackFxSettings& s)
     out << ' ' << (s.mono ? 1 : 0);
     out << ' ' << s.pan;
     out << ' ' << s.width;
-    out << ' ' << (s.delay.on ? 1 : 0) << ' ' << s.delay.timeMs << ' ' << s.delay.feedback << ' ' << s.delay.mix;
-    out << ' ' << (s.phaser.on ? 1 : 0) << ' ' << s.phaser.rateHz << ' ' << s.phaser.depth << ' ' << s.phaser.feedback << ' ' << s.phaser.mix;
-    out << ' ' << (s.chorus.on ? 1 : 0) << ' ' << s.chorus.rateHz << ' ' << s.chorus.depth << ' ' << s.chorus.mix;
-    out << ' ' << (s.flanger.on ? 1 : 0) << ' ' << s.flanger.rateHz << ' ' << s.flanger.depth << ' ' << s.flanger.feedback << ' ' << s.flanger.mix;
     return out.str();
 }
 
@@ -361,26 +297,11 @@ inline bool fromString(const std::string& text, TrackFxSettings& s)
     {
         if (!(in >> loaded.pan))
             return false;
+        float w = 1.0f;
+        if (in >> w)
+            loaded.width = w;
     }
 
-    if (version >= 6)
-    {
-        int dOn = 0, pOn = 0, cOn = 0, fOn = 0;
-        if (!(in >> loaded.width))
-            return false;
-        if (!(in >> dOn >> loaded.delay.timeMs >> loaded.delay.feedback >> loaded.delay.mix))
-            return false;
-        if (!(in >> pOn >> loaded.phaser.rateHz >> loaded.phaser.depth >> loaded.phaser.feedback >> loaded.phaser.mix))
-            return false;
-        if (!(in >> cOn >> loaded.chorus.rateHz >> loaded.chorus.depth >> loaded.chorus.mix))
-            return false;
-        if (!(in >> fOn >> loaded.flanger.rateHz >> loaded.flanger.depth >> loaded.flanger.feedback >> loaded.flanger.mix))
-            return false;
-        loaded.delay.on = dOn != 0;
-        loaded.phaser.on = pOn != 0;
-        loaded.chorus.on = cOn != 0;
-        loaded.flanger.on = fOn != 0;
-    }
 
     loaded.sanitize();
     s = loaded;
@@ -887,170 +808,6 @@ private:
     float feedback = 0.84f, damping = 0.5f, wet = 0.25f, wet1 = 1.0f, wet2 = 0.0f;
 };
 
-class DelayFx
-{
-public:
-    void prepare(double sr)
-    {
-        sampleRate = sr > 1000.0 ? sr : 44100.0;
-        const size_t cap = static_cast<size_t>(sampleRate * 2.1) + 4;
-        bufL.assign(cap, 0.0f);
-        bufR.assign(cap, 0.0f);
-        writePos = 0;
-    }
-    void reset() { std::fill(bufL.begin(), bufL.end(), 0.0f); std::fill(bufR.begin(), bufR.end(), 0.0f); writePos = 0; }
-    void process(float* left, float* right, int n, const DelaySettings& s)
-    {
-        if (!s.on || bufL.empty()) return;
-        const size_t cap = bufL.size();
-        const float delaySamp = std::clamp(s.timeMs * 0.001f * static_cast<float>(sampleRate), 1.0f, static_cast<float>(cap - 2));
-        const float fb = std::clamp(s.feedback * 0.01f, 0.0f, 0.95f);
-        const float wet = std::clamp(s.mix * 0.01f, 0.0f, 1.0f);
-        for (int i = 0; i < n; ++i)
-        {
-            const size_t rIdx = (writePos + cap - static_cast<size_t>(delaySamp)) % cap;
-            const float dL = bufL[rIdx];
-            const float dR = bufR[rIdx];
-            bufL[writePos] = left[i] + dL * fb;
-            bufR[writePos] = right[i] + dR * fb;
-            left[i] = left[i] * (1.0f - wet) + dL * wet;
-            right[i] = right[i] * (1.0f - wet) + dR * wet;
-            if (++writePos >= cap) writePos = 0;
-        }
-    }
-private:
-    double sampleRate = 44100.0;
-    std::vector<float> bufL, bufR;
-    size_t writePos = 0;
-};
-
-class Phaser
-{
-public:
-    void prepare(double sr) { sampleRate = sr > 1000.0 ? sr : 44100.0; reset(); }
-    void reset() { phase = 0.0; for (auto& st : apL) st = 0.0f; for (auto& st : apR) st = 0.0f; fbL = fbR = 0.0f; }
-    void process(float* left, float* right, int n, const PhaserSettings& s)
-    {
-        if (!s.on) return;
-        const double inc = s.rateHz / sampleRate;
-        const float depth = s.depth * 0.01f;
-        const float fb = std::clamp(s.feedback * 0.01f, 0.0f, 0.90f);
-        const float wet = s.mix * 0.01f;
-        for (int i = 0; i < n; ++i)
-        {
-            const float lfo = 0.5f + 0.5f * static_cast<float>(std::sin(phase * 6.283185307179586));
-            const float freq = 200.0f + depth * lfo * 1800.0f;
-            const float t = static_cast<float>(std::tan(3.141592653589793 * std::min(freq, static_cast<float>(sampleRate) * 0.4f) / sampleRate));
-            const float a = (t - 1.0f) / (t + 1.0f);
-            float xL = left[i] + fbL * fb;
-            float xR = right[i] + fbR * fb;
-            for (int st = 0; st < 4; ++st)
-            {
-                const float yL = a * xL + apL[static_cast<size_t>(st)];
-                apL[static_cast<size_t>(st)] = xL - a * yL;
-                xL = yL;
-                const float yR = a * xR + apR[static_cast<size_t>(st)];
-                apR[static_cast<size_t>(st)] = xR - a * yR;
-                xR = yR;
-            }
-            fbL = xL; fbR = xR;
-            left[i] = left[i] * (1.0f - wet) + xL * wet;
-            right[i] = right[i] * (1.0f - wet) + xR * wet;
-            phase += inc;
-            if (phase >= 1.0) phase -= 1.0;
-        }
-    }
-private:
-    double sampleRate = 44100.0, phase = 0.0;
-    std::array<float, 4> apL {}, apR {};
-    float fbL = 0.0f, fbR = 0.0f;
-};
-
-class Chorus
-{
-public:
-    void prepare(double sr)
-    {
-        sampleRate = sr > 1000.0 ? sr : 44100.0;
-        const size_t cap = static_cast<size_t>(sampleRate * 0.08) + 4;
-        bufL.assign(cap, 0.0f);
-        bufR.assign(cap, 0.0f);
-        writePos = 0; phase = 0.0;
-    }
-    void reset() { std::fill(bufL.begin(), bufL.end(), 0.0f); std::fill(bufR.begin(), bufR.end(), 0.0f); writePos = 0; phase = 0.0; }
-    void process(float* left, float* right, int n, const ChorusSettings& s)
-    {
-        if (!s.on || bufL.empty()) return;
-        const size_t cap = bufL.size();
-        const double inc = s.rateHz / sampleRate;
-        const float baseMs = 15.0f;
-        const float modMs = 7.0f * (s.depth * 0.01f);
-        const float wet = s.mix * 0.01f;
-        for (int i = 0; i < n; ++i)
-        {
-            const float lfoL = static_cast<float>(std::sin(phase * 6.283185307179586));
-            const float lfoR = static_cast<float>(std::cos(phase * 6.283185307179586));
-            const float dL = (baseMs + modMs * lfoL) * 0.001f * static_cast<float>(sampleRate);
-            const float dR = (baseMs + modMs * lfoR) * 0.001f * static_cast<float>(sampleRate);
-            const size_t rL = (writePos + cap - std::clamp(static_cast<size_t>(dL), size_t(1), cap - 1)) % cap;
-            const size_t rR = (writePos + cap - std::clamp(static_cast<size_t>(dR), size_t(1), cap - 1)) % cap;
-            bufL[writePos] = left[i];
-            bufR[writePos] = right[i];
-            left[i] = left[i] * (1.0f - wet) + bufL[rL] * wet;
-            right[i] = right[i] * (1.0f - wet) + bufR[rR] * wet;
-            if (++writePos >= cap) writePos = 0;
-            phase += inc;
-            if (phase >= 1.0) phase -= 1.0;
-        }
-    }
-private:
-    double sampleRate = 44100.0, phase = 0.0;
-    std::vector<float> bufL, bufR;
-    size_t writePos = 0;
-};
-
-class Flanger
-{
-public:
-    void prepare(double sr)
-    {
-        sampleRate = sr > 1000.0 ? sr : 44100.0;
-        const size_t cap = static_cast<size_t>(sampleRate * 0.03) + 4;
-        bufL.assign(cap, 0.0f);
-        bufR.assign(cap, 0.0f);
-        writePos = 0; phase = 0.0;
-    }
-    void reset() { std::fill(bufL.begin(), bufL.end(), 0.0f); std::fill(bufR.begin(), bufR.end(), 0.0f); writePos = 0; phase = 0.0; }
-    void process(float* left, float* right, int n, const FlangerSettings& s)
-    {
-        if (!s.on || bufL.empty()) return;
-        const size_t cap = bufL.size();
-        const double inc = s.rateHz / sampleRate;
-        const float modMs = 4.5f * (s.depth * 0.01f);
-        const float fb = std::clamp(s.feedback * 0.01f, 0.0f, 0.90f);
-        const float wet = s.mix * 0.01f;
-        for (int i = 0; i < n; ++i)
-        {
-            const float lfo = 0.5f + 0.5f * static_cast<float>(std::sin(phase * 6.283185307179586));
-            const float d = (0.8f + modMs * lfo) * 0.001f * static_cast<float>(sampleRate);
-            const size_t rIdx = (writePos + cap - std::clamp(static_cast<size_t>(d), size_t(1), cap - 1)) % cap;
-            const float wL = bufL[rIdx];
-            const float wR = bufR[rIdx];
-            bufL[writePos] = left[i] + wL * fb;
-            bufR[writePos] = right[i] + wR * fb;
-            left[i] = left[i] * (1.0f - wet) + wL * wet;
-            right[i] = right[i] * (1.0f - wet) + wR * wet;
-            if (++writePos >= cap) writePos = 0;
-            phase += inc;
-            if (phase >= 1.0) phase -= 1.0;
-        }
-    }
-private:
-    double sampleRate = 44100.0, phase = 0.0;
-    std::vector<float> bufL, bufR;
-    size_t writePos = 0;
-};
-
 class TrackFx
 {
 public:
@@ -1060,10 +817,6 @@ public:
         saturator.prepare(sampleRate);
         echo.prepare(sampleRate);
         reverb.prepare(sampleRate);
-        delayFx.prepare(sampleRate);
-        phaserFx.prepare(sampleRate);
-        chorusFx.prepare(sampleRate);
-        flangerFx.prepare(sampleRate);
         reset();
         configure(settings);
     }
@@ -1089,10 +842,6 @@ public:
         saturator.reset();
         echo.reset();
         reverb.reset();
-        delayFx.reset();
-        phaserFx.reset();
-        chorusFx.reset();
-        flangerFx.reset();
         widthMeterLevel = 0.0f;
     }
 
@@ -1158,8 +907,7 @@ public:
         return settings.monoActive() || settings.panActive() || panGainL != 1.0f || panGainR != 1.0f
                || settings.hpfActive() || settings.lpfActive() || settings.eqActive()
                || settings.compActive() || settings.satActive() || settings.echoActive() || settings.reverbActive()
-               || settings.widthActive() || settings.delayActive() || settings.phaserActive()
-               || settings.chorusActive() || settings.flangerActive();
+               || settings.widthActive();
     }
 
     void process(float* left, float* right, int count)
@@ -1232,10 +980,6 @@ public:
         // glide over the block, and the unit stays active until they are back at 1.
         {
             float targetL = 1.0f, targetR = 1.0f;
-        delayFx.process(left, right, count, settings.delay);
-        phaserFx.process(left, right, count, settings.phaser);
-        chorusFx.process(left, right, count, settings.chorus);
-        flangerFx.process(left, right, count, settings.flanger);
 
         {
             const float w = std::clamp(settings.width, 0.0f, 2.0f);
@@ -1393,10 +1137,6 @@ private:
     Saturator saturator;
     Echo echo;
     Reverb reverb;
-    DelayFx delayFx;
-    Phaser phaserFx;
-    Chorus chorusFx;
-    Flanger flangerFx;
     float widthMeterLevel = 0.0f;
     double framesPerLine = 5512.5;
 };
