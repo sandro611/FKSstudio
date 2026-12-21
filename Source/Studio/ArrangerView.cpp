@@ -1047,7 +1047,7 @@ void TimelineCanvas::mouseMove(const juce::MouseEvent& event)
 
 void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
 {
-    if (event.y < rulerHeight)
+    if (!event.mods.isLeftButtonDown() || event.y < rulerHeight)
         return;
 
     const auto hit = hitTest(event.getPosition());
@@ -1277,6 +1277,108 @@ void LaneHeaders::rebuild()
         };
         addAndMakeVisible(header->remove);
 
+        header->type = lane->type;
+
+        auto styleIoBox = [](juce::ComboBox& box)
+        {
+            box.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            box.setColour(juce::ComboBox::textColourId, textColour);
+            box.setColour(juce::ComboBox::outlineColourId, lineColour);
+            box.setColour(juce::ComboBox::arrowColourId, accent);
+            box.setColour(juce::PopupMenu::backgroundColourId, panel);
+            box.setColour(juce::PopupMenu::textColourId, textColour);
+            box.setColour(juce::PopupMenu::highlightedBackgroundColourId, accent.darker(0.65f));
+        };
+
+        if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+        {
+            styleIoBox(header->midiInBox);
+            header->midiInBox.setTooltip("External MIDI input device for this lane");
+            header->midiInBox.addItem("IN: Off", 1);
+            header->midiInIds.clear();
+            int selIn = 1;
+            const auto inDevices = juce::MidiInput::getAvailableDevices();
+            for (int d = 0; d < inDevices.size(); ++d)
+            {
+                header->midiInIds.add(inDevices[d].identifier);
+                header->midiInBox.addItem("IN: " + inDevices[d].name, d + 2);
+                if (lane->midiInId == inDevices[d].identifier)
+                    selIn = d + 2;
+            }
+            header->midiInBox.setSelectedId(selIn, juce::dontSendNotification);
+            header->midiInBox.onChange = [this, i, h = header.get()]
+            {
+                const int sel = h->midiInBox.getSelectedId();
+                const juce::String devId = (sel >= 2 && sel - 2 < h->midiInIds.size()) ? h->midiInIds[sel - 2] : juce::String();
+                engine.setLaneMidiInput(i, devId);
+            };
+            addAndMakeVisible(header->midiInBox);
+
+            styleIoBox(header->midiOutBox);
+            header->midiOutBox.setTooltip("External MIDI output device for this lane");
+            header->midiOutBox.addItem("OUT: Off", 1);
+            header->midiOutIds.clear();
+            int selOut = 1;
+            const auto outDevices = juce::MidiOutput::getAvailableDevices();
+            for (int d = 0; d < outDevices.size(); ++d)
+            {
+                header->midiOutIds.add(outDevices[d].identifier);
+                header->midiOutBox.addItem("OUT: " + outDevices[d].name, d + 2);
+                if (lane->midiOutId == outDevices[d].identifier)
+                    selOut = d + 2;
+            }
+            header->midiOutBox.setSelectedId(selOut, juce::dontSendNotification);
+            header->midiOutBox.onChange = [this, i, h = header.get()]
+            {
+                const int sel = h->midiOutBox.getSelectedId();
+                const juce::String devId = (sel >= 2 && sel - 2 < h->midiOutIds.size()) ? h->midiOutIds[sel - 2] : juce::String();
+                engine.setLaneMidiOutput(i, devId);
+            };
+            addAndMakeVisible(header->midiOutBox);
+        }
+        else if (lane->type == LaneType::audio)
+        {
+            styleIoBox(header->audioInBox);
+            header->audioInBox.setTooltip("Audio interface input channel for this lane");
+            header->audioInBox.addItem("IN: Off", 1);
+            const int numIn = juce::jlimit(2, 32, engine.getAvailableAudioInputChannels());
+            for (int ch = 0; ch < numIn; ++ch)
+                header->audioInBox.addItem("In " + juce::String(ch + 1), 100 + ch);
+            for (int ch = 0; ch + 1 < numIn; ch += 2)
+                header->audioInBox.addItem("In " + juce::String(ch + 1) + "+" + juce::String(ch + 2), 200 + ch);
+
+            const int curCh = lane->audioInputChannel.load();
+            const bool curSt = lane->audioInputStereo.load();
+            int selAudio = 1;
+            if (curCh >= 0 && curCh < numIn)
+                selAudio = (curSt && curCh + 1 < numIn) ? (200 + curCh) : (100 + curCh);
+            header->audioInBox.setSelectedId(selAudio, juce::dontSendNotification);
+            header->audioInBox.onChange = [this, i, h = header.get()]
+            {
+                const int id = h->audioInBox.getSelectedId();
+                if (id >= 200)
+                    engine.setLaneAudioInput(i, id - 200, true);
+                else if (id >= 100)
+                    engine.setLaneAudioInput(i, id - 100, false);
+                else
+                    engine.setLaneAudioInput(i, -1, false);
+            };
+            addAndMakeVisible(header->audioInBox);
+
+            header->monitorBtn.setClickingTogglesState(true);
+            header->monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
+            header->monitorBtn.setTooltip("Input monitoring: hear live audio from the selected interface input through this lane");
+            header->monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            header->monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
+            header->monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
+            header->monitorBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+            header->monitorBtn.onClick = [this, i, h = header.get()]
+            {
+                engine.setLaneInputMonitor(i, h->monitorBtn.getToggleState());
+            };
+            addAndMakeVisible(header->monitorBtn);
+        }
+
         headers.push_back(std::move(header));
     }
 
@@ -1311,11 +1413,22 @@ void LaneHeaders::resized()
     {
         auto& h = *headers[i];
         const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
-        h.name.setBounds(10, y + 6, getWidth() - 20, 18);
-        h.mute.setBounds(8, y + 30, 26, 26);
-        h.solo.setBounds(36, y + 30, 26, 26);
-        h.edit.setBounds(70, y + 31, 64, 24);
-        h.remove.setBounds(getWidth() - 40, y + 31, 30, 24);
+        h.name.setBounds(10, y + 4, getWidth() - 20, 18);
+        h.mute.setBounds(8, y + 25, 26, 23);
+        h.solo.setBounds(36, y + 25, 26, 23);
+        h.edit.setBounds(68, y + 25, 68, 23);
+        h.remove.setBounds(getWidth() - 38, y + 25, 28, 23);
+        if (h.type == LaneType::midi || h.type == LaneType::vst)
+        {
+            const int half = (getWidth() - 20) / 2;
+            h.midiInBox.setBounds(8, y + 53, half - 2, 20);
+            h.midiOutBox.setBounds(8 + half + 2, y + 53, half - 2, 20);
+        }
+        else if (h.type == LaneType::audio)
+        {
+            h.audioInBox.setBounds(8, y + 53, getWidth() - 62, 20);
+            h.monitorBtn.setBounds(getWidth() - 50, y + 53, 40, 20);
+        }
     }
 
     const auto addY = TimelineCanvas::rulerHeight + static_cast<int>(headers.size()) * TimelineCanvas::laneHeight + 10;
@@ -1359,7 +1472,7 @@ void ArrangerView::paint(juce::Graphics& g)
 
 void ArrangerView::resized()
 {
-    constexpr int headerWidth = 190;
+    constexpr int headerWidth = 214;
     headers.setBounds(0, 0, headerWidth, getHeight());
     viewport.setBounds(headerWidth, 0, getWidth() - headerWidth, getHeight());
     headers.resized();

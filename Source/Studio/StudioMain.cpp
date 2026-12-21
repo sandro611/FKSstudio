@@ -42,16 +42,45 @@ private:
 class AudioPrefsTab final : public juce::Component
 {
 public:
-    explicit AudioPrefsTab(studio::StudioEngine& engineToUse)
-        : selector(engineToUse.deviceManager, 0, 0, 2, 2, false, false, true, false)
+    AudioPrefsTab(studio::StudioEngine& engineToUse, bool gpuEnabled, std::function<void(bool)> onGpuToggled)
+        : selector(engineToUse.deviceManager, 0, 32, 2, 2, false, false, true, false)
     {
         addAndMakeVisible(selector);
+
+        gpuToggle.setButtonText("GPU-accelerated UI (OpenGL)");
+        gpuToggle.setToggleState(gpuEnabled, juce::dontSendNotification);
+        gpuToggle.setColour(juce::ToggleButton::textColourId, textColour);
+        gpuToggle.setColour(juce::ToggleButton::tickColourId, accent);
+        gpuToggle.setTooltip("Offloads timeline, waveform, piano roll, and meter drawing to the GPU to leave more CPU headroom for audio and VST3 plugins");
+        gpuToggle.onClick = [this, onGpuToggled = std::move(onGpuToggled)]
+        {
+            if (onGpuToggled)
+                onGpuToggled(gpuToggle.getToggleState());
+        };
+        addAndMakeVisible(gpuToggle);
+
+        gpuNote.setText("Note: Audio DSP and VST3 plugins always run on the CPU for low latency. OpenGL accelerates UI drawing only.",
+                        juce::dontSendNotification);
+        gpuNote.setFont(juce::Font(juce::FontOptions(10.5f)));
+        gpuNote.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(gpuNote);
     }
+
     void paint(juce::Graphics& g) override { g.fillAll(panel); }
-    void resized() override { selector.setBounds(getLocalBounds().reduced(12)); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(12);
+        auto footer = area.removeFromBottom(52);
+        selector.setBounds(area);
+        gpuToggle.setBounds(footer.removeFromTop(24));
+        gpuNote.setBounds(footer);
+    }
 
 private:
     juce::AudioDeviceSelectorComponent selector;
+    juce::ToggleButton gpuToggle;
+    juce::Label gpuNote;
 };
 
 class MidiPrefsTab final : public juce::Component
@@ -478,12 +507,12 @@ private:
 class PreferencesPanel final : public juce::Component
 {
 public:
-    explicit PreferencesPanel(studio::StudioEngine& engineToUse)
+    PreferencesPanel(studio::StudioEngine& engineToUse, bool gpuEnabled, std::function<void(bool)> onGpuToggled)
         : tabs(juce::TabbedButtonBar::TabsAtTop)
     {
         tabs.setColour(juce::TabbedComponent::backgroundColourId, panel);
         tabs.setColour(juce::TabbedComponent::outlineColourId, lineColour);
-        tabs.addTab("AUDIO", panelRaised, new AudioPrefsTab(engineToUse), true);
+        tabs.addTab("AUDIO", panelRaised, new AudioPrefsTab(engineToUse, gpuEnabled, std::move(onGpuToggled)), true);
         tabs.addTab("MIDI", panelRaised, new MidiPrefsTab(engineToUse), true);
         tabs.addTab("PLUGINS", panelRaised, new PluginsPrefsTab(engineToUse), true);
         tabs.addTab("MANUAL", panelRaised, new ManualPrefsTab(), true);
@@ -496,6 +525,44 @@ public:
 
 private:
     juce::TabbedComponent tabs;
+};
+
+class CpuMeter final : public juce::Component
+{
+public:
+    void setCpuUsage(double fraction)
+    {
+        const float target = juce::jlimit(0.0f, 1.0f, static_cast<float>(fraction));
+        smoothed = smoothed * 0.75f + target * 0.25f;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat().reduced(0.5f, 1.5f);
+        g.setColour(panelRaised);
+        g.fillRoundedRectangle(b, 3.0f);
+
+        const float fillW = (b.getWidth() - 2.0f) * smoothed;
+        if (fillW > 0.5f)
+        {
+            const juce::Colour col = smoothed > 0.85f ? juce::Colour(0xffe04f4f)
+                                   : (smoothed > 0.60f ? juce::Colour(0xffe8a93c) : accent.withAlpha(0.75f));
+            g.setColour(col);
+            g.fillRoundedRectangle(b.getX() + 1.0f, b.getY() + 1.0f, fillW, b.getHeight() - 2.0f, 2.0f);
+        }
+
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(b, 3.0f, 1.0f);
+
+        g.setColour(textColour);
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.drawText("CPU " + juce::String(juce::roundToInt(smoothed * 100.0f)) + "%",
+                   getLocalBounds(), juce::Justification::centred, false);
+    }
+
+private:
+    float smoothed = 0.0f;
 };
 
 class StudioMainComponent final : public juce::Component, private juce::Timer
@@ -603,10 +670,23 @@ public:
                 openLane(idx, -1);
         };
 
-        newBtn.onClick  = [this] { engine.newProject(); };
-        openBtn.onClick = [this] { openProject(); };
-        saveBtn.onClick = [this] { saveProject(); };
+        cpuMeter.setTooltip("Audio engine CPU utilization");
+        newBtn.onClick    = [this] { currentProjectFile = {}; engine.newProject(); updateWindowTitle(); };
+        openBtn.onClick   = [this] { openProject(); };
+        saveBtn.onClick   = [this] { saveProject(); };
+        saveAsBtn.onClick = [this] { saveProjectAs(); };
         audioBtn.onClick = [this] { openAudioSettings(); };
+
+        onTopBtn.setClickingTogglesState(true);
+        onTopBtn.setToggleState(false, juce::dontSendNotification);
+        onTopBtn.setTooltip("ON: DAW stays always on top. OFF: VST plugin windows stay on top and DAW sits in the background");
+        onTopBtn.onClick = [this]
+        {
+            const bool dawOnTop = onTopBtn.getToggleState();
+            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+                top->setAlwaysOnTop(dawOnTop);
+            engine.setPluginsAlwaysOnTop(!dawOnTop);
+        };
 
         for (size_t i = 0; i < colourThemes.size(); ++i)
             themeBox.addItem(colourThemes[i].name, static_cast<int>(i) + 1);
@@ -647,7 +727,7 @@ public:
 
         for (auto* c : std::initializer_list<juce::Component*> {
                  &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recAutoBtn, &posLabel,
-                 &tempoSlider, &newBtn, &openBtn, &saveBtn, &audioBtn, &themeBox })
+                 &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &themeBox })
             addAndMakeVisible(*c);
 
         addAndMakeVisible(arranger);
@@ -659,7 +739,7 @@ public:
             mixer.setVisible(activePage == ActivePage::arranger && showingMixer);
             resized();
         };
-        pianoRoll.onNotesChanged = [this] { arranger.repaint(); };
+        pianoRoll.onNotesChanged = [this] { engine.markDirty(); arranger.repaint(); };
         addChildComponent(pianoRoll);
         audioClipPanel.onClose = [this]
         {
@@ -668,7 +748,7 @@ public:
             mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll);
             resized();
         };
-        audioClipPanel.onClipChanged = [this] { arranger.repaint(); };
+        audioClipPanel.onClipChanged = [this] { engine.markDirty(); arranger.repaint(); };
         addChildComponent(audioClipPanel);
         automationPanel.onClose = [this]
         {
@@ -722,6 +802,7 @@ public:
             resized();
         };
 
+        loadGpuUiSetting();
         applyTopBarColours();
         refreshLanes();
         startTimerHz(20);
@@ -730,6 +811,8 @@ public:
     ~StudioMainComponent() override
     {
         stopTimer();
+        if (openGLContext.isAttached())
+            openGLContext.detach();
         trackerViewport.setViewedComponent(nullptr, false);
         trackerEditor.reset();
     }
@@ -777,13 +860,19 @@ public:
 
         themeBox.setBounds(top.removeFromRight(94));
         top.removeFromRight(6);
-        audioBtn.setBounds(top.removeFromRight(100));
-        top.removeFromRight(10);
-        saveBtn.setBounds(top.removeFromRight(60));
+        onTopBtn.setBounds(top.removeFromRight(62));
         top.removeFromRight(4);
-        openBtn.setBounds(top.removeFromRight(60));
+        audioBtn.setBounds(top.removeFromRight(92));
+        top.removeFromRight(8);
+        saveAsBtn.setBounds(top.removeFromRight(68));
         top.removeFromRight(4);
-        newBtn.setBounds(top.removeFromRight(56));
+        saveBtn.setBounds(top.removeFromRight(54));
+        top.removeFromRight(4);
+        openBtn.setBounds(top.removeFromRight(54));
+        top.removeFromRight(4);
+        newBtn.setBounds(top.removeFromRight(50));
+        top.removeFromRight(8);
+        cpuMeter.setBounds(top.removeFromRight(72));
 
         const auto fullBody = getLocalBounds().withTrimmedTop(44);
         auto arrangerBody = fullBody;
@@ -817,6 +906,16 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (key == juce::KeyPress('s', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+        {
+            saveProjectAs();
+            return true;
+        }
+        if (key == juce::KeyPress('s', juce::ModifierKeys::commandModifier, 0))
+        {
+            saveProject();
+            return true;
+        }
         if (key == juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
             return performUndo();
         if (key == juce::KeyPress('y', juce::ModifierKeys::commandModifier, 0)
@@ -873,6 +972,8 @@ private:
         redoBtn.setEnabled(engine.canRedo());
         if (!tempoSlider.isMouseButtonDown())
             tempoSlider.setValue(engine.getTempo(), juce::dontSendNotification);
+        cpuMeter.setCpuUsage(engine.deviceManager.getCpuUsage());
+        updateWindowTitle();
     }
 
     void showTracker(bool show)
@@ -958,40 +1059,117 @@ private:
         }
     }
 
+public:
+    void requestClose()
+    {
+        if (!engine.hasUnsavedChanges())
+        {
+            juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            return;
+        }
+        juce::Component::SafePointer<StudioMainComponent> safe(this);
+        juce::AlertWindow::showYesNoCancelBox(
+            juce::MessageBoxIconType::QuestionIcon,
+            "Unsaved Changes",
+            "You have unsaved changes. Do you want to save before closing?",
+            "Save", "Don't Save", "Cancel",
+            this,
+            juce::ModalCallbackFunction::create([safe](int result)
+            {
+                if (safe == nullptr)
+                    return;
+                if (result == 1) // Save
+                    safe->saveProject(true);
+                else if (result == 2) // Don't Save
+                    juce::JUCEApplication::getInstance()->systemRequestedQuit();
+                // result == 0: Cancel -> keep app open
+            }));
+    }
+
+private:
+    void updateWindowTitle()
+    {
+        if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+        {
+            const juce::String name = currentProjectFile != juce::File()
+                                        ? currentProjectFile.getFileNameWithoutExtension()
+                                        : "Untitled";
+            const juce::String title = "FKStracker Studio - " + name
+                                     + (engine.hasUnsavedChanges() ? " *" : "");
+            if (top->getName() != title)
+                top->setName(title);
+        }
+    }
+
     void openProject()
     {
-        chooser = std::make_unique<juce::FileChooser>("Open FKStracker Studio Project", juce::File(), "*.fks");
+        chooser = std::make_unique<juce::FileChooser>("Open FKStracker Studio Project", currentProjectFile, "*.fks");
         juce::Component::SafePointer<StudioMainComponent> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                              [safe](const juce::FileChooser& fc)
         {
             if (safe == nullptr) return;
             const auto f = fc.getResult();
-            if (f.existsAsFile())
-                safe->engine.loadProject(f);
+            if (f.existsAsFile() && safe->engine.loadProject(f))
+            {
+                safe->currentProjectFile = f;
+                safe->updateWindowTitle();
+            }
         });
     }
 
-    void saveProject()
+    void saveProject(bool quitAfterSave = false)
     {
-        chooser = std::make_unique<juce::FileChooser>("Save FKStracker Studio Project", juce::File(), "*.fks");
+        if (currentProjectFile != juce::File())
+        {
+            if (engine.saveProject(currentProjectFile))
+            {
+                updateWindowTitle();
+                if (quitAfterSave)
+                    juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            }
+            return;
+        }
+        saveProjectAs(quitAfterSave);
+    }
+
+    void saveProjectAs(bool quitAfterSave = false)
+    {
+        juce::File initial = currentProjectFile;
+        if (initial != juce::File())
+        {
+            const auto base = initial.getFileNameWithoutExtension();
+            initial = initial.getSiblingFile(base + "_v2.fks");
+        }
+        chooser = std::make_unique<juce::FileChooser>("Save FKStracker Studio Project As", initial, "*.fks");
         juce::Component::SafePointer<StudioMainComponent> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                             [safe](const juce::FileChooser& fc)
+                             [safe, quitAfterSave](const juce::FileChooser& fc)
         {
             if (safe == nullptr) return;
             auto f = fc.getResult();
             if (f == juce::File()) return;
             if (!f.hasFileExtension(".fks"))
                 f = f.withFileExtension(".fks");
-            safe->engine.saveProject(f);
+            if (safe->engine.saveProject(f))
+            {
+                safe->currentProjectFile = f;
+                safe->updateWindowTitle();
+                if (quitAfterSave)
+                    juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            }
         });
     }
 
     void openAudioSettings()
     {
         juce::DialogWindow::LaunchOptions opts;
-        opts.content.setOwned(new PreferencesPanel(engine));
+        juce::Component::SafePointer<StudioMainComponent> safe(this);
+        opts.content.setOwned(new PreferencesPanel(engine, gpuUiEnabled, [safe](bool enabled)
+        {
+            if (safe != nullptr)
+                safe->setGpuUiEnabled(enabled);
+        }));
         opts.dialogTitle = "Preferences";
         opts.dialogBackgroundColour = panel;
         opts.escapeKeyTriggersCloseButton = true;
@@ -1033,7 +1211,7 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<juce::TextButton*> {
-                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &audioBtn })
+                 &arrangerBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
             b->setColour(juce::TextButton::buttonOnColourId, b == &recAutoBtn ? juce::Colour(0xffc93b3b) : accent.darker(0.45f));
@@ -1087,10 +1265,57 @@ private:
     juce::Slider tempoSlider;
     juce::TextButton undoBtn     { "UNDO" };
     juce::TextButton redoBtn     { "REDO" };
+    CpuMeter cpuMeter;
     juce::TextButton newBtn      { "NEW" };
     juce::TextButton openBtn     { "OPEN" };
     juce::TextButton saveBtn     { "SAVE" };
+    juce::TextButton saveAsBtn   { "SAVE AS" };
+    juce::File currentProjectFile;
+    juce::OpenGLContext openGLContext;
+    bool gpuUiEnabled = false;
+
+    static juce::File gpuSettingsFile()
+    {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("FKStrackerStudio")
+            .getChildFile("gpu_ui.xml");
+    }
+
+    void setGpuUiEnabled(bool enabled)
+    {
+        gpuUiEnabled = enabled;
+        if (enabled)
+        {
+            if (!openGLContext.isAttached())
+            {
+                openGLContext.setComponentPaintingEnabled(true);
+                openGLContext.attachTo(*this);
+            }
+        }
+        else if (openGLContext.isAttached())
+        {
+            openGLContext.detach();
+        }
+        juce::XmlElement xml("GPUUI");
+        xml.setAttribute("enabled", enabled);
+        const auto file = gpuSettingsFile();
+        file.getParentDirectory().createDirectory();
+        xml.writeTo(file);
+    }
+
+    void loadGpuUiSetting()
+    {
+        const auto file = gpuSettingsFile();
+        if (!file.existsAsFile())
+            return;
+        if (const auto xml = juce::XmlDocument::parse(file))
+        {
+            if (xml->getBoolAttribute("enabled", false))
+                setGpuUiEnabled(true);
+        }
+    }
     juce::TextButton audioBtn    { "PREFERENCES" };
+    juce::TextButton onTopBtn    { "ON TOP" };
     juce::ComboBox themeBox;
 
     int currentLane = 0;
@@ -1117,7 +1342,10 @@ public:
 
     void closeButtonPressed() override
     {
-        juce::JUCEApplication::getInstance()->systemRequestedQuit();
+        if (auto* content = dynamic_cast<StudioMainComponent*>(getContentComponent()))
+            content->requestClose();
+        else
+            juce::JUCEApplication::getInstance()->systemRequestedQuit();
     }
 };
 } // namespace

@@ -5,6 +5,30 @@ namespace studio
 {
 //  ---- Lane -------------------------------------------------------------------------------------
 
+class LaneMidiReceiver final : public juce::MidiInputCallback
+{
+public:
+    explicit LaneMidiReceiver(Lane& target) : lane(target) {}
+    void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message) override
+    {
+        if (message.isActiveSense() || message.isMidiClock())
+            return;
+        const juce::SpinLock::ScopedLockType scoped(lane.midiInLock);
+        lane.liveMidiIn.addEvent(message, 0);
+    }
+private:
+    Lane& lane;
+};
+
+Lane::~Lane()
+{
+    if (midiIn != nullptr)
+        midiIn->stop();
+    midiIn.reset();
+    midiInCallback.reset();
+    midiOut.reset();
+}
+
 Lane::Lane(LaneType laneType) : type(laneType)
 {
     clips = std::make_shared<const ClipList>();
@@ -630,6 +654,7 @@ void StudioEngine::pushUndoSnapshot()
 {
     if (restoringUndo)
         return;
+    dirty.store(true);
     undoStack.push_back(captureSnapshot());
     if (undoStack.size() > maxUndoSteps)
         undoStack.erase(undoStack.begin());
@@ -712,11 +737,13 @@ double StudioEngine::getTempo() const
 
 void StudioEngine::setTempo(double bpm)
 {
+    dirty.store(true);
     tempo.store(juce::jlimit(20.0, 300.0, bpm));
 }
 
 void StudioEngine::setMasterGain(float linearGain)
 {
+    dirty.store(true);
     masterGain.store(juce::jlimit(0.0f, 2.0f, linearGain));
 }
 
@@ -835,7 +862,7 @@ void StudioEngine::audioDeviceStopped()
     sampleRate = 0.0;
 }
 
-void StudioEngine::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* out, int numOut,
+void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, int numIn, float* const* out, int numOut,
                                                     int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
     if (numSamples <= 0 || numOut <= 0 || out == nullptr)
@@ -890,6 +917,11 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const*, int, fl
     if (clockOut != nullptr && !clockBuffer.isEmpty())
         clockOut->sendBlockOfMessages(clockBuffer, juce::Time::getMillisecondCounterHiRes() + 3.0, sampleRate);
 
+    liveInputData = inData;
+    liveInputChannels = numIn;
+    if (numIn > 0 && lastKnownInputChannels.load() != numIn)
+        lastKnownInputChannels.store(numIn);
+
     int done = 0;
     while (done < numSamples)
     {
@@ -899,6 +931,9 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const*, int, fl
             beat += beatsPerSample * count;
         done += count;
     }
+
+    liveInputData = nullptr;
+    liveInputChannels = 0;
 
     // Run master VST3 insert chain in-place across stereo output.
     if (numOut >= 2)
@@ -1066,6 +1101,22 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
 
+            if (lane->inputMonitor.load() && liveInputData != nullptr && liveInputChannels > 0)
+            {
+                const int inCh = lane->audioInputChannel.load();
+                const bool stereo = lane->audioInputStereo.load();
+                if (inCh >= 0 && inCh < liveInputChannels && liveInputData[inCh] != nullptr)
+                {
+                    part.addFrom(0, 0, liveInputData[inCh] + offset, count, 1.0f);
+                    if (channels > 1)
+                    {
+                        const int rCh = (stereo && inCh + 1 < liveInputChannels && liveInputData[inCh + 1] != nullptr)
+                                          ? (inCh + 1) : inCh;
+                        part.addFrom(1, 0, liveInputData[rCh] + offset, count, 1.0f);
+                    }
+                }
+            }
+
             lane->fxRack.process(part);
             if (audible)
             {
@@ -1149,6 +1200,27 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 lane->midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
                 lane->wasPlayingMidi = false;
             }
+
+            const bool sameDevice = lane->midiInId.isNotEmpty() && lane->midiInId == lane->midiOutId;
+            if (lane->midiOut != nullptr)
+            {
+                lane->outgoingMidi.clear();
+                lane->outgoingMidi.addEvents(lane->midi, 0, count, 0);
+            }
+            {
+                const juce::SpinLock::ScopedTryLockType midiScoped(lane->midiInLock);
+                if (midiScoped.isLocked() && !lane->liveMidiIn.isEmpty())
+                {
+                    lane->midi.addEvents(lane->liveMidiIn, 0, count, 0);
+                    if (lane->midiOut != nullptr && !sameDevice)
+                        lane->outgoingMidi.addEvents(lane->liveMidiIn, 0, count, 0);
+                    lane->liveMidiIn.clear();
+                }
+            }
+            if (lane->midiOut != nullptr && !lane->outgoingMidi.isEmpty())
+                lane->midiOut->sendBlockOfMessages(lane->outgoingMidi,
+                    juce::Time::getMillisecondCounterHiRes() + 3.0,
+                    sampleRate > 0.0 ? sampleRate : 44100.0);
 
             lane->playHead.info.setBpm(bpm);
             lane->playHead.info.setIsPlaying(isPlaying);
@@ -1285,7 +1357,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
 //  ---- Project ----------------------------------------------------------------------------------
 
-bool StudioEngine::saveProject(const juce::File& file) const
+bool StudioEngine::saveProject(const juce::File& file)
 {
     juce::XmlElement root("FKSPROJECT");
     root.setAttribute("version", 1);
@@ -1303,6 +1375,13 @@ bool StudioEngine::saveProject(const juce::File& file) const
             element->setAttribute("solo", lane->solo.load());
             element->setAttribute("gain", lane->gain.load());
             element->setAttribute("pan", lane->pan.load());
+            if (lane->midiInId.isNotEmpty())
+                element->setAttribute("midiIn", lane->midiInId);
+            if (lane->midiOutId.isNotEmpty())
+                element->setAttribute("midiOut", lane->midiOutId);
+            element->setAttribute("audioInCh", lane->audioInputChannel.load());
+            element->setAttribute("audioInStereo", lane->audioInputStereo.load());
+            element->setAttribute("monitor", lane->inputMonitor.load());
 
             for (const auto& clip : *lane->getClips())
             {
@@ -1367,7 +1446,10 @@ bool StudioEngine::saveProject(const juce::File& file) const
         }
     }
 
-    return root.writeTo(file);
+    const bool ok = root.writeTo(file);
+    if (ok)
+        dirty.store(false);
+    return ok;
 }
 
 void StudioEngine::newProject()
@@ -1390,6 +1472,7 @@ void StudioEngine::newProject()
     setPositionBeats(0.0);
     setMasterGain(1.0f);
     addLane();
+    dirty.store(false);
     if (onLanesChanged)
         onLanesChanged();
 }
@@ -1428,6 +1511,11 @@ bool StudioEngine::loadProject(const juce::File& file)
         lane->solo.store(element->getBoolAttribute("solo"));
         lane->gain.store(juce::jlimit(0.0f, 2.0f, static_cast<float>(element->getDoubleAttribute("gain", 1.0))));
         lane->pan.store(juce::jlimit(-1.0f, 1.0f, static_cast<float>(element->getDoubleAttribute("pan", 0.0))));
+        const int laneIdx = getNumLanes() - 1;
+        setLaneMidiInput(laneIdx, element->getStringAttribute("midiIn"));
+        setLaneMidiOutput(laneIdx, element->getStringAttribute("midiOut"));
+        setLaneAudioInput(laneIdx, element->getIntAttribute("audioInCh", -1), element->getBoolAttribute("audioInStereo", false));
+        setLaneInputMonitor(laneIdx, element->getBoolAttribute("monitor", false));
 
         ClipList list;
         for (auto* c : element->getChildWithTagNameIterator("CLIP"))
@@ -1541,6 +1629,7 @@ bool StudioEngine::loadProject(const juce::File& file)
     }
     if (onLanesChanged)
         onLanesChanged();
+    dirty.store(false);
     if (onAutomationChanged)
         onAutomationChanged();
     return true;
@@ -1967,6 +2056,7 @@ void StudioEngine::setAutomationLaneArmed(int autoId, bool armed)
 
 void StudioEngine::setAutomationLanePoints(int autoId, std::vector<AutomationPoint> points)
 {
+    dirty.store(true);
     std::sort(points.begin(), points.end(),
               [](const AutomationPoint& a, const AutomationPoint& b) { return a.beat < b.beat; });
     const juce::SpinLock::ScopedLockType scoped(automationLock);
@@ -2049,7 +2139,10 @@ void StudioEngine::recordAutomationTick()
     }
 
     if (changed)
+    {
         automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+        dirty.store(true);
+    }
 }
 
 float StudioEngine::evaluateAutomation(const std::vector<AutomationPoint>& points, double beat, float fallback)
@@ -2072,5 +2165,97 @@ float StudioEngine::evaluateAutomation(const std::vector<AutomationPoint>& point
         return p1.value;
     const float t = static_cast<float>((beat - p0.beat) / span);
     return p0.value + (p1.value - p0.value) * t;
+}
+
+void StudioEngine::setLaneMidiInput(int laneIndex, const juce::String& deviceIdentifier)
+{
+    const juce::ScopedLock scoped(lanesLock);
+    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()))
+        return;
+    auto* lane = lanes[static_cast<size_t>(laneIndex)].get();
+    if (lane == nullptr)
+        return;
+
+    if (lane->midiIn != nullptr)
+        lane->midiIn->stop();
+    lane->midiIn.reset();
+    lane->midiInCallback.reset();
+    lane->midiInId = {};
+
+    if (deviceIdentifier.isEmpty())
+        return;
+
+    lane->midiInCallback = std::make_unique<LaneMidiReceiver>(*lane);
+    lane->midiIn = juce::MidiInput::openDevice(deviceIdentifier, lane->midiInCallback.get());
+    if (lane->midiIn != nullptr)
+    {
+        lane->midiInId = deviceIdentifier;
+        lane->midiIn->start();
+    }
+    else
+    {
+        lane->midiInCallback.reset();
+    }
+}
+
+void StudioEngine::setLaneMidiOutput(int laneIndex, const juce::String& deviceIdentifier)
+{
+    const juce::ScopedLock scoped(lanesLock);
+    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()))
+        return;
+    auto* lane = lanes[static_cast<size_t>(laneIndex)].get();
+    if (lane == nullptr)
+        return;
+
+    lane->midiOut.reset();
+    lane->midiOutId = {};
+
+    if (deviceIdentifier.isEmpty())
+        return;
+
+    lane->midiOut = juce::MidiOutput::openDevice(deviceIdentifier);
+    if (lane->midiOut != nullptr)
+    {
+        lane->midiOutId = deviceIdentifier;
+        lane->midiOut->startBackgroundThread();
+    }
+}
+
+void StudioEngine::setLaneAudioInput(int laneIndex, int startChannel, bool stereo)
+{
+    dirty.store(true);
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+    lane->audioInputChannel.store(startChannel);
+    lane->audioInputStereo.store(stereo);
+}
+
+void StudioEngine::setLaneInputMonitor(int laneIndex, bool shouldMonitor)
+{
+    dirty.store(true);
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+    lane->inputMonitor.store(shouldMonitor);
+}
+
+int StudioEngine::getAvailableAudioInputChannels() const
+{
+    const int live = lastKnownInputChannels.load();
+    if (live > 0)
+        return live;
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+        return dev->getInputChannelNames().size();
+    return 2; // fallback so In 1 / In 2 / In 1+2 are selectable before audio starts
+}
+
+void StudioEngine::setPluginsAlwaysOnTop(bool onTop)
+{
+    masterRack.setEditorsAlwaysOnTop(onTop);
+    const juce::ScopedLock scoped(lanesLock);
+    for (auto& lane : lanes)
+        if (lane != nullptr)
+            lane->fxRack.setEditorsAlwaysOnTop(onTop);
 }
 }

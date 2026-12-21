@@ -171,6 +171,7 @@ class Lane
 {
 public:
     explicit Lane(LaneType laneType = LaneType::tracker);
+    ~Lane();
 
     LaneType type = LaneType::tracker;
     juce::String name;
@@ -187,6 +188,21 @@ public:
     juce::MidiBuffer midi;
     int nextClipId = 1;
     bool wasPlayingMidi = false;
+
+    // External MIDI I/O routing (for midi and vst lanes).
+    juce::String midiInId;
+    juce::String midiOutId;
+    std::unique_ptr<juce::MidiInput> midiIn;
+    std::unique_ptr<juce::MidiOutput> midiOut;
+    std::unique_ptr<juce::MidiInputCallback> midiInCallback;
+    juce::SpinLock midiInLock;
+    juce::MidiBuffer liveMidiIn;
+    juce::MidiBuffer outgoingMidi;
+
+    // Audio interface input routing (for audio lanes).
+    std::atomic<int> audioInputChannel { -1 }; // -1 = off, >= 0 = 0-based input channel
+    std::atomic<bool> audioInputStereo { false };
+    std::atomic<bool> inputMonitor { false };
 
     std::shared_ptr<const ClipList> getClips() const;
     void setClips(ClipList list);
@@ -214,6 +230,13 @@ public:
     bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
 
+    //  ---- Per-lane External MIDI I/O & Audio Interface Input --------------------------------
+    void setLaneMidiInput(int laneIndex, const juce::String& deviceIdentifier);
+    void setLaneMidiOutput(int laneIndex, const juce::String& deviceIdentifier);
+    void setLaneAudioInput(int laneIndex, int startChannel, bool stereo);
+    void setLaneInputMonitor(int laneIndex, bool shouldMonitor);
+    int getAvailableAudioInputChannels() const;
+
     //  ---- Arranger Undo / Redo (message thread) ---------------------------------------------
     void pushUndoSnapshot();
     void clearUndoHistory();
@@ -239,6 +262,7 @@ public:
 
     //  ---- VST3 effects -----------------------------------------------------------------------
     PluginRack& getMasterRack() { return masterRack; }
+    void setPluginsAlwaysOnTop(bool onTop);
     juce::AudioPluginFormatManager& getPluginFormatManager() { return pluginFormatManager; }
     juce::KnownPluginList& getKnownPlugins() { return knownPlugins; }
     juce::StringArray getVst3Directories() const { return vst3Directories; }
@@ -285,9 +309,12 @@ public:
                                std::function<void(float)> onProgress = nullptr);
 
     //  ---- Project ----------------------------------------------------------------------------
-    bool saveProject(const juce::File& file) const;
+    bool saveProject(const juce::File& file);
     bool loadProject(const juce::File& file);
     void newProject();
+    bool hasUnsavedChanges() const { return dirty.load(); }
+    void markDirty() { dirty.store(true); }
+    void clearDirty() { dirty.store(false); }
 
     //  Called on the message thread after lanes were added, removed or replaced.
     std::function<void()> onLanesChanged;
@@ -362,6 +389,9 @@ private:
 
     double sampleRate = 0.0;
     int maxChunk = 0;
+    const float* const* liveInputData = nullptr;
+    int liveInputChannels = 0;
+    std::atomic<int> lastKnownInputChannels { 0 };
 
     juce::String clockInId, clockOutId;
     std::unique_ptr<juce::MidiInput> clockIn;
@@ -372,5 +402,6 @@ private:
     int clockIntervalCount = 0, clockIntervalIndex = 0;
 
     bool settingsLoaded = false;
+    std::atomic<bool> dirty { false };
 };
 }

@@ -111,10 +111,17 @@ public:
 private:
     struct Header
     {
+        LaneType type = LaneType::tracker;
         juce::Label name;
         LetterToggle mute, solo;
         juce::TextButton edit { "EDIT" };
         juce::TextButton remove { "X" };
+        juce::ComboBox midiInBox;
+        juce::ComboBox midiOutBox;
+        juce::StringArray midiInIds;
+        juce::StringArray midiOutIds;
+        juce::ComboBox audioInBox;
+        juce::TextButton monitorBtn { "MON" };
     };
 
     StudioEngine& engine;

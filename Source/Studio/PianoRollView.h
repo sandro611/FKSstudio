@@ -2,6 +2,8 @@
 
 #include <JuceHeader.h>
 #include <functional>
+#include <set>
+#include <vector>
 #include "StudioEngine.h"
 
 namespace studio
@@ -23,6 +25,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
     std::function<void()> onClose;
     std::function<void()> onNotesChanged;
@@ -42,6 +45,7 @@ private:
 
         void refreshSize();
         void deleteSelectedNote();
+        void selectAllNotes();
         void cutSelectedNote();
         void copySelectedNote();
         void pasteNoteAt(double beat);
@@ -54,6 +58,7 @@ private:
         void showNoteMenu(int noteId, double clickBeat);
 
         int selectedNoteId = -1;
+        std::set<int> selectedNoteIds;
         bool brushMode = false;
         double snapBeats = 0.25;      // 1/16 note default
         double defaultLength = 0.5;   // 1/8 note default
@@ -67,7 +72,7 @@ private:
         static constexpr float pixelsPerBeat = 84.0f;
 
     private:
-        enum class DragMode { none, move, resize };
+        enum class DragMode { none, move, resize, marquee };
 
         int noteAtY(int y) const;
         int yForNote(int note) const;
@@ -86,6 +91,11 @@ private:
         bool hasClipboardNote = false;
         MidiNote clipboardNote {};
         int lastBrushCellKey = -1;
+        bool pendingEmptyClick = false;
+        bool marqueeAdditive = false;
+        juce::Point<int> marqueeStart;
+        juce::Rectangle<float> marqueeRect;
+        std::vector<MidiNote> dragMultiOriginals;
     };
 
     void timerCallback() override;
@@ -144,8 +154,23 @@ private:
     juce::Slider densitySlider;
     juce::TextButton genRandomBtn { "GEN RANDOM" };
 
+    class VelocityLane final : public juce::Component
+    {
+    public:
+        explicit VelocityLane(PianoRollView& ownerIn) : owner(ownerIn) {}
+        void paint(juce::Graphics& g) override;
+        void mouseDown(const juce::MouseEvent& event) override;
+        void mouseDrag(const juce::MouseEvent& event) override;
+        void mouseUp(const juce::MouseEvent& event) override;
+    private:
+        void applyVelocityAt(juce::Point<int> pt, bool pushUndo);
+        PianoRollView& owner;
+        bool pushedUndoThisDrag = false;
+    };
+
     juce::Viewport viewport;
     Grid grid;
+    VelocityLane velocityLane;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollView)
 };

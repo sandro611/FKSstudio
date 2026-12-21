@@ -90,20 +90,39 @@ void PianoRollView::Grid::refreshSize()
     repaint();
 }
 
+void PianoRollView::Grid::selectAllNotes()
+{
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+    selectedNoteIds.clear();
+    selectedNoteId = -1;
+    for (const auto& mn : clip.midiNotes)
+    {
+        selectedNoteIds.insert(mn.id);
+        selectedNoteId = mn.id;
+    }
+    repaint();
+}
+
 void PianoRollView::Grid::deleteSelectedNote()
 {
-    if (selectedNoteId < 0)
+    std::set<int> toDelete = selectedNoteIds;
+    if (selectedNoteId >= 0)
+        toDelete.insert(selectedNoteId);
+    if (toDelete.empty())
         return;
-    const int toDelete = selectedNoteId;
+    selectedNoteIds.clear();
     selectedNoteId = -1;
     owner.engine.pushUndoSnapshot();
     owner.modifyTargetClip([toDelete](Clip& c)
     {
         c.midiNotes.erase(
             std::remove_if(c.midiNotes.begin(), c.midiNotes.end(),
-                           [toDelete](const MidiNote& mn) { return mn.id == toDelete; }),
+                           [&toDelete](const MidiNote& mn) { return toDelete.count(mn.id) > 0; }),
             c.midiNotes.end());
     });
+    repaint();
 }
 
 void PianoRollView::Grid::paint(juce::Graphics& g)
@@ -206,7 +225,7 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
         for (const auto& mn : clip.midiNotes)
         {
             const auto r = rectForNote(mn);
-            const bool selected = (mn.id == selectedNoteId);
+            const bool selected = (mn.id == selectedNoteId || selectedNoteIds.count(mn.id) > 0);
             const float baseAlpha = selected ? 0.34f : (0.14f + 0.16f * (static_cast<float>(mn.velocity) / 127.0f));
             const float fillAlpha = mn.muted ? 0.07f : baseAlpha;
             const juce::Colour noteCol = mn.muted ? owner.dimColour : owner.accentColour;
@@ -233,6 +252,15 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
                 g.drawText(nStr, r.reduced(4.0f, 0.0f).toNearestInt(), juce::Justification::centredLeft, false);
             }
         }
+    }
+
+    // Rectangle marquee selection overlay.
+    if (dragMode == DragMode::marquee && !marqueeRect.isEmpty())
+    {
+        g.setColour(owner.accentColour.withAlpha(0.16f));
+        g.fillRect(marqueeRect);
+        g.setColour(owner.accentColour.withAlpha(0.85f));
+        g.drawRect(marqueeRect, 1.0f);
     }
 
     // Dark Tracker-styled note column strip on the left.
@@ -637,13 +665,44 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
     if (event.mods.isPopupMenu())
     {
         if (hitId >= 0)
+        {
             selectedNoteId = hitId;
+            if (selectedNoteIds.count(hitId) == 0)
+            {
+                selectedNoteIds.clear();
+                selectedNoteIds.insert(hitId);
+            }
+        }
         showNoteMenu(hitId, beatAtX(event.x));
         return;
     }
 
+    pendingEmptyClick = false;
+    marqueeRect = {};
+    dragMultiOriginals.clear();
+
     if (hitId >= 0)
     {
+        if (event.mods.isCtrlDown() || event.mods.isCommandDown())
+        {
+            if (selectedNoteIds.count(hitId) > 0)
+            {
+                selectedNoteIds.erase(hitId);
+                selectedNoteId = selectedNoteIds.empty() ? -1 : *selectedNoteIds.rbegin();
+            }
+            else
+            {
+                selectedNoteIds.insert(hitId);
+                selectedNoteId = hitId;
+            }
+            repaint();
+            return;
+        }
+        if (selectedNoteIds.count(hitId) == 0)
+        {
+            selectedNoteIds.clear();
+            selectedNoteIds.insert(hitId);
+        }
         selectedNoteId = hitId;
         if (event.mods.isShiftDown())
         {
@@ -652,6 +711,8 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
         }
         for (const auto& mn : clip.midiNotes)
         {
+            if (selectedNoteIds.count(mn.id) > 0)
+                dragMultiOriginals.push_back(mn);
             if (mn.id == hitId)
             {
                 dragOriginal = mn;
@@ -660,7 +721,6 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
                 owner.velSlider.setValue(mn.velocity, juce::dontSendNotification);
                 owner.bendSlider.setValue(mn.pitchBend, juce::dontSendNotification);
                 owner.modSlider.setValue(mn.modulation, juce::dontSendNotification);
-                break;
             }
         }
         owner.engine.pushUndoSnapshot();
@@ -669,30 +729,15 @@ void PianoRollView::Grid::mouseDown(const juce::MouseEvent& event)
         return;
     }
 
-    // Add a new note snapped to the grid.
-    const double start = snapBeat(beatAtX(event.x));
-    if (start >= static_cast<double>(clip.lengthBeats))
-        return;
-
-    const int note = noteAtY(event.y);
-    const double len = juce::jmin(defaultLength, static_cast<double>(clip.lengthBeats) - start);
-    if (len <= 0.0)
-        return;
-
-    owner.engine.pushUndoSnapshot();
-    int createdId = -1;
-    owner.modifyTargetClip([&](Clip& c)
+    // Empty grid: drag starts a rectangle marquee selection; plain click adds a note on mouseUp.
+    marqueeStart = event.getPosition();
+    marqueeAdditive = event.mods.isShiftDown() || event.mods.isCtrlDown() || event.mods.isCommandDown();
+    pendingEmptyClick = true;
+    if (!marqueeAdditive)
     {
-        MidiNote mn;
-        mn.id = c.nextNoteId++;
-        mn.note = juce::jlimit(0, 127, note);
-        mn.velocity = juce::jlimit(1, 127, defaultVelocity);
-        mn.startBeat = start;
-        mn.lengthBeats = juce::jmax(0.0625, len);
-        createdId = mn.id;
-        c.midiNotes.push_back(mn);
-    });
-    selectedNoteId = createdId;
+        selectedNoteIds.clear();
+        selectedNoteId = -1;
+    }
     repaint();
 }
 
@@ -737,6 +782,40 @@ void PianoRollView::Grid::mouseDrag(const juce::MouseEvent& event)
         return;
     }
 
+    if (pendingEmptyClick && !brushMode)
+    {
+        const auto dist = event.getPosition().getDistanceFrom(marqueeStart);
+        if (dist >= 5)
+        {
+            pendingEmptyClick = false;
+            dragMode = DragMode::marquee;
+        }
+    }
+
+    if (dragMode == DragMode::marquee)
+    {
+        const float x0 = static_cast<float>(juce::jmin(marqueeStart.x, event.x));
+        const float y0 = static_cast<float>(juce::jmin(marqueeStart.y, event.y));
+        const float x1 = static_cast<float>(juce::jmax(marqueeStart.x, event.x));
+        const float y1 = static_cast<float>(juce::jmax(marqueeStart.y, event.y));
+        marqueeRect = juce::Rectangle<float>(x0, y0, x1 - x0, y1 - y0);
+
+        Clip clip;
+        if (owner.findClipCopy(clip) != nullptr)
+        {
+            if (!marqueeAdditive)
+                selectedNoteIds.clear();
+            for (const auto& mn : clip.midiNotes)
+            {
+                if (rectForNote(mn).intersects(marqueeRect))
+                    selectedNoteIds.insert(mn.id);
+            }
+            selectedNoteId = selectedNoteIds.empty() ? -1 : *selectedNoteIds.rbegin();
+        }
+        repaint();
+        return;
+    }
+
     if (dragMode == DragMode::none || selectedNoteId < 0)
         return;
 
@@ -746,15 +825,36 @@ void PianoRollView::Grid::mouseDrag(const juce::MouseEvent& event)
         const double rawStart = beatAtX(event.x) - dragGrabBeatOffset;
         const double newStart = snapBeat(rawStart);
         const int newNote = juce::jlimit(lowestNote, highestNote, noteAtY(event.y) - dragGrabNoteOffset);
-        owner.modifyTargetClip([id, newStart, newNote](Clip& c)
+        const double dBeat = newStart - dragOriginal.startBeat;
+        const int dNote = newNote - dragOriginal.note;
+        const auto origList = dragMultiOriginals;
+        owner.modifyTargetClip([id, newStart, newNote, dBeat, dNote, origList](Clip& c)
         {
-            for (auto& mn : c.midiNotes)
+            if (origList.size() > 1)
             {
-                if (mn.id == id)
+                for (const auto& orig : origList)
                 {
-                    mn.startBeat = juce::jlimit(0.0, juce::jmax(0.0, static_cast<double>(c.lengthBeats) - 0.0625), newStart);
-                    mn.note = newNote;
-                    break;
+                    for (auto& mn : c.midiNotes)
+                    {
+                        if (mn.id == orig.id)
+                        {
+                            mn.startBeat = juce::jlimit(0.0, juce::jmax(0.0, static_cast<double>(c.lengthBeats) - 0.0625), orig.startBeat + dBeat);
+                            mn.note = juce::jlimit(lowestNote, highestNote, orig.note + dNote);
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (auto& mn : c.midiNotes)
+                {
+                    if (mn.id == id)
+                    {
+                        mn.startBeat = juce::jlimit(0.0, juce::jmax(0.0, static_cast<double>(c.lengthBeats) - 0.0625), newStart);
+                        mn.note = newNote;
+                        break;
+                    }
                 }
             }
         });
@@ -780,10 +880,47 @@ void PianoRollView::Grid::mouseDrag(const juce::MouseEvent& event)
     repaint();
 }
 
-void PianoRollView::Grid::mouseUp(const juce::MouseEvent&)
+void PianoRollView::Grid::mouseUp(const juce::MouseEvent& event)
 {
+    if (pendingEmptyClick && !brushMode && event.x >= keyWidth)
+    {
+        Clip clip;
+        if (owner.findClipCopy(clip) != nullptr)
+        {
+            const double start = snapBeat(beatAtX(event.x));
+            if (start < static_cast<double>(clip.lengthBeats))
+            {
+                const int note = noteAtY(event.y);
+                const double len = juce::jmin(defaultLength, static_cast<double>(clip.lengthBeats) - start);
+                if (len > 0.0)
+                {
+                    owner.engine.pushUndoSnapshot();
+                    int createdId = -1;
+                    owner.modifyTargetClip([&](Clip& c)
+                    {
+                        MidiNote mn;
+                        mn.id = c.nextNoteId++;
+                        mn.note = juce::jlimit(0, 127, note);
+                        mn.velocity = juce::jlimit(1, 127, defaultVelocity);
+                        mn.startBeat = start;
+                        mn.lengthBeats = juce::jmax(0.0625, len);
+                        createdId = mn.id;
+                        c.midiNotes.push_back(mn);
+                    });
+                    selectedNoteIds.clear();
+                    if (createdId >= 0)
+                        selectedNoteIds.insert(createdId);
+                    selectedNoteId = createdId;
+                }
+            }
+        }
+    }
+    pendingEmptyClick = false;
+    marqueeRect = {};
+    dragMultiOriginals.clear();
     dragMode = DragMode::none;
     lastBrushCellKey = -1;
+    repaint();
 }
 
 void PianoRollView::Grid::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
@@ -833,6 +970,11 @@ bool PianoRollView::Grid::keyPressed(const juce::KeyPress& key)
     if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
     {
         deleteSelectedNote();
+        return true;
+    }
+    if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0))
+    {
+        selectAllNotes();
         return true;
     }
     if (key == juce::KeyPress('x', juce::ModifierKeys::commandModifier, 0))
@@ -892,8 +1034,9 @@ bool PianoRollView::Grid::keyPressed(const juce::KeyPress& key)
 // ---- PianoRollView -------------------------------------------------------------------------------
 
 PianoRollView::PianoRollView(StudioEngine& engineIn)
-    : engine(engineIn), grid(*this)
+    : engine(engineIn), grid(*this), velocityLane(*this)
 {
+    setWantsKeyboardFocus(true);
     titleLabel.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
     titleLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(titleLabel);
@@ -946,21 +1089,19 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     {
         const int v = static_cast<int>(velSlider.getValue());
         grid.defaultVelocity = v;
+        std::set<int> targets = grid.selectedNoteIds;
         if (grid.selectedNoteId >= 0)
+            targets.insert(grid.selectedNoteId);
+        if (!targets.empty())
         {
-            const int id = grid.selectedNoteId;
-            modifyTargetClip([id, v](Clip& c)
+            modifyTargetClip([targets, v](Clip& c)
             {
                 for (auto& mn : c.midiNotes)
-                {
-                    if (mn.id == id)
-                    {
+                    if (targets.count(mn.id) > 0)
                         mn.velocity = v;
-                        break;
-                    }
-                }
             });
             grid.repaint();
+            velocityLane.repaint();
         }
     };
     addAndMakeVisible(velSlider);
@@ -1128,6 +1269,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     viewport.setViewedComponent(&grid, false);
     viewport.setScrollBarsShown(true, true);
     addAndMakeVisible(viewport);
+    addAndMakeVisible(velocityLane);
 
     setThemeColours(bgColour, panelColour, raisedColour, accentColour, textColour, dimColour, lineColour);
     startTimerHz(20);
@@ -1401,6 +1543,7 @@ void PianoRollView::timerCallback()
 {
     if (isVisible() && engine.isPlaying())
         grid.repaint();
+        velocityLane.repaint();
 }
 
 void PianoRollView::paint(juce::Graphics& g)
@@ -1441,7 +1584,9 @@ void PianoRollView::resized()
     auto body = getLocalBounds().withTrimmedTop(30);
     const int sideW = juce::jmin(276, body.getWidth() / 3);
     auto side = body.removeFromRight(sideW).reduced(10, 8);
+    auto velArea = body.removeFromBottom(58);
     viewport.setBounds(body);
+    velocityLane.setBounds(velArea);
     grid.refreshSize();
 
     sideToolsLabel.setBounds(side.removeFromTop(16));
@@ -1487,5 +1632,155 @@ void PianoRollView::resized()
     densitySlider.setBounds(odRow);
     side.removeFromTop(6);
     genRandomBtn.setBounds(side.removeFromTop(26));
+}
+
+bool PianoRollView::keyPressed(const juce::KeyPress& key)
+{
+    return grid.keyPressed(key);
+}
+
+void PianoRollView::VelocityLane::paint(juce::Graphics& g)
+{
+    const int w = getWidth();
+    const int h = getHeight();
+    g.fillAll(owner.panelColour.darker(0.25f));
+    g.setColour(owner.lineColour);
+    g.drawHorizontalLine(0, 0.0f, static_cast<float>(w));
+
+    const int scrollX = owner.viewport.getViewPositionX();
+    Clip clip;
+    const bool hasClip = (owner.findClipCopy(clip) != nullptr);
+
+    // Subtle horizontal level lines (50%, 100%).
+    g.setColour(owner.lineColour.withAlpha(0.35f));
+    g.drawHorizontalLine(h / 2, static_cast<float>(Grid::keyWidth), static_cast<float>(w));
+
+    if (hasClip)
+    {
+        const int lengthBeats = juce::jmax(1, clip.lengthBeats);
+        g.saveState();
+        g.reduceClipRegion(Grid::keyWidth, 1, w - Grid::keyWidth, h - 1);
+
+        // Bar / beat ticks aligned with the piano roll grid above.
+        for (int b = 0; b <= lengthBeats; ++b)
+        {
+            const int x = Grid::keyWidth + static_cast<int>(std::lround(b * Grid::pixelsPerBeat)) - scrollX;
+            if (x < Grid::keyWidth - 2 || x > w + 2)
+                continue;
+            const bool isBar = (b % beatsPerBar) == 0;
+            g.setColour(owner.lineColour.withAlpha(isBar ? 0.7f : 0.25f));
+            g.drawVerticalLine(x, 1.0f, static_cast<float>(h));
+        }
+
+        // Velocity bars (1..127).
+        const float maxBarH = static_cast<float>(juce::jmax(8, h - 10));
+        for (const auto& mn : clip.midiNotes)
+        {
+            const float x = static_cast<float>(Grid::keyWidth) + static_cast<float>(mn.startBeat) * Grid::pixelsPerBeat - static_cast<float>(scrollX);
+            if (x < Grid::keyWidth - 10 || x > w + 10)
+                continue;
+            const bool selected = (mn.id == owner.grid.selectedNoteId || owner.grid.selectedNoteIds.count(mn.id) > 0);
+            const float frac = juce::jlimit(0.0f, 1.0f, static_cast<float>(mn.velocity) / 127.0f);
+            const float barH = juce::jmax(3.0f, frac * maxBarH);
+            const float barW = 7.0f;
+            const float topY = static_cast<float>(h - 3) - barH;
+            const juce::Colour col = mn.muted ? owner.dimColour
+                                   : (selected ? owner.textColour : owner.accentColour);
+            g.setColour(col.withAlpha(mn.muted ? 0.4f : (selected ? 0.95f : 0.78f)));
+            g.fillRoundedRectangle(x, topY, barW, barH, 1.5f);
+            g.setColour(col);
+            g.fillRect(x - 1.0f, topY, barW + 2.0f, 2.5f);
+        }
+
+        g.restoreState();
+    }
+
+    // Left key-column gutter label.
+    g.setColour(owner.panelColour);
+    g.fillRect(0, 1, Grid::keyWidth - 1, h - 1);
+    g.setColour(owner.lineColour.brighter(0.25f));
+    g.drawVerticalLine(Grid::keyWidth - 1, 0.0f, static_cast<float>(h));
+    g.setColour(owner.dimColour);
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    g.drawText("VEL", 4, 2, Grid::keyWidth - 10, 16, juce::Justification::centredRight, false);
+    g.setFont(juce::Font(juce::FontOptions(8.5f)));
+    g.drawText("127", 4, 18, Grid::keyWidth - 10, 12, juce::Justification::centredRight, false);
+    g.drawText("1", 4, h - 14, Grid::keyWidth - 10, 12, juce::Justification::centredRight, false);
+}
+
+void PianoRollView::VelocityLane::applyVelocityAt(juce::Point<int> pt, bool pushUndo)
+{
+    if (pt.x < Grid::keyWidth)
+        return;
+
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+
+    const int h = getHeight();
+    const float maxBarH = static_cast<float>(juce::jmax(8, h - 10));
+    const float frac = juce::jlimit(0.0f, 1.0f, static_cast<float>((h - 3) - pt.y) / maxBarH);
+    const int newVel = juce::jlimit(1, 127, static_cast<int>(std::lround(frac * 127.0f)));
+    const int scrollX = owner.viewport.getViewPositionX();
+
+    int hitId = -1;
+    float bestDist = 14.0f;
+    for (const auto& mn : clip.midiNotes)
+    {
+        const float barX = static_cast<float>(Grid::keyWidth) + static_cast<float>(mn.startBeat) * Grid::pixelsPerBeat - static_cast<float>(scrollX) + 3.5f;
+        const float d = std::abs(static_cast<float>(pt.x) - barX);
+        if (d < bestDist)
+        {
+            bestDist = d;
+            hitId = mn.id;
+        }
+    }
+
+    if (hitId < 0)
+        return;
+
+    if (pushUndo && !pushedUndoThisDrag)
+    {
+        owner.engine.pushUndoSnapshot();
+        pushedUndoThisDrag = true;
+    }
+
+    owner.grid.selectedNoteId = hitId;
+    if (owner.grid.selectedNoteIds.count(hitId) == 0)
+    {
+        owner.grid.selectedNoteIds.clear();
+        owner.grid.selectedNoteIds.insert(hitId);
+    }
+    owner.grid.defaultVelocity = newVel;
+    owner.velSlider.setValue(static_cast<double>(newVel), juce::dontSendNotification);
+    owner.modifyTargetClip([hitId, newVel](Clip& c)
+    {
+        for (auto& mn : c.midiNotes)
+        {
+            if (mn.id == hitId)
+            {
+                mn.velocity = newVel;
+                break;
+            }
+        }
+    });
+    owner.grid.repaint();
+    repaint();
+}
+
+void PianoRollView::VelocityLane::mouseDown(const juce::MouseEvent& event)
+{
+    pushedUndoThisDrag = false;
+    applyVelocityAt(event.getPosition(), true);
+}
+
+void PianoRollView::VelocityLane::mouseDrag(const juce::MouseEvent& event)
+{
+    applyVelocityAt(event.getPosition(), true);
+}
+
+void PianoRollView::VelocityLane::mouseUp(const juce::MouseEvent&)
+{
+    pushedUndoThisDrag = false;
 }
 } // namespace studio

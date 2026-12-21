@@ -69,6 +69,7 @@ public:
 
     void openEditor(int index);
     void closeAllEditors();
+    void setEditorsAlwaysOnTop(bool onTop);
 
     //  ---- Project XML persistence -----------------------------------------------------------
     void saveToXml(juce::XmlElement& parent) const;
@@ -85,5 +86,6 @@ private:
     juce::MidiBuffer slotMidi;
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;
+    std::atomic<bool> editorsAlwaysOnTop { true };
 };
 } // namespace studio

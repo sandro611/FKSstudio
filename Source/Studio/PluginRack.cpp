@@ -383,6 +383,7 @@ void PluginRack::openEditor(int index)
         slot->description.name,
         std::move(editor),
         [slot] { slot->editorWindow.reset(); });
+    slot->editorWindow->setAlwaysOnTop(editorsAlwaysOnTop.load());
 }
 
 void PluginRack::closeAllEditors()
@@ -455,6 +456,17 @@ void PluginRack::loadFromXml(const juce::XmlElement& parent,
                                                                                    static_cast<int>(block.getSize()));
             }
         }
+    }
+}
+
+void PluginRack::setEditorsAlwaysOnTop(bool onTop)
+{
+    editorsAlwaysOnTop.store(onTop);
+    const juce::ScopedLock scoped(lock);
+    for (auto& slot : slots)
+    {
+        if (slot != nullptr && slot->editorWindow != nullptr)
+            slot->editorWindow->setAlwaysOnTop(onTop);
     }
 }
 } // namespace studio
