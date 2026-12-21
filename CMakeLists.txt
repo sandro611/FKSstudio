@@ -82,6 +82,7 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/ArrangerView.cpp
     Source/Studio/PluginRack.cpp
     Source/Studio/MixerView.cpp
+        Source/Studio/PianoRollView.cpp
     Source/Processor.cpp
     Source/Editor.cpp
     Source/FxPanel.cpp
