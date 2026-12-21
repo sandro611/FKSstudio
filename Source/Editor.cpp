@@ -1076,7 +1076,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     setupLabel(tempoLabel, "TEMPO");
     setupLabel(masterLabel, "MASTER");
     setupLabel(sampleNameLabel, "No sample loaded");
-    setupLabel(editSectionLabel, "SAMPLE EDIT  —  DRAG ORANGE HANDLES TO TRIM, GREEN LINES TO SLICE");
+    setupLabel(editSectionLabel, "SAMPLE EDIT  -  DRAG ORANGE HANDLES TO TRIM, GREEN LINES TO SLICE");
     setupLabel(trimStartLabel, "TRIM IN");
     setupLabel(trimEndLabel, "TRIM OUT");
     setupLabel(fadeInLabel, "FADE IN");
