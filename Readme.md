@@ -175,7 +175,45 @@ Open **Preferences** from the top bar for three dedicated tabs:
 - **MIDI** – MIDI Clock In/Out routing.
 - **PLUGINS** – Custom VST3 scan directories, crash-safe plugin scanning (dead-man's pedal file `FKStracker/vst3-deadman.txt`, exception catching, and automatic blacklisting of crashing plugins), and discovered plugin list.
 
+## Building and installation
 
+Requires **CMake >= 3.22** and a **C++17** compiler. **JUCE 8.0.4** is fetched automatically via `FetchContent`.
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+```
+
+Prebuilt artifacts for Windows, macOS, and Linux are produced automatically by GitHub Actions workflows in `.github/workflows/`.
+
+## Project layout
+
+```text
+FKSstudio/
+├── CMakeLists.txt
+├── Readme.md
+├── Source/
+│   ├── Shared.h
+│   ├── Processor.h / Processor.cpp
+│   ├── Editor.h / Editor.cpp
+│   ├── TrackFx.h
+│   ├── FxPanel.h / FxPanel.cpp
+│   └── Studio/
+│       ├── StudioEngine.h / StudioEngine.cpp
+│       ├── StudioMain.cpp
+│       ├── ArrangerView.h / ArrangerView.cpp
+│       ├── MixerView.h / MixerView.cpp
+│       ├── PianoRollView.h / PianoRollView.cpp
+│       └── PluginRack.h / PluginRack.cpp
+├── Tests/
+│   ├── engine_test.cpp
+│   └── fx_test.cpp
+└── .github/
+    └── workflows/
+        ├── build-windows.yml
+        ├── build-macos.yml
+        └── build-linux.yml
+```
 
 ## License
 
