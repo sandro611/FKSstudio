@@ -1,4 +1,3 @@
-
 #include "Processor.h"
 #include "Editor.h"
 
@@ -839,6 +838,8 @@ char FrankensteinAudioProcessor::commandLetter(int command)
 void FrankensteinAudioProcessor::initialiseEmptyPatterns()
 {
     const juce::SpinLock::ScopedLockType lock(patternLock);
+    for (auto& row : clipIterations)
+        row.fill(-1);
     for (auto& pattern : patternBank)
         for (auto& track : pattern)
             for (auto& cell : track)
@@ -2300,6 +2301,27 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     midiMessages.swapWith(generatedMidi);
 }
 
+int FrankensteinAudioProcessor::getClipIteration(int clip, int iter) const
+{
+    if (clip < 0 || clip >= patternCount || iter < 0 || iter >= iterationCount)
+        return -1;
+    return clipIterations[static_cast<size_t>(clip)][static_cast<size_t>(iter)];
+}
+
+void FrankensteinAudioProcessor::setClipIteration(int clip, int iter, int pattern)
+{
+    if (clip < 0 || clip >= patternCount || iter < 0 || iter >= iterationCount)
+        return;
+    clipIterations[static_cast<size_t>(clip)][static_cast<size_t>(iter)] =
+        (pattern >= 0 && pattern < patternCount) ? pattern : -1;
+}
+
+int FrankensteinAudioProcessor::resolveClipIteration(int clip, int iter) const
+{
+    const int stored = getClipIteration(clip, iter);
+    return stored >= 0 ? stored : juce::jlimit(0, patternCount - 1, clip);
+}
+
 void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData)
 {
     auto state = parameters.copyState();
@@ -2383,6 +2405,16 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
         tracker.addChild(track, -1, nullptr);
     }
 
+    juce::ValueTree itersTree("ClipIterations");
+    for (int p = 0; p < patternCount; ++p)
+    {
+        juce::String vals;
+        for (int it = 0; it < iterationCount; ++it)
+            vals << getClipIteration(p, it) << (it + 1 < iterationCount ? "," : "");
+        itersTree.setProperty("p" + juce::String(p), vals, nullptr);
+    }
+    tracker.addChild(itersTree, -1, nullptr);
+
     state.addChild(tracker, -1, nullptr);
 
     juce::MemoryOutputStream stream(destinationData, false);
@@ -2401,6 +2433,22 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
     auto tracker = state.getChildWithName("TrackerData");
     if (!tracker.isValid() && parameterState.isValid())
         tracker = parameterState.getChildWithName("TrackerData");
+    if (tracker.isValid())
+    {
+        for (auto& row : clipIterations)
+            row.fill(-1);
+        const auto itersTree = tracker.getChildWithName("ClipIterations");
+        if (itersTree.isValid())
+        {
+            for (int p = 0; p < patternCount; ++p)
+            {
+                const auto tokens = juce::StringArray::fromTokens(
+                    itersTree.getProperty("p" + juce::String(p)).toString(), ",", "");
+                for (int it = 0; it < juce::jmin(iterationCount, tokens.size()); ++it)
+                    setClipIteration(p, it, tokens[it].getIntValue());
+            }
+        }
+    }
     auto effects = state.getChildWithName("TrackFx");
     if (!effects.isValid() && parameterState.isValid())
         effects = parameterState.getChildWithName("TrackFx");
