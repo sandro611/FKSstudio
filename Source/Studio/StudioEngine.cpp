@@ -1,5 +1,21 @@
 #include "StudioEngine.h"
 #include <algorithm>
+#if JUCE_WINDOWS && defined(_MSC_VER)
+#include <excpt.h>
+static int scanNextFileSeh(juce::PluginDirectoryScanner* scanner, juce::String* pluginName, bool* outKeepGoing)
+{
+    __try
+    {
+        *outKeepGoing = scanner->scanNextFile(true, *pluginName);
+        return 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        *outKeepGoing = false;
+        return 1;
+    }
+}
+#endif
 
 namespace studio
 {
@@ -113,12 +129,15 @@ int StudioEngine::scanDefaultVst3Plugins()
     const auto deadManFile = settingsFile().getParentDirectory().getChildFile("vst3-deadman.txt");
     deadManFile.getParentDirectory().createDirectory();
 
-    // If a previous scan crashed mid-plugin, blacklist that file so it never crashes again.
+    // If a previous scan crashed mid-plugin, blacklist it and persist immediately.
     if (deadManFile.existsAsFile())
     {
         const auto crashed = deadManFile.loadFileAsString().trim();
         if (crashed.isNotEmpty())
+        {
             knownPlugins.addToBlacklist(crashed);
+            saveKnownPlugins();
+        }
         deadManFile.deleteFile();
     }
 
@@ -137,22 +156,55 @@ int StudioEngine::scanDefaultVst3Plugins()
                 searchPaths.addIfNotAlreadyThere(dir);
         }
 
-        juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, deadManFile, true);
+        // allowPluginsWhichRequireAsynchronousInstantiation = false avoids Windows sync-scan crashes.
+        juce::PluginDirectoryScanner scanner(knownPlugins, *format, searchPaths, true, deadManFile, false);
         juce::String pluginName;
-        while (true)
+        int guard = 0;
+        while (guard++ < 4096)
         {
+            const auto nextFile = scanner.getNextPluginFileThatWillBeScanned();
+            if (nextFile.isNotEmpty())
+            {
+                // Avoid scanning our own plugin inside the host process.
+                if (juce::File(nextFile).getFileName().containsIgnoreCase("FKStracker"))
+                {
+                    if (!scanner.skipNextFile())
+                        break;
+                    continue;
+                }
+                deadManFile.replaceWithText(nextFile);
+            }
+
+            pluginName.clear();
             bool keepGoing = false;
+            bool crashed = false;
+#if JUCE_WINDOWS && defined(_MSC_VER)
+            if (scanNextFileSeh(&scanner, &pluginName, &keepGoing) != 0)
+                crashed = true;
+#else
             try
             {
                 keepGoing = scanner.scanNextFile(true, pluginName);
             }
             catch (...)
             {
-                const auto failed = scanner.getNextPluginFileThatWillBeScanned();
-                if (failed.isNotEmpty())
-                    knownPlugins.addToBlacklist(failed);
-                keepGoing = true;
+                crashed = true;
             }
+#endif
+            if (crashed)
+            {
+                if (nextFile.isNotEmpty())
+                {
+                    knownPlugins.addToBlacklist(nextFile);
+                    saveKnownPlugins();
+                }
+                deadManFile.deleteFile();
+                if (!scanner.skipNextFile())
+                    break;
+                continue;
+            }
+
+            deadManFile.deleteFile();
             if (pluginName.isNotEmpty())
                 ++found;
             if (!keepGoing)
