@@ -76,6 +76,9 @@ public:
     void clear();
 
     void openEditor(int index);
+    void closeEditor(int index);
+    void toggleEditor(int index);
+    bool isEditorOpen(int index) const;
     void closeAllEditors();
     void setEditorsAlwaysOnTop(bool onTop);
 

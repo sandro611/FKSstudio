@@ -124,6 +124,7 @@ private:
         juce::StringArray midiOutIds;
         juce::ComboBox audioInBox;
         juce::TextButton monitorBtn { "MON" };
+        juce::TextButton vstUiBtn { "UI" };
     };
 
     StudioEngine& engine;

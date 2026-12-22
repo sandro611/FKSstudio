@@ -1347,6 +1347,50 @@ void LaneHeaders::rebuild()
         header->edit.setColour(juce::TextButton::textColourOffId, textColour);
         addAndMakeVisible(header->edit);
 
+        if (lane->type == LaneType::vst)
+        {
+            header->vstUiBtn.setClickingTogglesState(true);
+            header->vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
+            header->vstUiBtn.setTooltip("Show / hide VST UI");
+            header->vstUiBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            header->vstUiBtn.setColour(juce::TextButton::buttonOnColourId, accent.withAlpha(0.35f));
+            header->vstUiBtn.setColour(juce::TextButton::textColourOffId, textColour);
+            header->vstUiBtn.setColour(juce::TextButton::textColourOnId, accent);
+            header->vstUiBtn.onClick = [this, i]
+            {
+                if (auto* l = engine.getLane(i))
+                {
+                    if (l->fxRack.getNumSlots() > 0)
+                        l->fxRack.toggleEditor(0);
+                    else if (onOpenMidiClip)
+                    {
+                        auto list = *l->getClips();
+                        int targetClipId = -1;
+                        if (list.empty())
+                        {
+                            Clip clip;
+                            clip.id = l->nextClipId++;
+                            clip.startBeat = 0;
+                            clip.lengthBeats = 16;
+                            targetClipId = clip.id;
+                            list.push_back(clip);
+                            l->setClips(std::move(list));
+                        }
+                        else
+                        {
+                            targetClipId = list.front().id;
+                        }
+                        if (targetClipId >= 0)
+                            onOpenMidiClip(i, targetClipId);
+                    }
+                    if (i >= 0 && i < static_cast<int>(headers.size()))
+                        headers[static_cast<size_t>(i)]->vstUiBtn.setToggleState(
+                            l->fxRack.isEditorOpen(0), juce::dontSendNotification);
+                }
+            };
+            addAndMakeVisible(header->vstUiBtn);
+        }
+
         header->remove.setTooltip("Remove lane");
         header->remove.setColour(juce::TextButton::buttonColourId, panelRaised);
         header->remove.setColour(juce::TextButton::textColourOffId, dimText);
@@ -1539,7 +1583,9 @@ void LaneHeaders::resized()
     {
         auto& h = *headers[i];
         const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
-        h.name.setBounds(10, y + 4, getWidth() - 20, 18);
+        h.name.setBounds(10, y + 4, h.type == LaneType::vst ? (getWidth() - 60) : (getWidth() - 20), 18);
+        if (h.type == LaneType::vst)
+            h.vstUiBtn.setBounds(getWidth() - 46, y + 3, 38, 18);
         h.mute.setBounds(8, y + 25, 26, 23);
         h.solo.setBounds(36, y + 25, 26, 23);
         h.edit.setBounds(68, y + 25, 68, 23);

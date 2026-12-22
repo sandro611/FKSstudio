@@ -125,6 +125,7 @@ private:
 
     juce::Label titleLabel;
     juce::TextButton instBtn { "INST: NONE" };
+    juce::TextButton vstUiBtn { "UI" };
     std::unique_ptr<juce::FileChooser> vstChooser;
     juce::Label snapLabel;
     juce::ComboBox snapBox;

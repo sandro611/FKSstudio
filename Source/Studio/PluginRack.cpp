@@ -426,6 +426,32 @@ void PluginRack::openEditor(int index)
     slot->editorWindow->setAlwaysOnTop(editorsAlwaysOnTop.load());
 }
 
+bool PluginRack::isEditorOpen(int index) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (index < 0 || index >= static_cast<int>(slots.size()))
+        return false;
+    const auto* slot = slots[static_cast<size_t>(index)].get();
+    return slot != nullptr && slot->editorWindow != nullptr;
+}
+
+void PluginRack::closeEditor(int index)
+{
+    const juce::ScopedLock scoped(lock);
+    if (index < 0 || index >= static_cast<int>(slots.size()))
+        return;
+    if (auto* slot = slots[static_cast<size_t>(index)].get())
+        slot->editorWindow.reset();
+}
+
+void PluginRack::toggleEditor(int index)
+{
+    if (isEditorOpen(index))
+        closeEditor(index);
+    else
+        openEditor(index);
+}
+
 void PluginRack::closeAllEditors()
 {
     const juce::ScopedLock scoped(lock);

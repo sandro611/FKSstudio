@@ -1084,6 +1084,26 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     instBtn.onClick = [this] { showInstrumentMenu(); };
     addAndMakeVisible(instBtn);
 
+    vstUiBtn.setClickingTogglesState(true);
+    vstUiBtn.setTooltip("Show / hide VST UI");
+    vstUiBtn.onClick = [this]
+    {
+        if (auto* lane = engine.getLane(targetLane))
+        {
+            if (lane->fxRack.getNumSlots() > 0)
+            {
+                lane->fxRack.toggleEditor(0);
+                vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
+            }
+            else
+            {
+                vstUiBtn.setToggleState(false, juce::dontSendNotification);
+                showInstrumentMenu();
+            }
+        }
+    };
+    addAndMakeVisible(vstUiBtn);
+
     snapLabel.setText("SNAP", juce::dontSendNotification);
     snapLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     addAndMakeVisible(snapLabel);
@@ -1398,6 +1418,10 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     }
     instBtn.setColour(juce::TextButton::buttonColourId, raisedColour);
     instBtn.setColour(juce::TextButton::textColourOffId, accentColour);
+    vstUiBtn.setColour(juce::TextButton::buttonColourId, raisedColour);
+    vstUiBtn.setColour(juce::TextButton::buttonOnColourId, accentColour.withAlpha(0.32f));
+    vstUiBtn.setColour(juce::TextButton::textColourOffId, textColour);
+    vstUiBtn.setColour(juce::TextButton::textColourOnId, accentColour);
     for (auto* b : std::initializer_list<SymbolButton*> {
              &splitBtn, &extendBtn, &shortenBtn, &cutBtn, &clearBtn, &closeBtn,
              &drawToolBtn, &brushToolBtn, &joinBtn, &muteBtn, &quantBtn, &genRandomBtn })
@@ -1453,6 +1477,7 @@ void PianoRollView::refreshHeader()
     }
     if (lane->fxRack.getNumSlots() > 0)
         instBtn.setButtonText("INST: " + lane->fxRack.getPluginName(0));
+        vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
     else
         instBtn.setButtonText("INST: SELECT VST...");
 }
@@ -1689,7 +1714,9 @@ void PianoRollView::resized()
     bar.removeFromRight(4);
     snapLabel.setBounds(bar.removeFromRight(36));
     bar.removeFromRight(10);
-    instBtn.setBounds(bar.removeFromRight(175));
+    vstUiBtn.setBounds(bar.removeFromRight(30));
+    bar.removeFromRight(4);
+    instBtn.setBounds(bar.removeFromRight(160));
     bar.removeFromRight(8);
     titleLabel.setBounds(bar);
 
