@@ -8,29 +8,30 @@ Notes run down the screen and tracks run across. Each pattern line can contain a
 
 ## Contents
 
-- [FKStracker](#fkstracker)
-- [Samples and playback](#samples-and-playback)
-- [Time and pitch modes](#time-and-pitch-modes)
-- [Tracker effects](#tracker-effects)
-- [Track FX & Stereo Width](#track-fx--stereo-width)
-- [Track outputs and DAW routing](#track-outputs-and-daw-routing)
-- [Clip launcher, Iterations & Memos](#clip-launcher-iterations--memos)
-- [Per-track primary / secondary playback](#per-track-primary--secondary-playback)
-- [Editing patterns](#editing-patterns)
-- [Sample library, oscilloscope, themes & undo](#sample-library-oscilloscope-themes--undo)
-- [FKStracker Studio](#fkstracker-studio)
-  - [Navigation, transport & recording](#navigation-transport--recording)
-  - [Lane types & external I/O](#lane-types--external-io)
-  - [Loop selection markers](#loop-selection-markers)
-  - [Piano Roll (MIDI & VST lanes)](#piano-roll-midi--vst-lanes)
-  - [Audio lane editing](#audio-lane-editing)
-  - [Automation Lanes & Record-Only mode](#automation-lanes--record-only-mode)
-  - [Docked Mixer, Core Effects & VST3 Rack](#docked-mixer-core-effects--vst3-rack)
-  - [Bake (offline export & loudness)](#bake-offline-export--loudness)
-  - [Preferences & GPU-accelerated OpenGL GUI](#preferences--gpu-accelerated-opengl-gui)
-- [Building and installation](#building-and-installation)
-- [Project layout](#project-layout)
-- [License](#license)
+* [FKStracker](#fkstracker)
+* [Samples and playback](#samples-and-playback)
+* [Time and pitch modes](#time-and-pitch-modes)
+* [Tracker effects](#tracker-effects)
+* [Track FX & Stereo Width](#track-fx--stereo-width)
+* [Track outputs and DAW routing](#track-outputs-and-daw-routing)
+* [Clip launcher, Iterations & Memos](#clip-launcher-iterations--memos)
+* [Per-track primary / secondary playback](#per-track-primary--secondary-playback)
+* [Editing patterns](#editing-patterns)
+* [Sample library, oscilloscope, themes & undo](#sample-library-oscilloscope-themes--undo)
+* [FKStracker Studio](#fkstracker-studio)
+  * [Navigation, transport & recording](#navigation-transport--recording)
+  * [Lane types & external I/O](#lane-types--external-io)
+  * [Live Sequences (`SEQ`)](#live-sequences-seq)
+  * [Loop selection markers](#loop-selection-markers)
+  * [Piano Roll (MIDI & VST lanes)](#piano-roll-midi--vst-lanes)
+  * [Audio lane editing](#audio-lane-editing)
+  * [Automation Lanes & Record-Only mode](#automation-lanes--record-only-mode)
+  * [Docked Mixer, Core Effects & VST3 Rack](#docked-mixer-core-effects--vst3-rack)
+  * [Bake (offline export & loudness)](#bake-offline-export--loudness)
+  * [Preferences & GPU-accelerated OpenGL GUI](#preferences--gpu-accelerated-opengl-gui)
+* [Building and installation](#building-and-installation)
+* [Project layout](#project-layout)
+* [License](#license)
 
 ## FKStracker
 
@@ -40,10 +41,10 @@ FKStracker is the main tracker instrument. It provides **eight independent sampl
 
 Each line can contain:
 
-- **Note** – the pitch to play.
-- **Slice** – the selected region of the loaded sample.
-- **Velocity** – the note's velocity.
-- **Effect** – an effect command and its two hexadecimal parameters (`x` followed by `y`).
+* **Note** – the pitch to play.
+* **Slice** – the selected region of the loaded sample.
+* **Velocity** – the note's velocity.
+* **Effect** – an effect command and its two hexadecimal parameters (`x` followed by `y`).
 
 Each track is monophonic: triggering a new note fades the previous note out like a traditional tracker channel. A command on an empty line acts on the note that is still sounding, and `C00` on an empty line triggers note-off.
 
@@ -57,9 +58,9 @@ Each track loads its own audio file (`WAV`, `AIFF`, `FLAC`, `OGG`, etc.) with pe
 
 Each track has a **TIME** mode and **per-track time-stretching algorithm** selector (`stretchAlgo`) beneath its sample controls:
 
-- **Original speed** – Pitch and playback speed move together like a record.
-- **Keep tempo** – Pitch changes without changing playback speed. Set `SAMPLE BPM` to match the loop's original tempo (`0` keeps the sample's own speed).
-- **Fit to lines** – Stretches the sample region to fit a specified number of pattern lines regardless of pitch.
+* **Original speed** – Pitch and playback speed move together like a record.
+* **Keep tempo** – Pitch changes without changing playback speed. Set `SAMPLE BPM` to match the loop's original tempo (`0` keeps the sample's own speed).
+* **Fit to lines** – Stretches the sample region to fit a specified number of pattern lines regardless of pitch.
 
 Time-stretch algorithm choices are stored per track in `SampleSettings`, persisted in project state, and memorized by **SamplMemo**.
 
@@ -67,34 +68,34 @@ Time-stretch algorithm choices are stored per track in `SampleSettings`, persist
 
 Commands use a single letter/digit followed by two hex digits (`xy`):
 
-- `0xy` – Arpeggio (root, `+x`, `+y` semitones)
-- `1xy` / `2xy` – Pitch slide up / down (`xy/32` semitones per tick)
-- `4xy` – Vibrato (`x` speed, `y` depth)
-- `7xy` – Tremolo (`x` speed, `y` depth)
-- `8xy` – Pan (`00` left, `80` center, `FF` right)
-- `9xy` – Sample offset (`xy/256` into slice)
-- `Axy` – Volume slide (`x` up, `y` down per tick)
-- `Cx` – Note cut at tick `x` (`C00` = note off)
-- `Dx` – Note delay by `x` ticks
-- `Exy` – Roll (repeat note `x` times per row for `y` rows)
-- `Fxy` – Reverse (`00` forward, non-zero backwards)
-- `Lxy` – Note level (`FF` full)
-- `Rxy` – Retrigger every `x` ticks with fade `y`
-- `Sxy` – Time stretch (`00` off, `FF` freeze, else `2^(xy/20)`)
-- `Wx` – Stretch window (`0` = 46 ms to `4` = 740 ms)
-- `Xxy` – Extend / override slice count (`1, 2, 4, 8, 16, 32`)
+* `0xy` – Arpeggio (root, `+x`, `+y` semitones)
+* `1xy` / `2xy` – Pitch slide up / down (`xy/32` semitones per tick)
+* `4xy` – Vibrato (`x` speed, `y` depth)
+* `7xy` – Tremolo (`x` speed, `y` depth)
+* `8xy` – Pan (`00` left, `80` center, `FF` right)
+* `9xy` – Sample offset (`xy/256` into slice)
+* `Axy` – Volume slide (`x` up, `y` down per tick)
+* `Cx` – Note cut at tick `x` (`C00` = note off)
+* `Dx` – Note delay by `x` ticks
+* `Exy` – Roll (repeat note `x` times per row for `y` rows)
+* `Fxy` – Reverse (`00` forward, non-zero backwards)
+* `Lxy` – Note level (`FF` full)
+* `Rxy` – Retrigger every `x` ticks with fade `y`
+* `Sxy` – Time stretch (`00` off, `FF` freeze, else `2^(xy/20)`)
+* `Wx` – Stretch window (`0` = 46 ms to `4` = 740 ms)
+* `Xxy` – Extend / override slice count (`1, 2, 4, 8, 16, 32`)
 
 ## Track FX & Stereo Width
 
 Each track has its own independent effects panel (`TRACK FX` in the top-right corner). Processing runs after sample playback and tracker effects, before the tracks are mixed, and saves with the project.
 
-- **8-point Graphic EQ** – Low shelf, 6 bell filters, and high shelf (drag to move, Shift for level only, Ctrl for frequency only, wheel for width, double-click to flatten).
-- **EFFECTS (6)** – Dedicated pure C++ DSP engines organized across Saturation, Echo, Reverb, plus:
-  - **Delay** (`TIME 10..2000 ms`, `FEEDBACK 0..92%`, `STEREO SPREAD 0..100%`, `MIX 0..100%`)
-  - **Chorus** (`RATE 0.05..5.00 Hz`, `DEPTH 0..100%`, `DELAY 2..30 ms`, `MIX 0..100%`)
-  - **Phaser** (`RATE 0.05..5.00 Hz`, `DEPTH 0..100%`, `FEEDBACK -90..90%`, `MIX 0..100%`)
-- **Signal chain**: `EQ > SATURATION > COMPRESSOR > ECHO > REVERB > DELAY > CHORUS > PHASER`.
-- **Pan & Stereo Wideness** – Mid/Side **Wideness** slider (`0%–200%`, default `100%`) beside the Pan slider, paired with a live stereo **wideness meter**.
+* **8-point Graphic EQ** – Low shelf, 6 bell filters, and high shelf (drag to move, Shift for level only, Ctrl for frequency only, wheel for width, double-click to flatten).
+* **EFFECTS (6)** – Dedicated pure C++ DSP engines organized across Saturation, Echo, Reverb, plus:
+  * **Delay** (`TIME 10..2000 ms`, `FEEDBACK 0..92%`, `STEREO SPREAD 0..100%`, `MIX 0..100%`)
+  * **Chorus** (`RATE 0.05..5.00 Hz`, `DEPTH 0..100%`, `DELAY 2..30 ms`, `MIX 0..100%`)
+  * **Phaser** (`RATE 0.05..5.00 Hz`, `DEPTH 0..100%`, `FEEDBACK -90..90%`, `MIX 0..100%`)
+* **Signal chain**: `EQ > SATURATION > COMPRESSOR > ECHO > REVERB > DELAY > CHORUS > PHASER`.
+* **Pan & Stereo Wideness** – Mid/Side **Wideness** slider (`0%–200%`, default `100%`) beside the Pan slider, paired with a live stereo **wideness meter**.
 
 ## Track outputs and DAW routing
 
@@ -102,25 +103,25 @@ All eight tracks can be routed through the main stereo output or individual mult
 
 ## Clip launcher, Iterations & Memos
 
-- **Playback modes**: **Immediate** switches clips right away; **Quantized** queues the next clip until the current clip reaches its end (marked with `>` while waiting).
-- **Clip Iterations (4 squares under every clip)**:
-  - Each clip has **4 independent iteration versions** (`1`–`4`), placed directly underneath every clip in both the **Tracker clip launcher** and the **Arranger timeline**.
-  - By default, each iteration **follows the main clip pattern live**. Clicking an iteration square views/edits it; changing or clearing a cell forks a custom copy for that iteration.
-  - In the Arranger, tracker clips auto-cycle through iterations `1 -> 2 -> 3 -> 4 -> 1...` per pattern loop, persisted under `<ClipIterations autoCycle="...">`.
-- **MuteMemo (`M.MEMO`)**: Memorizes and recalls per-clip track mute states automatically when switching clips.
-- **SamplMemo (`S.MEMO`)**: Memorizes and recalls per-clip sample settings when switching clips.
+* **Playback modes**: **Immediate** switches clips right away; **Quantized** queues the next clip until the current clip reaches its end (marked with `>` while waiting).
+* **Clip Iterations (4 squares under every clip)**:
+  * Each clip has **4 independent iteration versions** (`1`–`4`), placed directly underneath every clip in both the **Tracker clip launcher** and the **Arranger timeline**.
+  * By default, each iteration **follows the main clip pattern live**. Clicking an iteration square views/edits it; changing or clearing a cell forks a custom copy for that iteration.
+  * In the Arranger, tracker clips auto-cycle through iterations `1 -> 2 -> 3 -> 4 -> 1...` per pattern loop, persisted under `<ClipIterations autoCycle="...">`.
+* **MuteMemo (`M.MEMO`)**: Memorizes and recalls per-clip track mute states automatically when switching clips.
+* **SamplMemo (`S.MEMO`)**: Memorizes and recalls per-clip sample settings when switching clips.
 
 ## Per-track primary / secondary playback
 
 Above the tracker grid next to each loaded sample name are individual **PLAY (`>`)** and **STOP (`[]`)** buttons:
 
-- **STOP (`[]`)** disables that track from tracker playback immediately.
-- **PLAY (`>`)** enables the track immediately when stopped, or queues it to re-enter quantized to the main tracker playback when running.
+* **STOP (`[]`)** disables that track from tracker playback immediately.
+* **PLAY (`>`)** enables the track immediately when stopped, or queues it to re-enter quantized to the main tracker playback when running.
 
 ## Editing patterns
 
-- Left-click and drag notes to move cells (note, velocity, slice, and command move together).
-- Standard copy, paste, delete, clear pattern, undo, and redo (up to 15 undo steps).
+* Left-click and drag notes to move cells (note, velocity, slice, and command move together).
+* Standard copy, paste, delete, clear pattern, undo, and redo (up to 15 undo steps).
 
 ## Sample library, oscilloscope, themes & undo
 
@@ -132,47 +133,58 @@ Includes a built-in sample folder browser, live waveform oscilloscope, selectabl
 
 ### Navigation, transport & recording
 
-- **Startup & top bar**: Ordered **`TRACKER`**, **`ARRANGER`**, **`BAKE`** — the app always opens on the **Tracker** page.
-- **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
-- **Arm-first recording (`REC` then `PLAY`)**:
-  - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
-  - **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio clip at the start beat.
-  - **MIDI / VST lanes** record incoming `noteOn`/`noteOff` events with exact beat positions and velocities (`1..127`) into a new MIDI clip on stop.
-- **Keyboard shortcuts**:
-  - `Space` – Play / Stop
-  - **Numpad `.`** (or `.` when no text field is focused) – Jump playhead straight to **`001:1`**
-  - `Ctrl+S` / `Cmd+S` – Save (overwrites current project file, or opens Save As if unsaved)
-  - `Ctrl+Shift+S` / `Cmd+Shift+S` – Save As
-  - `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) – Undo / Redo
-- **Unsaved changes prompt**: Window title shows `*` when dirty and prompts Save / Don't Save / Cancel on close.
+* **Startup & top bar**: Ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`AUTO`** — the app always opens on the **Tracker** page.
+* **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
+* **Arm-first recording (`REC` then `PLAY`)**:
+  * Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
+  * **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio clip at the start beat.
+  * **MIDI / VST lanes** record incoming `noteOn`/`noteOff` events with exact beat positions and velocities (`1..127`) into a new MIDI clip on stop.
+* **Keyboard shortcuts**:
+  * `Space` – Play / Stop
+  * **Numpad `.`** (or `.` when no text field is focused) – Jump playhead straight to **`001:1`**
+  * `Ctrl+S` / `Cmd+S` – Save (overwrites current project file, or opens Save As if unsaved)
+  * `Ctrl+Shift+S` / `Cmd+Shift+S` – Save As
+  * `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) – Undo / Redo
+* **Unsaved changes prompt**: Window title shows `*` when dirty and prompts Save / Don't Save / Cancel on close.
 
 ### Lane types & external I/O
 
 Click **+ ADD LANE** on the Arrange page to add up to 8 total lanes:
 
-- **Tracker Lane** – A full 8-track, 16-clip FKStracker instance (up to 64 tracker tracks total).
-- **Audio Lane** – Waveform audio clips on the timeline, with OS **drag-and-drop** audio file placement (`.wav`, `.aiff`, `.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `.wma`; bar snap, `Alt` for 1-beat snap), **audio interface input** selector, and **`MON`** live input monitoring toggle.
-- **MIDI Lane** – MIDI clips edited in the docked Piano Roll, with per-lane **external MIDI In / Out** selectors (echo-protected when input and output match).
-- **VST Lane** – Dedicated VST3 instrument lane with docked Piano Roll, mixer routing, and per-lane **external MIDI In / Out**.
+* **Tracker Lane** – A full 8-track, 16-clip FKStracker instance (up to 64 tracker tracks total).
+* **Audio Lane** – Waveform audio clips on the timeline, with OS **drag-and-drop** audio file placement (`.wav`, `.aiff`, `.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `.wma`; bar snap, `Alt` for 1-beat snap), **audio interface input** selector, and **`MON`** live input monitoring toggle.
+* **MIDI Lane** – MIDI clips edited in the docked Piano Roll, with per-lane **external MIDI In / Out** selectors (echo-protected when input and output match).
+* **VST Lane** – Dedicated VST3 instrument lane with docked Piano Roll, mixer routing, and per-lane **external MIDI In / Out**.
+
+### Live Sequences (`SEQ`)
+
+Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a Bitwig-style horizontal clip launcher grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
+
+* **Dynamic scenes (8–99)**: Starts with 8 scenes and lets you add or remove scenes up to **99 scenes** using **`+ SCENE`** / **`- SCENE`** or right-clicking any scene header. Lane headers stay pinned on the left while scene columns scroll smoothly horizontally via scrollbar or mouse wheel.
+* **Per-lane clip cells**: Launch individual clips (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
+* **Quantized start / stop (`QUANT`)**: Choose `OFF`, `1 Beat`, `1/2 Bar`, `1 Bar`, `2 Bars`, or `4 Bars` (default `1 Bar`). While playing, launches and stops queue cleanly to the next beat/bar boundary with blinking amber **`Q>`** / **`Q[]`** indicators.
+* **Inline sequence editor**: Docked below the grid — toggle notes on a 16-step MIDI grid (`OCT-`/`OCT+`), load/sync/reverse/gain-adjust audio samples, or pick tracker patterns (`PAT 00–15`).
+* **Undo / Redo & keyboard shortcuts**: Dedicated **`UNDO`** / **`REDO`** buttons on the `SEQ` toolbar (plus `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), and **`Delete` / `Backspace`** clears the selected sequence slot.
+* **Project persistence**: Scenes, clip contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
 
 ### Loop selection markers
 
-- Two draggable triangular **start / end markers** sit on the top arranger ruler with a shaded loop band across the ruler and a subtle vertical tint down all lanes.
-- Drag either marker to adjust the loop range (snaps to bars; hold `Alt` for 1-beat snap).
-- Toggle looping on/off via the **`LOOP`** transport button, by **double-clicking** the loop band on the ruler, or via **right-click** on the ruler (`Enable/Disable Loop`, `Reset Loop (Bars 1-5)`).
-- Loop state and range persist with the project XML (`loopEnabled`, `loopStart`, `loopEnd`).
+* Two draggable triangular **start / end markers** sit on the top arranger ruler with a shaded loop band across the ruler and a subtle vertical tint down all lanes.
+* Drag either marker to adjust the loop range (snaps to bars; hold `Alt` for 1-beat snap).
+* Toggle looping on/off via the **`LOOP`** transport button, by **double-clicking** the loop band on the ruler, or via **right-click** on the ruler (`Enable/Disable Loop`, `Reset Loop (Bars 1-5)`).
+* Loop state and range persist with the project XML (`loopEnabled`, `loopStart`, `loopEnd`).
 
 ### Piano Roll (MIDI & VST lanes)
 
-- Double-click any **MIDI** or **VST** clip on the timeline (or click **ROLL** on the lane header) to open the docked **Piano Roll**.
-- **Multi-selection & editing**:
-  - Drag on empty grid to draw a **rectangle marquee selection** (shift/ctrl-drag adds to selection).
-  - **`Ctrl+A`** selects all notes; dragging a selected note moves all selected notes together.
-  - **`Delete`/`Backspace`** deletes all selected notes (works whether focus is on the grid or Piano Roll panel).
-  - Hovering over a note's right edge switches the pointer to a **horizontal resize cursor** (`LeftRightResizeCursor`) to extend or shrink the note.
-- **Velocity Lane**: Synced `58 px` bar lane below the grid — click or drag bars to edit note velocities (`1..127`), synced with the Velocity slider and **`Alt + Wheel`** (`+/-5` velocity).
-- **Top bar & docked side panel**: `SPLIT`, `EXT`, `SHR`, `CUT`, expanded snap menu, `DRAW`/`BRUSH`, `JOIN`/`MUTE`/`QUANT`, per-note `BEND`/`MOD`, and a **Random Notes Generator** (root, scale, octave range, density).
-- MIDI and VST clips render miniature note previews on the Arranger timeline and persist inside project XML.
+* Double-click any **MIDI** or **VST** clip on the timeline (or click **ROLL** on the lane header) to open the docked **Piano Roll**.
+* **Multi-selection & editing**:
+  * Drag on empty grid to draw a **rectangle marquee selection** (shift/ctrl-drag adds to selection).
+  * **`Ctrl+A`** selects all notes; dragging a selected note moves all selected notes together.
+  * **`Delete`/`Backspace`** deletes all selected notes (works whether focus is on the grid or Piano Roll panel).
+  * Hovering over a note's right edge switches the pointer to a **horizontal resize cursor** (`LeftRightResizeCursor`) to extend or shrink the note.
+* **Velocity Lane**: Synced `58 px` bar lane below the grid — click or drag bars to edit note velocities (`1..127`), synced with the Velocity slider and **`Alt + Wheel`** (`+/-5` velocity).
+* **Top bar & docked side panel**: `SPLIT`, `EXT`, `SHR`, `CUT`, expanded snap menu, `DRAW`/`BRUSH`, `JOIN`/`MUTE`/`QUANT`, per-note `BEND`/`MOD`, and a **Random Notes Generator** (root, scale, octave range, density).
+* MIDI and VST clips render miniature note previews on the Arranger timeline and persist inside project XML.
 
 ### Audio lane editing
 
@@ -180,45 +192,45 @@ Audio lanes display waveforms and status badges on clips, with a **LOAD** button
 
 ### Automation Lanes & Record-Only mode
 
-- Toggle the docked **Automation Panel** via the **`AUTO`** button next to `MIXER`.
-- Automates **Master Gain**, **Lane Gain**, **Lane Pan**, **Lane Mute**, and any loaded **Core Effect / VST3 plugin parameter**.
-- Left-click to add/drag breakpoints, `Shift+drag` to draw curves, right-click to delete points.
-- Toggle **`REC AUTO`** (red button on transport or inside the panel) to arm record-only automation capturing parameter moves at 20 Hz without overwriting clips. Persisted under `<AUTOMATION>`.
+* Toggle the docked **Automation Panel** via the **`AUTO`** button next to `MIXER`.
+* Automates **Master Gain**, **Lane Gain**, **Lane Pan**, **Lane Mute**, and any loaded **Core Effect / VST3 plugin parameter**.
+* Left-click to add/drag breakpoints, `Shift+drag` to draw curves, right-click to delete points.
+* Toggle **`REC AUTO`** (red button on transport or inside the panel) to arm record-only automation capturing parameter moves at 20 Hz without overwriting clips. Persisted under `<AUTOMATION>`.
 
 ### Docked Mixer, Core Effects & VST3 Rack
 
-- Toggleable **MIXER** panel docked at the bottom of the Arrange page.
-- Per-lane strips and a fixed **Master** strip with stereo L/R level meters (-60 dB to +6 dB with peak hold), volume faders, dB readouts, pan knobs, compact **`M` / `S`** buttons at the bottom, and a **`ST` / `MO`** stereo/mono mode toggle on every channel (including Master, persisted in XML).
-- Up to **8 insert slots** per lane and on the Master bus, with bypass (`B`), **effect reorder buttons (`^` / `v`)**, remove (`x`), floating editors, and XML persistence.
-- Clicking **`+ FX`** shows two **separate** sections:
-  - **CORE EFFECTS (59 built-in effects across 7 categories)** – Implemented as native `juce::AudioPluginInstance` processors with custom dark-themed editors, live meters/readouts (OUT L/R, GR, LUFS, phase correlation, Tuner note/Hz/cents), full automation, and XML persistence:
-    - **EQ & Dynamics (12)**: Channel EQ, Linear Phase EQ, Match EQ, Vintage EQ Collection, Compressor, Multipressor, DeEsser 2, Enveloper, Expander, Noise Gate, Adaptive Limiter, Mastering Assistant.
-    - **Reverb & Delay (10)**: Space Designer, ChromaVerb, Quantec Room Simulator, SilverVerb, EnVerb, Delay Designer, Tape Delay, Tru-Tape Delay, Spring Box, Echo.
-    - **Modulation (10)**: Chorus, Ensemble, Flanger, Phaser, Microphaser, Ringshifter, Rotor Cabinet, Scanner Vibrato, Tremolo, Spreader.
-    - **Distortion & Filters (9)**: ChromaGlow, Bitcrusher, Clip Distortion, Overdrive, Phase Distortion, Vintage Drive, AutoFilter, EVOC 20 Filterbank/TrackOscillator, Spectral Gate.
-    - **Multi-Effects (4)**: Beat Breaker, Phat FX, Step FX, Remix FX.
-    - **Amps, Pedals & Pitch (6)**: Amp Designer, Bass Amp Designer, Pedalboard, Pitch Correction, Pitch Shifter, Vocal Transformer.
-    - **Imaging, Metering & Utilities (8)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O.
-  - **VST3 EFFECTS** – External scanned `.vst3` plugins plus **Load `.vst3` File...** and **Scan VST3 Folders**.
-- Inserted Core Effects display with a `* ` prefix and accent tint on the channel strip to distinguish them from VST3 inserts.
+* Toggleable **MIXER** panel docked at the bottom of the Arrange page.
+* Per-lane strips and a fixed **Master** strip with stereo L/R level meters (-60 dB to +6 dB with peak hold), volume faders, dB readouts, pan knobs, compact **`M` / `S`** buttons at the bottom, and a **`ST` / `MO`** stereo/mono mode toggle on every channel (including Master, persisted in XML).
+* Up to **8 insert slots** per lane and on the Master bus, with bypass (`B`), **effect reorder buttons (`^` / `v`)**, remove (`x`), floating editors, and XML persistence.
+* Clicking **`+ FX`** shows two **separate** sections:
+  * **CORE EFFECTS (59 built-in effects across 7 categories)** – Implemented as native `juce::AudioPluginInstance` processors with custom dark-themed editors, live meters/readouts (OUT L/R, GR, LUFS, phase correlation, Tuner note/Hz/cents), full automation, and XML persistence:
+    * **EQ & Dynamics (12)**: Channel EQ, Linear Phase EQ, Match EQ, Vintage EQ Collection, Compressor, Multipressor, DeEsser 2, Enveloper, Expander, Noise Gate, Adaptive Limiter, Mastering Assistant.
+    * **Reverb & Delay (10)**: Space Designer, ChromaVerb, Quantec Room Simulator, SilverVerb, EnVerb, Delay Designer, Tape Delay, Tru-Tape Delay, Spring Box, Echo.
+    * **Modulation (10)**: Chorus, Ensemble, Flanger, Phaser, Microphaser, Ringshifter, Rotor Cabinet, Scanner Vibrato, Tremolo, Spreader.
+    * **Distortion & Filters (9)**: ChromaGlow, Bitcrusher, Clip Distortion, Overdrive, Phase Distortion, Vintage Drive, AutoFilter, EVOC 20 Filterbank/TrackOscillator, Spectral Gate.
+    * **Multi-Effects (4)**: Beat Breaker, Phat FX, Step FX, Remix FX.
+    * **Amps, Pedals & Pitch (6)**: Amp Designer, Bass Amp Designer, Pedalboard, Pitch Correction, Pitch Shifter, Vocal Transformer.
+    * **Imaging, Metering & Utilities (8)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O.
+  * **VST3 EFFECTS** – External scanned `.vst3` plugins plus **Load `.vst3` File...** and **Scan VST3 Folders**.
+* Inserted Core Effects display with a `* ` prefix and accent tint on the channel strip to distinguish them from VST3 inserts.
 
 ### Bake (offline export & loudness)
 
 Open the **`BAKE`** page to render the arrangement offline:
 
-- Formats: **WAV** (`16`/`24`/`32f`), **AIFF** (`16`/`24`), **FLAC** (`16`/`24`), **Ogg Vorbis** (`64–500 kbps`).
-- Sample rates: `44.1 / 48 / 88.2 / 96 kHz`, configurable tail (`0–16 s`), Master FX toggle, and metadata.
-- **Loudness normalization** (ITU-R BS.1770-4 / EBU R128): presets for Streaming (`-14 LUFS`), Podcast (`-16 LUFS`), Club (`-9 LUFS`), Live broadcast (`-23 LUFS`), or Raw, with a stereo-linked 5 ms look-ahead peak limiter (`< -1.0 dBFS`) and 16-bit TPDF dither.
+* Formats: **WAV** (`16`/`24`/`32f`), **AIFF** (`16`/`24`), **FLAC** (`16`/`24`), **Ogg Vorbis** (`64–500 kbps`).
+* Sample rates: `44.1 / 48 / 88.2 / 96 kHz`, configurable tail (`0–16 s`), Master FX toggle, and metadata.
+* **Loudness normalization** (ITU-R BS.1770-4 / EBU R128): presets for Streaming (`-14 LUFS`), Podcast (`-16 LUFS`), Club (`-9 LUFS`), Live broadcast (`-23 LUFS`), or Raw, with a stereo-linked 5 ms look-ahead peak limiter (`< -1.0 dBFS`) and 16-bit TPDF dither.
 
 ### Preferences & GPU-accelerated OpenGL GUI
 
 Open **Preferences** from the top bar for four tabs:
 
-- **AUDIO** – Audio device type, output/input devices (up to 32 inputs), sample rate, buffer size, **`SET AS DEFAULT`** button (persists the active audio configuration for future launches), and the **GPU-accelerated UI (OpenGL)** toggle (`<userApplicationData>/FKStrackerStudio/gpu_ui.xml`).
-  - **GPU-accelerated OpenGL GUI**: When enabled, FKStracker Studio attaches a `juce::OpenGLContext` to offload UI drawing (timeline, waveforms, piano roll, and meters) to the GPU, leaving more CPU headroom for audio and plugins. Audio DSP and VST3 plugins always run on the CPU for deterministic low latency.
-- **MIDI** – MIDI Clock In/Out routing.
-- **PLUGINS** – Custom VST3 scan directories, **out-of-process crash-proof VST3 scanner** (child-process `--scan-vst3` probe with 15 s timeout and auto-blacklist), **Clear Blacklist** button, and discovered plugin list.
-- **MANUAL** – Scrollable built-in quick reference manual.
+* **AUDIO** – Audio device type, output/input devices (up to 32 inputs), sample rate, buffer size, **`SET AS DEFAULT`** button (persists the active audio configuration for future launches), and the **GPU-accelerated UI (OpenGL)** toggle (`<userApplicationData>/FKStrackerStudio/gpu_ui.xml`).
+  * **GPU-accelerated OpenGL GUI**: When enabled, FKStracker Studio attaches a `juce::OpenGLContext` to offload UI drawing (timeline, waveforms, piano roll, and meters) to the GPU, leaving more CPU headroom for audio and plugins. Audio DSP and VST3 plugins always run on the CPU for deterministic low latency.
+* **MIDI** – MIDI Clock In/Out routing.
+* **PLUGINS** – Custom VST3 scan directories, **out-of-process crash-proof VST3 scanner** (child-process `--scan-vst3` probe with 15 s timeout and auto-blacklist), **Clear Blacklist** button, and discovered plugin list.
+* **MANUAL** – Scrollable built-in quick reference manual.
 
 ## Building and installation
 
@@ -249,6 +261,7 @@ FKSstudio/
 │       ├── StudioEngine.h / StudioEngine.cpp
 │       ├── StudioMain.cpp
 │       ├── ArrangerView.h / ArrangerView.cpp
+│       ├── SequencesView.h / SequencesView.cpp
 │       ├── MixerView.h / MixerView.cpp
 │       ├── PianoRollView.h / PianoRollView.cpp
 │       ├── PluginRack.h / PluginRack.cpp
@@ -270,4 +283,4 @@ FKSstudio/
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+See [LICENSE](https://www.google.com/search?q=LICENSE) for details.
