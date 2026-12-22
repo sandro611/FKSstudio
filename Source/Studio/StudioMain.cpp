@@ -809,6 +809,31 @@ public:
         modeBtn.onClick = [this]
         {
             setLightMode(modeBtn.getToggleState());
+            bgSlider.setValue(juce::roundToInt(getCurrentBgBrightness() * 100.0f), juce::dontSendNotification);
+            saveColourTheme();
+            if (trackerEditor != nullptr)
+                trackerEditor->remapColours();
+            mixer.refreshTheme();
+            arranger.repaint();
+            pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            applyTopBarColours();
+            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+                top->setBackgroundColour(background);
+            repaint();
+        };
+
+        bgSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        bgSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        bgSlider.setRange(-50.0, 50.0, 1.0);
+        bgSlider.setDoubleClickReturnValue(true, 0.0);
+        bgSlider.setValue(juce::roundToInt(getCurrentBgBrightness() * 100.0f), juce::dontSendNotification);
+        bgSlider.setTooltip("Background brightness for the active mode (Dark / Light). Double-click to reset.");
+        bgSlider.onValueChange = [this]
+        {
+            setCurrentBgBrightness(static_cast<float>(bgSlider.getValue()) / 100.0f);
             saveColourTheme();
             if (trackerEditor != nullptr)
                 trackerEditor->remapColours();
@@ -846,7 +871,7 @@ public:
 
         for (auto* c : std::initializer_list<juce::Component*> {
                  &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &posLabel,
-                 &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &themeBox })
+                 &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
         addAndMakeVisible(arranger);
@@ -986,7 +1011,9 @@ public:
         tempoSlider.setBounds(top.removeFromLeft(165));
 
         themeBox.setBounds(top.removeFromRight(94));
-        top.removeFromRight(3);
+        top.removeFromRight(4);
+        bgSlider.setBounds(top.removeFromRight(58));
+        top.removeFromRight(4);
         modeBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(3);
         onTopBtn.setBounds(top.removeFromRight(34));
@@ -1379,6 +1406,9 @@ private:
         tempoSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
         tempoSlider.setColour(juce::Slider::textBoxBackgroundColourId, panelRaised);
         tempoSlider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
+        bgSlider.setColour(juce::Slider::trackColourId, accent);
+        bgSlider.setColour(juce::Slider::thumbColourId, textColour);
+        bgSlider.setColour(juce::Slider::backgroundColourId, panelRaised);
         pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
@@ -1473,6 +1503,7 @@ private:
     SymbolButton audioBtn    { "PREFERENCES", SymbolButton::Symbol::prefs };
     SymbolButton onTopBtn    { "ON TOP", SymbolButton::Symbol::pin, true };
     SymbolButton modeBtn     { "MODE", SymbolButton::Symbol::themeMode, true };
+    juce::Slider bgSlider;
     juce::ComboBox themeBox;
 
     int currentLane = 0;

@@ -15,7 +15,7 @@
 //  (8 tracks, 16 clips, all its effects) and the arranger decides when each of its clips plays.
 namespace studio
 {
-constexpr int maxLanes = 8;                 // 8 lanes x 8 tracks = 64 tracks
+constexpr int maxLanes = 99;                // up to 99 lanes
 constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
