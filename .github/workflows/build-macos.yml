@@ -6,9 +6,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +32,8 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
 
       - name: Build
-        run: cmake --build build --config Release --parallel 4
+        run: |
+          cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)"
 
       #  Apple Silicon refuses unsigned code, so the bundle gets an ad-hoc signature (no developer
       #  account needed). ditto keeps the bundle's permissions and links intact in the zip.
