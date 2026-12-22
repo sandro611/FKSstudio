@@ -1213,8 +1213,11 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     addAndMakeVisible(midiSendRecvLabel);
     for (auto* b : { &midiSendButton, &midiRecvButton })
     {
-        styleButton(*b);
         b->setClickingTogglesState(true);
+        b->setColour(juce::TextButton::buttonColourId, panelRaised);
+        b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.35f));
+        b->setColour(juce::TextButton::textColourOffId, textColour);
+        b->setColour(juce::TextButton::textColourOnId, juce::Colours::white);
         addAndMakeVisible(*b);
     }
     midiSendButton.setTooltip("Send MIDI from this track");
