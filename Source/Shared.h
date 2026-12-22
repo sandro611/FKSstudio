@@ -167,6 +167,301 @@ inline juce::String formatSeconds(int frames, double sampleRate)
     return juce::String(static_cast<double>(frames) / sampleRate, 3) + " s";
 }
 
+//  Unified vector-drawn symbol button shared by the Studio top bar and Tracker undo/redo.
+class SymbolButton final : public juce::Button
+{
+public:
+    enum class Symbol
+    {
+        rewind,
+        playStop,
+        rec,
+        recAuto,
+        loop,
+        undo,
+        redo,
+        newFile,
+        openFile,
+        saveFile,
+        saveAsFile,
+        prefs,
+        pin,
+        tracker,
+        arranger,
+        seq,
+        mixer,
+        bake,
+        autoCurve
+    };
+
+    SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
+        : juce::Button(name), symbol(sym)
+    {
+        setClickingTogglesState(toggles);
+    }
+
+    void setColours(juce::Colour bg, juce::Colour bgOn, juce::Colour fg, juce::Colour fgOn)
+    {
+        colBg = bg;
+        colBgOn = bgOn;
+        colFg = fg;
+        colFgOn = fgOn;
+        repaint();
+    }
+
+    void setActiveRecording(bool isRec)
+    {
+        if (activeRecording != isRec)
+        {
+            activeRecording = isRec;
+            repaint();
+        }
+    }
+
+    void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        const bool on = getToggleState();
+        const bool enabled = isEnabled();
+        juce::Colour bg = on ? colBgOn : colBg;
+        if (down)
+            bg = bg.darker(0.18f);
+        else if (highlighted && enabled)
+            bg = bg.brighter(0.10f);
+
+        g.setColour(bg);
+        g.fillRoundedRectangle(bounds, 4.0f);
+        g.setColour(on ? colFgOn.withAlpha(0.65f) : lineColour);
+        g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
+
+        const juce::Colour fg = (on ? colFgOn : colFg).withAlpha(enabled ? 1.0f : 0.35f);
+        const auto cx = bounds.getCentreX();
+        const auto cy = bounds.getCentreY();
+        g.setColour(fg);
+
+        switch (symbol)
+        {
+            case Symbol::rewind:
+            {
+                g.fillRect(cx - 6.0f, cy - 5.2f, 2.0f, 10.4f);
+                juce::Path p;
+                p.addTriangle(cx + 5.2f, cy - 5.5f, cx + 5.2f, cy + 5.5f, cx - 3.6f, cy);
+                g.fillPath(p);
+                break;
+            }
+            case Symbol::playStop:
+            {
+                if (on)
+                {
+                    g.fillRoundedRectangle(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f, 1.2f);
+                }
+                else
+                {
+                    juce::Path p;
+                    p.addTriangle(cx - 4.5f, cy - 6.0f, cx - 4.5f, cy + 6.0f, cx + 6.0f, cy);
+                    g.fillPath(p);
+                }
+                break;
+            }
+            case Symbol::rec:
+            {
+                const float r = activeRecording ? 6.0f : 5.2f;
+                g.setColour((on ? juce::Colours::white : juce::Colour(0xffe04848)).withAlpha(enabled ? 1.0f : 0.35f));
+                g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
+                if (on && !activeRecording)
+                {
+                    g.setColour(juce::Colours::white.withAlpha(0.85f));
+                    g.drawEllipse(cx - 7.8f, cy - 7.8f, 15.6f, 15.6f, 1.2f);
+                }
+                break;
+            }
+            case Symbol::recAuto:
+            {
+                g.setColour((on ? juce::Colours::white : juce::Colour(0xffe04848)).withAlpha(enabled ? 1.0f : 0.35f));
+                g.fillEllipse(cx - 3.4f, cy - 6.8f, 6.8f, 6.8f);
+                juce::Path curve;
+                curve.startNewSubPath(cx - 7.2f, cy + 5.6f);
+                curve.lineTo(cx - 2.0f, cy + 2.4f);
+                curve.lineTo(cx + 2.8f, cy + 5.8f);
+                curve.lineTo(cx + 7.2f, cy + 1.8f);
+                g.setColour(on ? juce::Colours::white : fg);
+                g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillEllipse(cx - 3.5f, cy + 0.9f, 3.0f, 3.0f);
+                g.fillEllipse(cx + 1.3f, cy + 4.3f, 3.0f, 3.0f);
+                break;
+            }
+            case Symbol::loop:
+            {
+                juce::Path arc;
+                arc.addRoundedRectangle(cx - 6.8f, cy - 4.6f, 13.6f, 9.2f, 3.6f);
+                g.strokePath(arc, juce::PathStrokeType(1.5f));
+                juce::Path a1;
+                a1.addTriangle(cx + 1.2f, cy - 7.0f, cx + 1.2f, cy - 2.2f, cx + 5.0f, cy - 4.6f);
+                g.fillPath(a1);
+                juce::Path a2;
+                a2.addTriangle(cx - 1.2f, cy + 2.2f, cx - 1.2f, cy + 7.0f, cx - 5.0f, cy + 4.6f);
+                g.fillPath(a2);
+                break;
+            }
+            case Symbol::undo:
+            {
+                juce::Path arc;
+                arc.addArc(cx - 5.0f, cy - 3.0f, 10.5f, 8.6f, -1.6f, 2.2f, true);
+                g.strokePath(arc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path head;
+                head.addTriangle(cx - 6.8f, cy - 1.2f, cx - 1.6f, cy - 5.6f, cx - 1.6f, cy + 1.0f);
+                g.fillPath(head);
+                break;
+            }
+            case Symbol::redo:
+            {
+                juce::Path arc;
+                arc.addArc(cx - 5.5f, cy - 3.0f, 10.5f, 8.6f, -2.2f, 1.6f, true);
+                g.strokePath(arc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path head;
+                head.addTriangle(cx + 6.8f, cy - 1.2f, cx + 1.6f, cy - 5.6f, cx + 1.6f, cy + 1.0f);
+                g.fillPath(head);
+                break;
+            }
+            case Symbol::newFile:
+            {
+                juce::Path doc;
+                doc.startNewSubPath(cx - 4.8f, cy - 6.2f);
+                doc.lineTo(cx + 2.0f, cy - 6.2f);
+                doc.lineTo(cx + 4.8f, cy - 3.2f);
+                doc.lineTo(cx + 4.8f, cy + 6.2f);
+                doc.lineTo(cx - 4.8f, cy + 6.2f);
+                doc.closeSubPath();
+                g.strokePath(doc, juce::PathStrokeType(1.4f));
+                g.drawLine(cx, cy - 1.2f, cx, cy + 3.6f, 1.4f);
+                g.drawLine(cx - 2.4f, cy + 1.2f, cx + 2.4f, cy + 1.2f, 1.4f);
+                break;
+            }
+            case Symbol::openFile:
+            {
+                juce::Path f;
+                f.startNewSubPath(cx - 6.8f, cy - 4.8f);
+                f.lineTo(cx - 1.8f, cy - 4.8f);
+                f.lineTo(cx - 0.2f, cy - 2.6f);
+                f.lineTo(cx + 6.8f, cy - 2.6f);
+                f.lineTo(cx + 6.8f, cy + 5.2f);
+                f.lineTo(cx - 6.8f, cy + 5.2f);
+                f.closeSubPath();
+                g.strokePath(f, juce::PathStrokeType(1.4f));
+                break;
+            }
+            case Symbol::saveFile:
+            {
+                g.drawRoundedRectangle(cx - 5.8f, cy - 5.8f, 11.6f, 11.6f, 1.6f, 1.4f);
+                g.drawRect(cx - 3.2f, cy - 5.8f, 6.4f, 4.0f, 1.2f);
+                g.fillRect(cx - 3.2f, cy + 0.8f, 6.4f, 4.2f);
+                break;
+            }
+            case Symbol::saveAsFile:
+            {
+                g.drawRoundedRectangle(cx - 6.6f, cy - 5.8f, 10.6f, 11.2f, 1.5f, 1.4f);
+                g.drawRect(cx - 4.2f, cy - 5.8f, 5.8f, 3.6f, 1.1f);
+                g.drawLine(cx + 5.2f, cy + 0.2f, cx + 5.2f, cy + 5.6f, 1.5f);
+                g.drawLine(cx + 2.5f, cy + 2.9f, cx + 7.9f, cy + 2.9f, 1.5f);
+                break;
+            }
+            case Symbol::prefs:
+            {
+                g.drawEllipse(cx - 3.2f, cy - 3.2f, 6.4f, 6.4f, 1.6f);
+                for (int k = 0; k < 8; ++k)
+                {
+                    const float a = static_cast<float>(k) * (juce::MathConstants<float>::twoPi / 8.0f);
+                    g.drawLine(cx + std::cos(a) * 4.4f, cy + std::sin(a) * 4.4f,
+                               cx + std::cos(a) * 6.8f, cy + std::sin(a) * 6.8f, 1.8f);
+                }
+                break;
+            }
+            case Symbol::pin:
+            {
+                g.drawLine(cx - 3.6f, cy - 5.2f, cx + 3.6f, cy - 5.2f, 1.8f);
+                g.fillRect(cx - 2.2f, cy - 5.0f, 4.4f, 4.4f);
+                g.drawLine(cx - 4.5f, cy - 0.4f, cx + 4.5f, cy - 0.4f, 1.6f);
+                g.drawLine(cx, cy - 0.2f, cx, cy + 6.4f, 1.6f);
+                break;
+            }
+            case Symbol::tracker:
+            {
+                for (int col = 0; col < 3; ++col)
+                {
+                    const float x = cx - 5.5f + static_cast<float>(col) * 4.5f;
+                    g.fillRect(x, cy - 5.5f, 2.2f, 3.0f);
+                    g.fillRect(x, cy - 1.2f, 2.2f, 3.0f);
+                    g.fillRect(x, cy + 3.1f, 2.2f, 3.0f);
+                }
+                break;
+            }
+            case Symbol::arranger:
+            {
+                g.fillRoundedRectangle(cx - 6.8f, cy - 5.4f, 8.2f, 2.8f, 1.0f);
+                g.fillRoundedRectangle(cx - 3.2f, cy - 1.4f, 10.0f, 2.8f, 1.0f);
+                g.fillRoundedRectangle(cx - 6.8f, cy + 2.6f, 11.4f, 2.8f, 1.0f);
+                break;
+            }
+            case Symbol::seq:
+            {
+                for (int r = 0; r < 3; ++r)
+                {
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        const float x = cx - 5.6f + static_cast<float>(c) * 4.2f;
+                        const float y = cy - 5.6f + static_cast<float>(r) * 4.2f;
+                        if ((r + c) % 2 == 0)
+                            g.fillRoundedRectangle(x, y, 2.9f, 2.9f, 0.7f);
+                        else
+                            g.drawRoundedRectangle(x, y, 2.9f, 2.9f, 0.7f, 1.0f);
+                    }
+                }
+                break;
+            }
+            case Symbol::mixer:
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    const float x = cx - 5.0f + static_cast<float>(k) * 5.0f;
+                    g.drawLine(x, cy - 6.0f, x, cy + 6.0f, 1.4f);
+                    const float knobY = (k == 0) ? (cy - 2.0f) : ((k == 1) ? (cy + 2.5f) : (cy - 0.5f));
+                    g.fillRect(x - 2.0f, knobY - 1.4f, 4.0f, 2.8f);
+                }
+                break;
+            }
+            case Symbol::bake:
+            {
+                g.drawLine(cx, cy - 6.2f, cx, cy + 2.0f, 1.7f);
+                juce::Path arr;
+                arr.addTriangle(cx - 4.0f, cy - 0.2f, cx + 4.0f, cy - 0.2f, cx, cy + 4.2f);
+                g.fillPath(arr);
+                g.drawLine(cx - 5.8f, cy + 5.6f, cx + 5.8f, cy + 5.6f, 1.6f);
+                break;
+            }
+            case Symbol::autoCurve:
+            {
+                juce::Path p;
+                p.startNewSubPath(cx - 6.6f, cy + 4.6f);
+                p.lineTo(cx - 2.0f, cy - 3.0f);
+                p.lineTo(cx + 2.4f, cy + 1.8f);
+                p.lineTo(cx + 6.6f, cy - 4.4f);
+                g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillEllipse(cx - 3.6f, cy - 4.6f, 3.2f, 3.2f);
+                g.fillEllipse(cx + 0.8f, cy + 0.2f, 3.2f, 3.2f);
+                break;
+            }
+        }
+    }
+
+private:
+    Symbol symbol;
+    bool activeRecording = false;
+    juce::Colour colBg   { 0xff222832 };
+    juce::Colour colBgOn { 0xff3b5250 };
+    juce::Colour colFg   { 0xffe6e9ef };
+    juce::Colour colFgOn { 0xff4ecdc4 };
+};
+
 //  A small square toggle with a letter in it (M for mute, S for solo). Lit squares are filled.
 class LetterToggle final : public juce::ToggleButton
 {

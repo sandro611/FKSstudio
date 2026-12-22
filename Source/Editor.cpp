@@ -1373,7 +1373,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     addAndMakeVisible(copyPatternButton);
 
     for (auto* button : { &undoButton, &redoButton })
-    { button->setColour(juce::TextButton::buttonColourId, panelRaised); button->setColour(juce::TextButton::textColourOffId, textColour); addAndMakeVisible(*button); }
+    { button->setColours(panelRaised, accent.darker(0.45f), textColour, accent); addAndMakeVisible(*button); }
     undoButton.setTooltip("Undo the last pattern edit (Ctrl+Z), up to 15 steps");
     redoButton.setTooltip("Redo (Ctrl+Y)");
     undoButton.onClick = [this] { performUndo(false); };
@@ -2495,8 +2495,8 @@ void FrankensteinAudioProcessorEditor::resized()
     copyFromBox.setBounds(left + 116, 358, 70, 24);
     copyToBox.setBounds(left + 194, 358, 70, 24);
     copyPatternButton.setBounds(left + 272, 357, 132, 26);
-    undoButton.setBounds(getWidth() - 490, 10, 76, 24);
-    redoButton.setBounds(getWidth() - 406, 10, 76, 24);
+    undoButton.setBounds(getWidth() - 406, 10, 34, 24);
+    redoButton.setBounds(getWidth() - 366, 10, 34, 24);
     clipModeLabel.setBounds(250, 10, 78, 24);
     clipModeBox.setBounds(330, 10, 176, 24);
 

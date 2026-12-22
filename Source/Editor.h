@@ -425,8 +425,8 @@ private:
     juce::ComboBox copyFromBox;
     juce::ComboBox copyToBox;
     juce::TextButton copyPatternButton { "COPY" };
-    juce::TextButton undoButton { "UNDO" };
-    juce::TextButton redoButton { "REDO" };
+    SymbolButton undoButton { "UNDO", SymbolButton::Symbol::undo };
+    SymbolButton redoButton { "REDO", SymbolButton::Symbol::redo };
 
     ThemedLogo logoImage;
     juce::Label subtitleLabel;
