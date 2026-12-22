@@ -178,12 +178,6 @@ struct AutomationLane
     AutomationParamDesc target;
     bool enabled = true;
     bool armed = false;
-    bool lfoEnabled = false;
-    int lfoShape = 0;          // 0=Sine, 1=Tri, 2=Saw, 3=Square, 4=S&H
-    float lfoRateBeats = 1.0f; // cycles per beat
-    float lfoDepth = 0.25f;    // 0.0 .. 1.0
-    float lfoPhase = 0.0f;     // 0.0 .. 1.0
-    float lfoCenter = 0.5f;    // captured center used while recording LFO
     std::vector<AutomationPoint> points;
 };
 
@@ -396,13 +390,10 @@ public:
     void clearAutomationLanePoints(int autoId);
     void setAutomationLaneEnabled(int autoId, bool enabled);
     void setAutomationLaneArmed(int autoId, bool armed);
-    void setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase);
     void setAutomationLanePoints(int autoId, std::vector<AutomationPoint> points);
     float readAutomationTargetValue(const AutomationParamDesc& target) const;
     void recordAutomationTick(); // call from message-thread timer while playing
-    static float evaluateLfo(int shape, double beat, float rateBeats, float phase);
     static float evaluateAutomation(const std::vector<AutomationPoint>& points, double beat, float fallback);
-    static float evaluateAutomationWithLfo(const AutomationLane& lane, double beat, float fallback);
     std::function<void()> onAutomationChanged;
 
     //  ---- Bake / offline export --------------------------------------------------------------

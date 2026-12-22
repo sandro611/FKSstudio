@@ -1761,20 +1761,11 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             const bool recOnly = autoRecordOnly.load();
             for (const auto& al : *autoSnap)
             {
-                if (!al.enabled || (al.points.empty() && !al.lfoEnabled))
+                if (!al.enabled || al.points.empty())
                     continue;
-                if (recOnly && al.armed && !al.lfoEnabled)
+                if (recOnly && al.armed)
                     continue;
-                float val = 0.0f;
-                if (recOnly && al.armed && al.lfoEnabled)
-                {
-                    const float mod = evaluateLfo(al.lfoShape, startBeat, al.lfoRateBeats, al.lfoPhase) * (al.lfoDepth * 0.5f);
-                    val = juce::jlimit(0.0f, 1.0f, al.lfoCenter + mod);
-                }
-                else
-                {
-                    val = evaluateAutomationWithLfo(al, startBeat, 0.5f);
-                }
+                const float val = evaluateAutomation(al.points, startBeat, 0.0f);
                 switch (al.target.kind)
                 {
                     case AutomationParamKind::masterGain:
@@ -2253,31 +2244,6 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             part.clear();
             lane->midi.clear();
             lane->processor->processBlock(part, lane->midi);
-            if (!lane->midi.isEmpty())
-            {
-                if (lane->midiOut != nullptr)
-                    lane->midiOut->sendBlockOfMessages(lane->midi,
-                                                        juce::Time::getMillisecondCounterHiRes(),
-                                                        sampleRate);
-
-                for (auto& targetPtr : lanes)
-                {
-                    if (targetPtr == nullptr || targetPtr.get() == lane)
-                        continue;
-                    if (targetPtr->type != LaneType::midi && targetPtr->type != LaneType::vst)
-                        continue;
-                    const int targetInCh = targetPtr->midiInChannel.load();
-                    const juce::SpinLock::ScopedTryLockType tLock(targetPtr->liveMidiLock);
-                    if (!tLock.isLocked())
-                        continue;
-                    for (const auto meta : lane->midi)
-                    {
-                        const auto msg = meta.getMessage();
-                        if (targetInCh == 0 || !msg.isNoteOnOrOff() || msg.getChannel() == targetInCh)
-                            targetPtr->liveMidiIn.addEvent(msg, meta.samplePosition);
-                    }
-                }
-            }
             lane->fxRack.process(part);
 
             if (audible)
@@ -2453,11 +2419,6 @@ bool StudioEngine::saveProject(const juce::File& file)
             ae->setAttribute("label", al.target.label);
             ae->setAttribute("enabled", al.enabled);
             ae->setAttribute("armed", al.armed);
-            ae->setAttribute("lfoOn", al.lfoEnabled);
-            ae->setAttribute("lfoShape", al.lfoShape);
-            ae->setAttribute("lfoRate", static_cast<double>(al.lfoRateBeats));
-            ae->setAttribute("lfoDepth", static_cast<double>(al.lfoDepth));
-            ae->setAttribute("lfoPhase", static_cast<double>(al.lfoPhase));
             for (const auto& pt : al.points)
             {
                 auto* pe = ae->createNewChildElement("PT");
@@ -2701,11 +2662,6 @@ bool StudioEngine::loadProject(const juce::File& file)
                 al.target.label = ae->getStringAttribute("label", "Automation");
                 al.enabled = ae->getBoolAttribute("enabled", true);
                 al.armed = ae->getBoolAttribute("armed", false);
-                al.lfoEnabled = ae->getBoolAttribute("lfoOn", false);
-                al.lfoShape = juce::jlimit(0, 4, ae->getIntAttribute("lfoShape", 0));
-                al.lfoRateBeats = juce::jlimit(0.0625f, 16.0f, static_cast<float>(ae->getDoubleAttribute("lfoRate", 1.0)));
-                al.lfoDepth = juce::jlimit(0.0f, 1.0f, static_cast<float>(ae->getDoubleAttribute("lfoDepth", 0.25)));
-                al.lfoPhase = juce::jlimit(0.0f, 1.0f, static_cast<float>(ae->getDoubleAttribute("lfoPhase", 0.0)));
                 for (auto* pe : ae->getChildWithTagNameIterator("PT"))
                 {
                     AutomationPoint pt;
@@ -3151,44 +3107,10 @@ void StudioEngine::setAutomationLaneArmed(int autoId, bool armed)
             return;
         auto copy = *automationLanes;
         for (auto& al : copy)
-        {
             if (al.id == autoId)
-            {
-                if (armed && !al.armed)
-                    al.lfoCenter = juce::jlimit(0.0f, 1.0f, readAutomationTargetValue(al.target));
                 al.armed = armed;
-            }
-        }
         automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
     }
-    if (onAutomationChanged)
-        onAutomationChanged();
-}
-
-void StudioEngine::setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase)
-{
-    {
-        const juce::SpinLock::ScopedLockType scoped(automationLock);
-        if (automationLanes == nullptr)
-            return;
-        auto copy = *automationLanes;
-        for (auto& al : copy)
-        {
-            if (al.id == autoId)
-            {
-                if (enabled && !al.lfoEnabled)
-                    al.lfoCenter = juce::jlimit(0.0f, 1.0f, readAutomationTargetValue(al.target));
-                al.lfoEnabled = enabled;
-                al.lfoShape = juce::jlimit(0, 4, shape);
-                al.lfoRateBeats = juce::jlimit(0.0625f, 16.0f, rateBeats);
-                al.lfoDepth = juce::jlimit(0.0f, 1.0f, depth);
-                al.lfoPhase = juce::jlimit(0.0f, 1.0f, phase);
-                break;
-            }
-        }
-        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
-    }
-    dirty.store(true);
     if (onAutomationChanged)
         onAutomationChanged();
 }
@@ -3258,12 +3180,7 @@ void StudioEngine::recordAutomationTick()
     {
         if (!al.armed)
             continue;
-        float val = readAutomationTargetValue(al.target);
-        if (al.lfoEnabled && al.lfoDepth > 0.0f)
-        {
-            const float mod = evaluateLfo(al.lfoShape, beat, al.lfoRateBeats, al.lfoPhase) * (al.lfoDepth * 0.5f);
-            val = juce::jlimit(0.0f, 1.0f, al.lfoCenter + mod);
-        }
+        const float val = readAutomationTargetValue(al.target);
 
         auto it = std::lower_bound(al.points.begin(), al.points.end(), beat - 0.04,
                                    [](const AutomationPoint& pt, double b) { return pt.beat < b; });
@@ -3287,49 +3204,6 @@ void StudioEngine::recordAutomationTick()
         automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
         dirty.store(true);
     }
-}
-
-float StudioEngine::evaluateLfo(int shape, double beat, float rateBeats, float phase)
-{
-    const double cycles = beat * static_cast<double>(juce::jlimit(0.0625f, 16.0f, rateBeats))
-                        + static_cast<double>(phase);
-    const double p = cycles - std::floor(cycles);
-
-    switch (shape)
-    {
-        case 0: // Sine
-            return static_cast<float>(std::sin(p * juce::MathConstants<double>::twoPi));
-        case 1: // Triangle
-            if (p < 0.25) return static_cast<float>(p * 4.0);
-            if (p < 0.75) return static_cast<float>(2.0 - p * 4.0);
-            return static_cast<float>(p * 4.0 - 4.0);
-        case 2: // Sawtooth
-            return static_cast<float>(2.0 * p - 1.0);
-        case 3: // Square
-            return p < 0.5 ? 1.0f : -1.0f;
-        case 4: // Random S&H (deterministic per cycle step)
-        {
-            const auto step = static_cast<int64_t>(std::floor(cycles));
-            uint64_t h = static_cast<uint64_t>(step) * 0x9e3779b97f4a7c15ULL;
-            h ^= (h >> 30);
-            h *= 0xbf58476d1ce4e5b9ULL;
-            h ^= (h >> 27);
-            h *= 0x94d049bb133111ebULL;
-            h ^= (h >> 31);
-            return static_cast<float>(static_cast<double>(h & 0xFFFFFFu) / static_cast<double>(0x7FFFFFu) - 1.0);
-        }
-        default:
-            return 0.0f;
-    }
-}
-
-float StudioEngine::evaluateAutomationWithLfo(const AutomationLane& lane, double beat, float fallback)
-{
-    const float base = evaluateAutomation(lane.points, beat, fallback);
-    if (!lane.lfoEnabled || lane.lfoDepth <= 0.0f)
-        return base;
-    const float mod = evaluateLfo(lane.lfoShape, beat, lane.lfoRateBeats, lane.lfoPhase) * (lane.lfoDepth * 0.5f);
-    return juce::jlimit(0.0f, 1.0f, base + mod);
 }
 
 float StudioEngine::evaluateAutomation(const std::vector<AutomationPoint>& points, double beat, float fallback)
