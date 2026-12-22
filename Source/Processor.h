@@ -223,6 +223,15 @@ public:
 
     std::function<void()> onStateRestored;
 
+    struct MidiTargetInfo
+    {
+        int laneIndex = -1;
+        juce::String label;
+    };
+    std::function<std::vector<MidiTargetInfo>()> onQueryMidiTargets;
+    std::function<int()> onQueryMidiTargetLane;
+    std::function<void(int targetLaneIndex)> onMidiTargetSelected;
+
     //  ---- sample library ----
     static juce::File librarySettingsFile();
     juce::File getLibraryFolder() const;

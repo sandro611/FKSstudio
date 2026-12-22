@@ -286,6 +286,7 @@ private:
     void showClipIterationMenu(int clip, int iter);
     void refreshCellSelection(int line, int track);
     void refreshSampleEditLabels();
+    void refreshMidiTargetList();
     void commitSampleSettings();
     void chooseSampleFile();
     void refreshLibraryList();
@@ -467,6 +468,9 @@ private:
     juce::Label midiSendRecvLabel;
     juce::TextButton midiSendButton { "SEND" };
     juce::TextButton midiRecvButton { "RECV" };
+    juce::Label midiTargetLabel;
+    juce::ComboBox midiTargetBox;
+    std::vector<int> midiTargetLaneIds;
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;
