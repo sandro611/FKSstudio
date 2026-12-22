@@ -621,7 +621,7 @@ public:
         arrangerBtn.setRadioGroupId(1);
         trackerBtn.setRadioGroupId(1);
         bakeBtn.setRadioGroupId(1);
-        arrangerBtn.setToggleState(true, juce::dontSendNotification);
+        trackerBtn.setToggleState(true, juce::dontSendNotification);
         arrangerBtn.onClick = [this] { showPage(ActivePage::arranger); };
         trackerBtn.onClick  = [this] { showPage(ActivePage::tracker); };
         bakeBtn.onClick     = [this] { showPage(ActivePage::bake); };
@@ -857,6 +857,7 @@ public:
         loadGpuUiSetting();
         applyTopBarColours();
         refreshLanes();
+        showPage(ActivePage::tracker);
         startTimerHz(20);
     }
 
@@ -881,9 +882,9 @@ public:
     void resized() override
     {
         auto top = getLocalBounds().removeFromTop(44).reduced(10, 8);
-        arrangerBtn.setBounds(top.removeFromLeft(88));
-        top.removeFromLeft(4);
         trackerBtn.setBounds(top.removeFromLeft(82));
+        top.removeFromLeft(4);
+        arrangerBtn.setBounds(top.removeFromLeft(88));
         top.removeFromLeft(4);
         bakeBtn.setBounds(top.removeFromLeft(62));
         top.removeFromLeft(4);
@@ -992,7 +993,7 @@ public:
 
 private:
     enum class ActivePage { arranger, tracker, bake };
-    ActivePage activePage = ActivePage::arranger;
+    ActivePage activePage = ActivePage::tracker;
 
     bool performUndo()
     {
