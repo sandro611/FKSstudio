@@ -158,7 +158,7 @@ Click **+ ADD LANE** on the Arrange page to add up to 8 total lanes:
 
 ### Live Sequences (`SEQ`)
 
-Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a Bitwig-style horizontal clip launcher grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
+Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizontal sequence grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
 
 - **Dynamic scenes (8–99)**: Starts with 8 scenes and lets you add or remove scenes up to **99 scenes** using **`+ SCENE`** / **`- SCENE`** or right-clicking any scene header. Lane headers stay pinned on the left while scene columns scroll smoothly horizontally via scrollbar or mouse wheel.
 - **Per-lane clip cells**: Launch individual clips (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
