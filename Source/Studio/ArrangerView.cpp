@@ -1205,8 +1205,18 @@ void TimelineCanvas::mouseWheelMove(const juce::MouseEvent& event, const juce::M
         return;
     }
 
-    viewport->setViewPosition(juce::jmax(0, viewport->getViewPositionX() - juce::roundToInt(delta * 240.0f)),
-                              viewport->getViewPositionY());
+    if (event.mods.isAltDown())
+    {
+        viewport->setViewPosition(juce::jmax(0, viewport->getViewPositionX() - juce::roundToInt(delta * 240.0f)),
+                                  viewport->getViewPositionY());
+        return;
+    }
+
+    const int maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
+    const int newY = juce::jlimit(0, maxY, viewport->getViewPositionY() - juce::roundToInt(delta * 180.0f));
+    viewport->setViewPosition(viewport->getViewPositionX(), newY);
+    if (auto* arranger = findParentComponentOfClass<ArrangerView>())
+        arranger->resized();
 }
 
 bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
@@ -1596,7 +1606,7 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
     addAndMakeVisible(headers);
 
     viewport.setViewedComponent(&canvas, false);
-    viewport.setScrollBarsShown(false, true);
+    viewport.setScrollBarsShown(true, true);
     viewport.setSingleStepSizes(48, 48);
     addAndMakeVisible(viewport);
 
@@ -1625,7 +1635,8 @@ void ArrangerView::paint(juce::Graphics& g)
 void ArrangerView::resized()
 {
     constexpr int headerWidth = 214;
-    headers.setBounds(0, 0, headerWidth, getHeight());
+    const int viewY = viewport.getViewPositionY();
+    headers.setBounds(0, -viewY, headerWidth, juce::jmax(getHeight(), canvas.getHeight()) + viewY);
     viewport.setBounds(headerWidth, 0, getWidth() - headerWidth, getHeight());
     headers.resized();
 }
