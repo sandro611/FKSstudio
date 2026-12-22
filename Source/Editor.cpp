@@ -506,14 +506,10 @@ void TrackerGrid::paint(juce::Graphics& g)
         {
             const auto x = static_cast<float>(lineNumberWidth) + trackWidth * static_cast<float>(track);
             const auto trackIndex = static_cast<size_t>(track);
-            const auto activeClip = processor.getCurrentPattern();
-            const bool isMidiTrk = processor.isTrackMidi(activeClip, track);
             const auto sample = processor.getSampleView(track);
-            auto title = isMidiTrk
-                             ? ("MIDI CH" + juce::String(processor.getTrackMidiChannel(track)))
-                             : (sample.name.isNotEmpty() ? sample.name : "EMPTY");
-            title = juce::String(track + 1).paddedLeft('0', 2) + (isMidiTrk ? " [M] " : " [S] ") + title;
-            if (!isMidiTrk && sample.settings.reverse)
+            auto title = sample.name.isNotEmpty() ? sample.name : "EMPTY";
+            title = juce::String(track + 1).paddedLeft('0', 2) + "  " + title;
+            if (sample.settings.reverse)
                 title = title + "  [REV]";
             g.setColour(track == selectedTrack ? trackColours[trackIndex] : dimText);
             g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
@@ -1153,47 +1149,6 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     addAndMakeVisible(stretchAlgoBox);
     addAndMakeVisible(stretchAlgoLabel);
 
-    setupLabel(clipTypeLabel, "CLIP TYPE");
-    clipTypeBox.addItem("Sample", 1);
-    clipTypeBox.addItem("MIDI", 2);
-    styleCombo(clipTypeBox);
-    clipTypeBox.setTooltip("Clip type (Sample / MIDI)");
-    clipTypeBox.setSelectedId(1, juce::dontSendNotification);
-    addAndMakeVisible(clipTypeLabel);
-    addAndMakeVisible(clipTypeBox);
-
-    setupLabel(trackTypeLabel, "TRK TYPE");
-    trackTypeBox.addItem("Sample", 1);
-    trackTypeBox.addItem("MIDI", 2);
-    styleCombo(trackTypeBox);
-    trackTypeBox.setTooltip("Track type (Sample / MIDI)");
-    trackTypeBox.setSelectedId(1, juce::dontSendNotification);
-    addAndMakeVisible(trackTypeLabel);
-    addAndMakeVisible(trackTypeBox);
-
-    setupLabel(midiChLabel, "CH");
-    for (int ch = 1; ch <= 16; ++ch)
-        midiChBox.addItem(juce::String(ch), ch);
-    styleCombo(midiChBox);
-    midiChBox.setTooltip("MIDI output channel");
-    midiChBox.setSelectedId(1, juce::dontSendNotification);
-    addAndMakeVisible(midiChLabel);
-    addAndMakeVisible(midiChBox);
-
-    setupLabel(audioInLabel, "AUDIO IN");
-    audioInBox.addItem("Off", 1);
-    audioInBox.addItem("In 1-2", 2);
-    audioInBox.addItem("In 3-4", 3);
-    audioInBox.addItem("In 5-6", 4);
-    audioInBox.addItem("In 7-8", 5);
-    audioInBox.addItem("In 1", 6);
-    audioInBox.addItem("In 2", 7);
-    styleCombo(audioInBox);
-    audioInBox.setTooltip("Audio input for MIDI track");
-    audioInBox.setSelectedId(1, juce::dontSendNotification);
-    addAndMakeVisible(audioInLabel);
-    addAndMakeVisible(audioInBox);
-
     for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
     {
         auto& clip = clipButtons[static_cast<size_t>(pattern)];
@@ -1438,40 +1393,6 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     patternAttachment = std::make_unique<ComboAttachment>(processor.parameters, "pattern", patternBox);
     clipModeAttachment = std::make_unique<ComboAttachment>(processor.parameters, "clipMode", clipModeBox);
     stretchAlgoBox.onChange = [this] { if (!updatingFromModel) commitSampleSettings(); };
-    clipTypeBox.onChange = [this]
-    {
-        if (updatingFromModel) return;
-        const int pat = processor.getCurrentPattern();
-        const auto type = clipTypeBox.getSelectedId() == 2
-                              ? FrankensteinAudioProcessor::ClipType::midi
-                              : FrankensteinAudioProcessor::ClipType::sample;
-        processor.setPatternClipType(pat, type);
-        refreshSampleEditor();
-        grid.repaint();
-    };
-    trackTypeBox.onChange = [this]
-    {
-        if (updatingFromModel) return;
-        const int pat = processor.getCurrentPattern();
-        const int trk = grid.getSelectedTrack();
-        const auto type = trackTypeBox.getSelectedId() == 2
-                              ? FrankensteinAudioProcessor::TrackType::midi
-                              : FrankensteinAudioProcessor::TrackType::sample;
-        processor.setTrackType(pat, trk, type);
-        refreshSampleEditor();
-        grid.repaint();
-    };
-    midiChBox.onChange = [this]
-    {
-        if (updatingFromModel) return;
-        processor.setTrackMidiChannel(grid.getSelectedTrack(), juce::jlimit(1, 16, midiChBox.getSelectedId()));
-        grid.repaint();
-    };
-    audioInBox.onChange = [this]
-    {
-        if (updatingFromModel) return;
-        processor.setTrackAudioInputChannel(grid.getSelectedTrack(), juce::jmax(0, audioInBox.getSelectedId() - 1));
-    };
     lengthAttachment = std::make_unique<ComboAttachment>(processor.parameters, "length", lengthBox);
     runAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "run", runButton);
     syncAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "hostSync", hostSyncButton);
@@ -2090,17 +2011,6 @@ void FrankensteinAudioProcessorEditor::refreshSampleEditLabels()
     sampleBpmSlider.setValue(settings.sampleBpm, juce::dontSendNotification);
     normalizeButton.setToggleState(settings.normalize, juce::dontSendNotification);
     reverseSampleButton.setToggleState(settings.reverse, juce::dontSendNotification);
-    const int activeClip = processor.getCurrentPattern();
-    const int activeTrk = grid.getSelectedTrack();
-    const bool isMidiTrk = processor.isTrackMidi(activeClip, activeTrk);
-    clipTypeBox.setSelectedId(processor.getPatternClipType(activeClip) == FrankensteinAudioProcessor::ClipType::midi ? 2 : 1,
-                              juce::dontSendNotification);
-    trackTypeBox.setSelectedId(isMidiTrk ? 2 : 1, juce::dontSendNotification);
-    midiChBox.setSelectedId(processor.getTrackMidiChannel(activeTrk), juce::dontSendNotification);
-    audioInBox.setSelectedId(processor.getTrackAudioInputChannel(activeTrk) + 1, juce::dontSendNotification);
-    stretchAlgoBox.setEnabled(!isMidiTrk);
-    midiChBox.setEnabled(isMidiTrk);
-    audioInBox.setEnabled(isMidiTrk);
     updatingFromModel = false;
     trimStartLabel.setText("TRIM IN  " + formatSeconds(settings.startFrame, sample.sampleRate), juce::dontSendNotification);
     trimEndLabel.setText("TRIM OUT  " + formatSeconds(endFrame, sample.sampleRate), juce::dontSendNotification);
@@ -2641,14 +2551,6 @@ void FrankensteinAudioProcessorEditor::resized()
     patternFolderButton.setBounds(640, rowY, 124, 26);
     savePatternButton.setBounds(772, rowY, 104, 26);
     loadPatternButton.setBounds(884, rowY, 104, 26);
-    clipTypeLabel.setBounds(996, rowLabelY, 64, 12);
-    clipTypeBox.setBounds(996, rowY, 64, 26);
-    trackTypeLabel.setBounds(1064, rowLabelY, 64, 12);
-    trackTypeBox.setBounds(1064, rowY, 64, 26);
-    midiChLabel.setBounds(1132, rowLabelY, 48, 12);
-    midiChBox.setBounds(1132, rowY, 48, 26);
-    audioInLabel.setBounds(1184, rowLabelY, 70, 12);
-    audioInBox.setBounds(1184, rowY, 70, 26);
     const auto gridTop = 556;
     trackerViewport.setBounds(viewportX, gridTop, viewportWidth, juce::jmax(220, getHeight() - gridTop - 32));
     grid.setSize(viewportWidth, 31 + FrankensteinAudioProcessor::lineCount * 24);

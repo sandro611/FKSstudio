@@ -65,9 +65,6 @@ public:
         CommandCell command {};
     };
 
-    enum class ClipType { sample = 0, midi = 1 };
-    enum class TrackType { sample = 0, midi = 1 };
-
     struct SampleSettings
     {
         int startFrame = 0;
@@ -184,17 +181,6 @@ public:
     void setArrangerPattern(int pattern) { arrangerPattern.store(pattern, std::memory_order_relaxed); }
     bool isClipChangeQuantized() const { return parameterPointers.clipMode->load() > 0.5f; }
 
-    //  Clip (pattern) and per-track Sample / MIDI types & routing
-    ClipType getPatternClipType(int pattern) const;
-    void setPatternClipType(int pattern, ClipType type);
-    TrackType getTrackType(int pattern, int track) const;
-    void setTrackType(int pattern, int track, TrackType type);
-    bool isTrackMidi(int pattern, int track) const;
-    int getTrackMidiChannel(int track) const;
-    void setTrackMidiChannel(int track, int midiChannel);
-    int getTrackAudioInputChannel(int track) const;
-    void setTrackAudioInputChannel(int track, int inputChoice);
-
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage);
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage, bool resetSettings);
     SampleView getSampleView(int channel) const;
@@ -300,11 +286,6 @@ private:
     std::array<bool, patternCount> clipSampleMemoValid {};
     int lastMemoClip = -1;
     std::array<std::atomic<bool>, channelCount> trackPlaybackEnabled {};
-    std::array<std::atomic<int>, patternCount> patternClipType {};
-    std::array<std::array<std::atomic<int>, channelCount>, patternCount> patternTrackType {};
-    std::array<std::atomic<int>, channelCount> trackMidiChannel {};
-    std::array<std::atomic<int>, channelCount> trackAudioInputChannel {};
-    juce::AudioBuffer<float> inputSnapshot;
     std::array<std::atomic<bool>, channelCount> trackPlaybackQueued {};
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

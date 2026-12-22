@@ -460,8 +460,6 @@ private:
     WheelSlider fitLinesSlider, sampleBpmSlider;
     juce::TextButton fitAutoButton;
     juce::Label timeModeLabel, fitLinesLabel, sampleBpmLabel;
-    juce::Label clipTypeLabel, trackTypeLabel, midiChLabel, audioInLabel;
-    juce::ComboBox clipTypeBox, trackTypeBox, midiChBox, audioInBox;
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;
