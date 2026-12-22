@@ -464,6 +464,9 @@ private:
     juce::ComboBox clipTypeBox, trackTypeBox, midiChBox, audioInBox;
     juce::Slider midiAttackSlider, midiDecaySlider, midiSustainSlider, midiReleaseSlider;
     juce::Slider midiVelocitySlider, midiOctaveSlider;
+    juce::Label midiSendRecvLabel;
+    juce::TextButton midiSendButton { "SEND" };
+    juce::TextButton midiRecvButton { "RECV" };
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;

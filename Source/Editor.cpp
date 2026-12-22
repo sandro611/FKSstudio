@@ -1209,6 +1209,17 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     initMidiSlider(midiVelocitySlider, 0, 200, 1, 100, "MIDI velocity scale (%)");
     initMidiSlider(midiOctaveSlider,  -4,   4, 1,   0, "MIDI octave shift");
 
+    setupLabel(midiSendRecvLabel, "MIDI I/O");
+    addAndMakeVisible(midiSendRecvLabel);
+    for (auto* b : { &midiSendButton, &midiRecvButton })
+    {
+        styleButton(*b);
+        b->setClickingTogglesState(true);
+        addAndMakeVisible(*b);
+    }
+    midiSendButton.setTooltip("Send MIDI from this track");
+    midiRecvButton.setTooltip("Receive MIDI on this track");
+
     for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
     {
         auto& clip = clipButtons[static_cast<size_t>(pattern)];
@@ -1522,6 +1533,16 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         if (updatingFromModel) return;
         processor.setTrackMidiOctave(grid.getSelectedTrack(), static_cast<int>(midiOctaveSlider.getValue()));
         refreshSampleEditLabels();
+    };
+    midiSendButton.onClick = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiSend(grid.getSelectedTrack(), midiSendButton.getToggleState());
+    };
+    midiRecvButton.onClick = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiRecv(grid.getSelectedTrack(), midiRecvButton.getToggleState());
     };
     lengthAttachment = std::make_unique<ComboAttachment>(processor.parameters, "length", lengthBox);
     runAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "run", runButton);
@@ -2152,6 +2173,10 @@ void FrankensteinAudioProcessorEditor::refreshSampleEditLabels()
     stretchAlgoBox.setEnabled(!isMidiTrk);
     midiChBox.setEnabled(isMidiTrk);
     audioInBox.setEnabled(isMidiTrk);
+    midiSendButton.setEnabled(isMidiTrk);
+    midiRecvButton.setEnabled(isMidiTrk);
+    midiSendButton.setToggleState(processor.getTrackMidiSend(activeTrk), juce::dontSendNotification);
+    midiRecvButton.setToggleState(processor.getTrackMidiRecv(activeTrk), juce::dontSendNotification);
 
     const int mAtk = processor.getTrackMidiAttack(activeTrk);
     const int mDec = processor.getTrackMidiDecay(activeTrk);
@@ -2753,6 +2778,9 @@ void FrankensteinAudioProcessorEditor::resized()
     midiChBox.setBounds(1132, rowY, 48, 26);
     audioInLabel.setBounds(1184, rowLabelY, 70, 12);
     audioInBox.setBounds(1184, rowY, 70, 26);
+    midiSendRecvLabel.setBounds(1258, rowLabelY, 100, 12);
+    midiSendButton.setBounds(1258, rowY, 48, 26);
+    midiRecvButton.setBounds(1310, rowY, 48, 26);
     const auto gridTop = 556;
     trackerViewport.setBounds(viewportX, gridTop, viewportWidth, juce::jmax(220, getHeight() - gridTop - 32));
     grid.setSize(viewportWidth, 31 + FrankensteinAudioProcessor::lineCount * 24);

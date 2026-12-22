@@ -206,6 +206,10 @@ public:
     void setTrackMidiSustain(int track, int val);
     int getTrackMidiRelease(int track) const;
     void setTrackMidiRelease(int track, int val);
+    bool getTrackMidiSend(int track) const;
+    void setTrackMidiSend(int track, bool enabled);
+    bool getTrackMidiRecv(int track) const;
+    void setTrackMidiRecv(int track, bool enabled);
 
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage);
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage, bool resetSettings);
@@ -323,6 +327,8 @@ private:
     std::array<std::atomic<int>, channelCount> trackMidiSustain {};
     std::array<std::atomic<int>, channelCount> trackMidiRelease {};
     std::array<std::atomic<bool>, channelCount> trackMidiAdsrDirty {};
+    std::array<std::atomic<bool>, channelCount> trackMidiSend {};
+    std::array<std::atomic<bool>, channelCount> trackMidiRecv {};
     juce::AudioBuffer<float> inputSnapshot;
     std::array<std::atomic<bool>, channelCount> trackPlaybackQueued {};
 
