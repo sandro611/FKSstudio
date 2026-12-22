@@ -528,10 +528,20 @@ Lane* StudioEngine::addLane(LaneType type)
                     auto* tl = lanes[static_cast<size_t>(t)].get();
                     if (tl == nullptr || tl == selfLane)
                         continue;
-                    if (tl->type != LaneType::midi && tl->type != LaneType::vst)
+                    const int numSlots = tl->fxRack.getNumSlots();
+                    if (tl->type != LaneType::midi && tl->type != LaneType::vst && numSlots <= 0)
                         continue;
-                    const juce::String prefix = (tl->type == LaneType::vst) ? "VST: " : "MIDI: ";
-                    out.push_back({ t, prefix + tl->name });
+                    const juce::String prefix = (tl->type == LaneType::vst) ? "VST: "
+                                              : (tl->type == LaneType::midi) ? "MIDI: "
+                                              : "FX: ";
+                    juce::String label = prefix + tl->name;
+                    if (numSlots > 0)
+                    {
+                        const auto pName = tl->fxRack.getPluginName(0);
+                        if (pName.isNotEmpty())
+                            label << " (" << pName << ")";
+                    }
+                    out.push_back({ t, label });
                 }
                 return out;
             };
@@ -1967,7 +1977,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
 
-            lane->fxRack.process(part);
+            lane->midi.clear();
+            {
+                const juce::SpinLock::ScopedTryLockType midiScoped(lane->midiInLock);
+                if (midiScoped.isLocked() && !lane->internalMidiIn.isEmpty())
+                {
+                    lane->midi.addEvents(lane->internalMidiIn, 0, count, 0);
+                    lane->internalMidiIn.clear();
+                }
+            }
+            if (!lane->midi.isEmpty())
+                lane->fxRack.process(part, lane->midi);
+            else
+                lane->fxRack.process(part);
             if (audible)
             {
                 if (lane->mono.load() && channels > 1)
@@ -2327,8 +2349,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 if (!toSend->isEmpty() && targetIdx >= 0 && targetIdx < static_cast<int>(lanes.size()))
                 {
                     auto& targetPtr = lanes[static_cast<size_t>(targetIdx)];
-                    if (targetPtr != nullptr && targetPtr.get() != lane.get()
-                        && (targetPtr->type == LaneType::midi || targetPtr->type == LaneType::vst))
+                    if (targetPtr != nullptr && targetPtr.get() != lane.get())
                     {
                         const int targetInCh = targetPtr->midiInChannel.load();
                         const juce::SpinLock::ScopedTryLockType tLock(targetPtr->midiInLock);
