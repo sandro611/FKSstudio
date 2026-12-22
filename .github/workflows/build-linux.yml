@@ -38,7 +38,7 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel 2
 
       #  A VST3 is a folder. Artifacts are zipped without file permissions, which would strip the
       #  executable bit from the .so, so the folder is packed with tar first.
