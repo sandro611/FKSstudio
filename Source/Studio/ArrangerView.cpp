@@ -1548,6 +1548,33 @@ void LaneHeaders::rebuild()
             };
             addAndMakeVisible(header->monitorBtn);
         }
+        else if (lane->type == LaneType::tracker)
+        {
+            const auto outs = juce::MidiOutput::getAvailableDevices();
+            header->midiOutIds.clear();
+            header->midiOutBox.clear(juce::dontSendNotification);
+            header->midiOutBox.addItem("MIDI Out: Off", 1);
+            int selOut = 1;
+            for (int k = 0; k < outs.size(); ++k)
+            {
+                header->midiOutIds.add(outs[k].identifier);
+                header->midiOutBox.addItem("OUT: " + outs[k].name, k + 2);
+                if (outs[k].identifier == lane->midiOutId)
+                    selOut = k + 2;
+            }
+            header->midiOutBox.setSelectedId(selOut, juce::dontSendNotification);
+            header->midiOutBox.setTooltip("MIDI Out device");
+            header->midiOutBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            header->midiOutBox.setColour(juce::ComboBox::textColourId, textColour);
+            header->midiOutBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+            header->midiOutBox.onChange = [this, i, h = header.get()]
+            {
+                const int idx = h->midiOutBox.getSelectedId() - 2;
+                const auto id = (idx >= 0 && idx < h->midiOutIds.size()) ? h->midiOutIds[idx] : juce::String();
+                engine.setLaneMidiOutput(i, id);
+            };
+            addAndMakeVisible(header->midiOutBox);
+        }
 
         headers.push_back(std::move(header));
     }
@@ -1610,6 +1637,10 @@ void LaneHeaders::resized()
         {
             h.audioInBox.setBounds(8, y + 53, getWidth() - 62, 20);
             h.monitorBtn.setBounds(getWidth() - 50, y + 53, 40, 20);
+        }
+        else if (h.type == LaneType::tracker)
+        {
+            h.midiOutBox.setBounds(8, y + 53, getWidth() - 18, 20);
         }
     }
 
