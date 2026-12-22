@@ -2092,6 +2092,21 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             }
             {
                 const juce::SpinLock::ScopedTryLockType midiScoped(lane->midiInLock);
+                if (midiScoped.isLocked() && !lane->internalMidiIn.isEmpty())
+                {
+                    for (const auto meta : lane->internalMidiIn)
+                    {
+                        auto msg = meta.getMessage();
+                        if (inCh > 0 && msg.getChannel() > 0 && msg.getChannel() != inCh)
+                            continue;
+                        if (msg.getChannel() > 0 && inCh > 0)
+                            msg.setChannel(outCh);
+                        lane->midi.addEvent(msg, meta.samplePosition);
+                        if (lane->midiOut != nullptr)
+                            lane->outgoingMidi.addEvent(msg, meta.samplePosition);
+                    }
+                    lane->internalMidiIn.clear();
+                }
                 if (midiScoped.isLocked() && !lane->liveMidiIn.isEmpty())
                 {
                     const bool recActive = isPlaying && lane->recordActive.load();
@@ -2292,7 +2307,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                             {
                                 const auto msg = meta.getMessage();
                                 if (targetInCh == 0 || !msg.isNoteOnOrOff() || msg.getChannel() == targetInCh)
-                                    targetPtr->liveMidiIn.addEvent(msg, meta.samplePosition);
+                                    targetPtr->internalMidiIn.addEvent(msg, meta.samplePosition);
                             }
                         }
                     }

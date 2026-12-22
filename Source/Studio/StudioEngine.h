@@ -233,6 +233,7 @@ public:
     std::unique_ptr<juce::MidiInputCallback> midiInCallback;
     juce::SpinLock midiInLock;
     juce::MidiBuffer liveMidiIn;
+    juce::MidiBuffer internalMidiIn; // tracker/internal routed MIDI (always passed to lane regardless of MON/REC)
     juce::MidiBuffer outgoingMidi;
 
     // Audio interface input routing (for audio lanes).
