@@ -233,7 +233,41 @@ cmake --build build --config Release --parallel 2
 
 Prebuilt artifacts for Windows, macOS, and Linux are produced automatically by GitHub Actions workflows in `.github/workflows/`.
 
+## Project layout
+
+```text
+FKSstudio/
+├── CMakeLists.txt
+├── Readme.md
+├── Source/
+│   ├── Shared.h
+│   ├── Processor.h / Processor.cpp
+│   ├── Editor.h / Editor.cpp
+│   ├── TrackFx.h
+│   ├── FxPanel.h / FxPanel.cpp
+│   └── Studio/
+│       ├── StudioEngine.h / StudioEngine.cpp
+│       ├── StudioMain.cpp
+│       ├── ArrangerView.h / ArrangerView.cpp
+│       ├── MixerView.h / MixerView.cpp
+│       ├── PianoRollView.h / PianoRollView.cpp
+│       ├── PluginRack.h / PluginRack.cpp
+│       ├── CoreEffects.h / CoreEffects.cpp
+│       ├── AudioClipPanel.h / AudioClipPanel.cpp
+│       ├── AutomationPanel.h / AutomationPanel.cpp
+│       ├── Loudness.h
+│       └── BakeView.h / BakeView.cpp
+├── Tests/
+│   ├── engine_test.cpp
+│   ├── fx_test.cpp
+│   └── loudness_test.cpp
+└── .github/
+    └── workflows/
+        ├── build-windows.yml
+        ├── build-macos.yml
+        └── build-linux.yml
+```
 
 ## License
 
-See [LICENSE](https://www.google.com/search?q=LICENSE) for details.
+See [LICENSE](LICENSE) for details.

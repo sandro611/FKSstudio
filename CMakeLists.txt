@@ -80,6 +80,7 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/StudioMain.cpp
     Source/Studio/StudioEngine.cpp
     Source/Studio/ArrangerView.cpp
+    Source/Studio/SequencesView.cpp
     Source/Studio/PluginRack.cpp
     Source/Studio/CoreEffects.cpp
     Source/Studio/MixerView.cpp
