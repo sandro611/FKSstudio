@@ -2438,6 +2438,8 @@ void StudioEngine::newProject()
 {
     stop();
     clearUndoHistory();
+    if (onBeforeLanesReset)
+        onBeforeLanesReset();
     masterRack.clear();
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -2469,6 +2471,10 @@ bool StudioEngine::loadProject(const juce::File& file)
 
     stop();
     clearUndoHistory();
+    if (onBeforeLanesReset)
+        onBeforeLanesReset();
+    auto savedOnLanesChanged = std::move(onLanesChanged);
+    onLanesChanged = nullptr;
     {
         const juce::ScopedLock scoped(lanesLock);
         lanes.clear();
@@ -2672,6 +2678,7 @@ bool StudioEngine::loadProject(const juce::File& file)
         automationLanes = std::make_shared<const AutomationLaneList>(std::move(loaded));
         nextAutomationId = maxId + 1;
     }
+    onLanesChanged = std::move(savedOnLanesChanged);
     if (onLanesChanged)
         onLanesChanged();
     dirty.store(false);

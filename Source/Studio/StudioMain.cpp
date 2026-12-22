@@ -645,6 +645,15 @@ public:
         if (engine.getNumLanes() == 0)
             engine.addLane();
 
+        engine.onBeforeLanesReset = [this]
+        {
+            trackerViewport.setViewedComponent(nullptr, false);
+            trackerEditor.reset();
+            showingPianoRoll = false;
+            showingAudioControls = false;
+            pianoRoll.setVisible(false);
+            audioClipPanel.setVisible(false);
+        };
         engine.onLanesChanged = [this] { refreshLanes(); automationPanel.refreshParameterList(); };
         engine.onAutomationChanged = [this] { automationPanel.refreshLaneList(); };
 
@@ -788,6 +797,29 @@ public:
             sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
             bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
             applyTopBarColours();
+            arranger.repaint();
+            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+                top->setBackgroundColour(background);
+            repaint();
+        };
+
+        modeBtn.setToggleState(lightMode, juce::dontSendNotification);
+        modeBtn.setTooltip("Switch between Dark mode and Light mode (light gray with theme undertone)");
+        modeBtn.onClick = [this]
+        {
+            setLightMode(modeBtn.getToggleState());
+            saveColourTheme();
+            if (trackerEditor != nullptr)
+                trackerEditor->remapColours();
+            mixer.refreshTheme();
+            arranger.repaint();
+            pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+            applyTopBarColours();
+            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+                top->setBackgroundColour(background);
             repaint();
         };
 
@@ -813,7 +845,7 @@ public:
 
         for (auto* c : std::initializer_list<juce::Component*> {
                  &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &posLabel,
-                 &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &themeBox })
+                 &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &themeBox })
             addAndMakeVisible(*c);
 
         addAndMakeVisible(arranger);
@@ -953,7 +985,9 @@ public:
         tempoSlider.setBounds(top.removeFromLeft(165));
 
         themeBox.setBounds(top.removeFromRight(94));
-        top.removeFromRight(6);
+        top.removeFromRight(3);
+        modeBtn.setBounds(top.removeFromRight(34));
+        top.removeFromRight(3);
         onTopBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(3);
         audioBtn.setBounds(top.removeFromRight(34));
@@ -1328,9 +1362,9 @@ private:
         for (auto* b : std::initializer_list<SymbolButton*> {
                  &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &autoBtn,
                  &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn,
-                 &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
+                 &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn })
         {
-            b->setColours(panelRaised, accent.darker(0.45f), textColour, accent);
+            b->setColours(panelRaised, panelRaised.interpolatedWith(accent, 0.24f), textColour, accent);
         }
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
@@ -1437,6 +1471,7 @@ private:
     }
     SymbolButton audioBtn    { "PREFERENCES", SymbolButton::Symbol::prefs };
     SymbolButton onTopBtn    { "ON TOP", SymbolButton::Symbol::pin, true };
+    SymbolButton modeBtn     { "MODE", SymbolButton::Symbol::themeMode, true };
     juce::ComboBox themeBox;
 
     int currentLane = 0;

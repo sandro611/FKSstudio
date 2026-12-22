@@ -410,6 +410,7 @@ public:
     void clearDirty() { dirty.store(false); }
 
     //  Called on the message thread after lanes were added, removed or replaced.
+    std::function<void()> onBeforeLanesReset;
     std::function<void()> onLanesChanged;
 
     //  ---- Audio ------------------------------------------------------------------------------

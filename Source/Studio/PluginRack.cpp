@@ -490,10 +490,14 @@ void PluginRack::loadFromXml(const juce::XmlElement& parent,
             juce::MemoryBlock block;
             if (block.fromBase64Encoding(stateXml->getAllSubText()) && block.getSize() > 0)
             {
-                const juce::ScopedLock scoped(lock);
-                if (idx >= 0 && idx < static_cast<int>(slots.size()) && slots[static_cast<size_t>(idx)]->instance != nullptr)
-                    slots[static_cast<size_t>(idx)]->instance->setStateInformation(block.getData(),
-                                                                                   static_cast<int>(block.getSize()));
+                juce::AudioPluginInstance* inst = nullptr;
+                {
+                    const juce::ScopedLock scoped(lock);
+                    if (idx >= 0 && idx < static_cast<int>(slots.size()) && slots[static_cast<size_t>(idx)] != nullptr)
+                        inst = slots[static_cast<size_t>(idx)]->instance.get();
+                }
+                if (inst != nullptr)
+                    inst->setStateInformation(block.getData(), static_cast<int>(block.getSize()));
             }
         }
     }
