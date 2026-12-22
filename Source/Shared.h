@@ -191,7 +191,19 @@ public:
         seq,
         mixer,
         bake,
-        autoCurve
+        autoCurve,
+        split,
+        extend,
+        shorten,
+        cut,
+        clear,
+        close,
+        draw,
+        brush,
+        join,
+        mute,
+        quant,
+        random
     };
 
     SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
@@ -448,6 +460,124 @@ public:
                 g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 g.fillEllipse(cx - 3.6f, cy - 4.6f, 3.2f, 3.2f);
                 g.fillEllipse(cx + 0.8f, cy + 0.2f, 3.2f, 3.2f);
+                break;
+            }
+            case Symbol::split:
+            {
+                g.drawRoundedRectangle(cx - 6.8f, cy - 3.2f, 5.2f, 6.4f, 1.0f, 1.3f);
+                g.drawRoundedRectangle(cx + 1.6f, cy - 3.2f, 5.2f, 6.4f, 1.0f, 1.3f);
+                g.drawLine(cx, cy - 6.4f, cx, cy - 2.6f, 1.4f);
+                g.drawLine(cx, cy - 1.0f, cx, cy + 1.2f, 1.4f);
+                g.drawLine(cx, cy + 2.8f, cx, cy + 6.4f, 1.4f);
+                break;
+            }
+            case Symbol::extend:
+            {
+                g.fillRoundedRectangle(cx - 6.8f, cy - 2.6f, 6.2f, 5.2f, 1.0f);
+                g.drawLine(cx + 0.4f, cy, cx + 5.8f, cy, 1.6f);
+                juce::Path arr;
+                arr.addTriangle(cx + 3.2f, cy - 3.6f, cx + 3.2f, cy + 3.6f, cx + 7.2f, cy);
+                g.fillPath(arr);
+                break;
+            }
+            case Symbol::shorten:
+            {
+                g.fillRoundedRectangle(cx - 6.8f, cy - 2.6f, 6.2f, 5.2f, 1.0f);
+                g.drawLine(cx + 1.2f, cy, cx + 6.8f, cy, 1.6f);
+                juce::Path arr;
+                arr.addTriangle(cx + 3.4f, cy - 3.6f, cx + 3.4f, cy + 3.6f, cx - 0.6f, cy);
+                g.fillPath(arr);
+                break;
+            }
+            case Symbol::cut:
+            {
+                g.drawEllipse(cx - 6.6f, cy + 1.6f, 4.4f, 4.4f, 1.4f);
+                g.drawEllipse(cx - 6.6f, cy - 6.0f, 4.4f, 4.4f, 1.4f);
+                g.drawLine(cx - 2.6f, cy - 2.6f, cx + 6.6f, cy + 4.4f, 1.5f);
+                g.drawLine(cx - 2.6f, cy + 2.6f, cx + 6.6f, cy - 4.4f, 1.5f);
+                break;
+            }
+            case Symbol::clear:
+            {
+                g.drawLine(cx - 5.8f, cy - 4.0f, cx + 5.8f, cy - 4.0f, 1.5f);
+                g.drawLine(cx - 2.2f, cy - 6.0f, cx + 2.2f, cy - 6.0f, 1.5f);
+                g.drawRoundedRectangle(cx - 4.4f, cy - 3.6f, 8.8f, 9.6f, 1.2f, 1.3f);
+                g.drawLine(cx - 1.6f, cy - 1.2f, cx - 1.6f, cy + 3.8f, 1.2f);
+                g.drawLine(cx + 1.6f, cy - 1.2f, cx + 1.6f, cy + 3.8f, 1.2f);
+                break;
+            }
+            case Symbol::close:
+            {
+                g.drawLine(cx - 4.8f, cy - 4.8f, cx + 4.8f, cy + 4.8f, 1.9f);
+                g.drawLine(cx - 4.8f, cy + 4.8f, cx + 4.8f, cy - 4.8f, 1.9f);
+                break;
+            }
+            case Symbol::draw:
+            {
+                juce::Path p;
+                p.startNewSubPath(cx - 5.6f, cy + 5.6f);
+                p.lineTo(cx - 4.6f, cy + 1.8f);
+                p.lineTo(cx + 2.8f, cy - 5.6f);
+                p.lineTo(cx + 5.6f, cy - 2.8f);
+                p.lineTo(cx - 1.8f, cy + 4.6f);
+                p.closeSubPath();
+                g.strokePath(p, juce::PathStrokeType(1.4f));
+                g.drawLine(cx + 1.2f, cy - 4.0f, cx + 4.0f, cy - 1.2f, 1.3f);
+                break;
+            }
+            case Symbol::brush:
+            {
+                g.drawLine(cx - 1.8f, cy + 1.2f, cx + 5.6f, cy - 6.0f, 2.0f);
+                juce::Path tip;
+                tip.startNewSubPath(cx - 6.2f, cy + 5.8f);
+                tip.quadraticTo(cx - 4.8f, cy + 0.6f, cx - 1.6f, cy + 1.0f);
+                tip.quadraticTo(cx - 0.8f, cy + 4.4f, cx - 6.2f, cy + 5.8f);
+                g.fillPath(tip);
+                break;
+            }
+            case Symbol::join:
+            {
+                g.fillRoundedRectangle(cx - 6.8f, cy - 2.8f, 5.2f, 5.6f, 1.0f);
+                g.fillRoundedRectangle(cx + 1.6f, cy - 2.8f, 5.2f, 5.6f, 1.0f);
+                g.drawLine(cx - 2.2f, cy, cx + 2.2f, cy, 1.8f);
+                g.drawLine(cx - 4.2f, cy - 5.4f, cx + 4.2f, cy - 5.4f, 1.3f);
+                g.drawLine(cx - 4.2f, cy - 5.4f, cx - 4.2f, cy - 3.6f, 1.3f);
+                g.drawLine(cx + 4.2f, cy - 5.4f, cx + 4.2f, cy - 3.6f, 1.3f);
+                break;
+            }
+            case Symbol::mute:
+            {
+                juce::Path spk;
+                spk.startNewSubPath(cx - 6.2f, cy - 2.2f);
+                spk.lineTo(cx - 3.4f, cy - 2.2f);
+                spk.lineTo(cx + 0.4f, cy - 5.6f);
+                spk.lineTo(cx + 0.4f, cy + 5.6f);
+                spk.lineTo(cx - 3.4f, cy + 2.2f);
+                spk.lineTo(cx - 6.2f, cy + 2.2f);
+                spk.closeSubPath();
+                g.fillPath(spk);
+                g.drawLine(cx + 2.4f, cy - 2.6f, cx + 6.6f, cy + 2.6f, 1.6f);
+                g.drawLine(cx + 6.6f, cy - 2.6f, cx + 2.4f, cy + 2.6f, 1.6f);
+                break;
+            }
+            case Symbol::quant:
+            {
+                g.drawLine(cx - 5.8f, cy - 5.8f, cx - 5.8f, cy + 5.8f, 1.3f);
+                g.drawLine(cx, cy - 5.8f, cx, cy + 5.8f, 1.8f);
+                g.drawLine(cx + 5.8f, cy - 5.8f, cx + 5.8f, cy + 5.8f, 1.3f);
+                g.fillRoundedRectangle(cx - 0.6f, cy - 2.6f, 5.2f, 5.2f, 1.0f);
+                break;
+            }
+            case Symbol::random:
+            {
+                g.drawRoundedRectangle(cx - 5.8f, cy - 5.8f, 11.6f, 11.6f, 2.0f, 1.4f);
+                const float d = 2.9f;
+                const float r = 1.15f;
+                g.fillEllipse(cx - d - r, cy - d - r, r * 2.0f, r * 2.0f);
+                g.fillEllipse(cx + d - r, cy - d - r, r * 2.0f, r * 2.0f);
+                g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
+                g.fillEllipse(cx - d - r, cy + d - r, r * 2.0f, r * 2.0f);
+                g.fillEllipse(cx + d - r, cy + d - r, r * 2.0f, r * 2.0f);
                 break;
             }
         }
