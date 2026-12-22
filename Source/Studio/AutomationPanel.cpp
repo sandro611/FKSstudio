@@ -152,8 +152,39 @@ public:
             else
             {
                 g.setColour(dimText);
-                g.drawText("Click to add points, Shift+drag to draw, or enable REC AUTO ONLY + PLAY to record",
+                g.drawText(active->lfoEnabled
+                               ? "LFO active (center 50%). Click to add curve points or REC AUTO ONLY + PLAY to record."
+                               : "Click to add points, Shift+drag to draw, or enable REC AUTO ONLY + PLAY to record",
                            clip.getX() + 16, kTopPad + 24, 540, 24, juce::Justification::centredLeft);
+            }
+
+            if (active->lfoEnabled && active->lfoDepth > 0.0f)
+            {
+                const int startX = juce::jmax(0, clip.getX());
+                const int endX = juce::jmin(w, clip.getRight());
+                if (endX > startX)
+                {
+                    juce::Path lfoPath;
+                    const int step = 2;
+                    bool started = false;
+                    for (int x = startX; x <= endX; x += step)
+                    {
+                        const double beat = static_cast<double>(x) / kPixelsPerBeat;
+                        const float modVal = StudioEngine::evaluateAutomationWithLfo(*active, beat, 0.5f);
+                        const float py = valueToY(modVal, plotTop, plotH);
+                        if (!started)
+                        {
+                            lfoPath.startNewSubPath(static_cast<float>(x), py);
+                            started = true;
+                        }
+                        else
+                        {
+                            lfoPath.lineTo(static_cast<float>(x), py);
+                        }
+                    }
+                    g.setColour(curveColour.brighter(0.35f).withAlpha(0.85f));
+                    g.strokePath(lfoPath, juce::PathStrokeType(1.4f));
+                }
             }
         }
 
@@ -382,7 +413,14 @@ void AutomationPanel::LaneListBoxModel::paintListBoxItem(int row, juce::Graphics
 
     g.setColour(lane->enabled ? textColour : dimText);
     g.setFont(juce::Font(juce::FontOptions(11.0f, selected ? juce::Font::bold : juce::Font::plain)));
-    g.drawText(lane->target.label, 22, 0, width - 26, height, juce::Justification::centredLeft, true);
+    const int labelRightPad = lane->lfoEnabled ? 34 : 4;
+    g.drawText(lane->target.label, 22, 0, juce::jmax(10, width - 22 - labelRightPad), height, juce::Justification::centredLeft, true);
+    if (lane->lfoEnabled)
+    {
+        g.setColour(accent);
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.drawText("LFO", width - 30, 0, 26, height, juce::Justification::centredRight);
+    }
 }
 
 void AutomationPanel::LaneListBoxModel::selectedRowsChanged(int lastRowSelected)
@@ -482,6 +520,73 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     styleAutoButton(closeBtn, false);
     closeBtn.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible(closeBtn);
+
+    auto styleLfoLabel = [](juce::Label& l)
+    {
+        l.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        l.setColour(juce::Label::textColourId, dimText);
+        l.setJustificationType(juce::Justification::centredRight);
+    };
+    auto styleLfoSlider = [](juce::Slider& s)
+    {
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
+        s.setColour(juce::Slider::trackColourId, accent);
+        s.setColour(juce::Slider::thumbColourId, textColour);
+        s.setColour(juce::Slider::backgroundColourId, background);
+        s.setColour(juce::Slider::textBoxTextColourId, textColour);
+        s.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
+        s.setColour(juce::Slider::textBoxBackgroundColourId, panelRaised);
+    };
+
+    styleAutoButton(lfoEnableBtn, true);
+    lfoEnableBtn.setTooltip("Toggle LFO modulation");
+    lfoEnableBtn.onClick = [this] { pushLfoSettings(); };
+    addAndMakeVisible(lfoEnableBtn);
+
+    lfoShapeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    lfoShapeBox.setColour(juce::ComboBox::textColourId, textColour);
+    lfoShapeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    lfoShapeBox.setColour(juce::ComboBox::arrowColourId, accent);
+    lfoShapeBox.addItem("Sine", 1);
+    lfoShapeBox.addItem("Tri", 2);
+    lfoShapeBox.addItem("Saw", 3);
+    lfoShapeBox.addItem("Square", 4);
+    lfoShapeBox.addItem("S&H", 5);
+    lfoShapeBox.setSelectedId(1, juce::dontSendNotification);
+    lfoShapeBox.setTooltip("LFO waveform");
+    lfoShapeBox.onChange = [this] { pushLfoSettings(); };
+    addAndMakeVisible(lfoShapeBox);
+
+    styleLfoLabel(lfoRateLabel);
+    addAndMakeVisible(lfoRateLabel);
+    styleLfoSlider(lfoRateSlider);
+    lfoRateSlider.setRange(0.0625, 8.0, 0.0625);
+    lfoRateSlider.setValue(1.0, juce::dontSendNotification);
+    lfoRateSlider.setNumDecimalPlacesToDisplay(2);
+    lfoRateSlider.setTooltip("LFO rate (cycles/beat)");
+    lfoRateSlider.onValueChange = [this] { pushLfoSettings(); };
+    addAndMakeVisible(lfoRateSlider);
+
+    styleLfoLabel(lfoDepthLabel);
+    addAndMakeVisible(lfoDepthLabel);
+    styleLfoSlider(lfoDepthSlider);
+    lfoDepthSlider.setRange(0.0, 100.0, 1.0);
+    lfoDepthSlider.setValue(25.0, juce::dontSendNotification);
+    lfoDepthSlider.setTextValueSuffix("%");
+    lfoDepthSlider.setTooltip("LFO depth");
+    lfoDepthSlider.onValueChange = [this] { pushLfoSettings(); };
+    addAndMakeVisible(lfoDepthSlider);
+
+    styleLfoLabel(lfoPhaseLabel);
+    addAndMakeVisible(lfoPhaseLabel);
+    styleLfoSlider(lfoPhaseSlider);
+    lfoPhaseSlider.setRange(0.0, 100.0, 1.0);
+    lfoPhaseSlider.setValue(0.0, juce::dontSendNotification);
+    lfoPhaseSlider.setTextValueSuffix("%");
+    lfoPhaseSlider.setTooltip("LFO phase offset");
+    lfoPhaseSlider.onValueChange = [this] { pushLfoSettings(); };
+    addAndMakeVisible(lfoPhaseSlider);
 
     statusLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     statusLabel.setColour(juce::Label::textColourId, dimText);
@@ -606,8 +711,43 @@ void AutomationPanel::syncToolbarButtons()
     armBtn.setToggleState(hasLane && lane->armed, juce::dontSendNotification);
     enableBtn.setToggleState(hasLane && lane->enabled, juce::dontSendNotification);
     enableBtn.setButtonText(hasLane && !lane->enabled ? "OFF" : "ON");
+
+    lfoEnableBtn.setEnabled(hasLane);
+    lfoShapeBox.setEnabled(hasLane);
+    lfoRateSlider.setEnabled(hasLane);
+    lfoDepthSlider.setEnabled(hasLane);
+    lfoPhaseSlider.setEnabled(hasLane);
+    if (hasLane)
+    {
+        lfoEnableBtn.setToggleState(lane->lfoEnabled, juce::dontSendNotification);
+        lfoShapeBox.setSelectedId(juce::jlimit(1, 5, lane->lfoShape + 1), juce::dontSendNotification);
+        lfoRateSlider.setValue(static_cast<double>(lane->lfoRateBeats), juce::dontSendNotification);
+        lfoDepthSlider.setValue(static_cast<double>(lane->lfoDepth * 100.0f), juce::dontSendNotification);
+        lfoPhaseSlider.setValue(static_cast<double>(lane->lfoPhase * 100.0f), juce::dontSendNotification);
+    }
+    else
+    {
+        lfoEnableBtn.setToggleState(false, juce::dontSendNotification);
+    }
+
     updatingUi = prev;
     syncRecordOnlyButton();
+}
+
+void AutomationPanel::pushLfoSettings()
+{
+    if (updatingUi || selectedAutoId < 0)
+        return;
+    engine.setAutomationLaneLfo(
+        selectedAutoId,
+        lfoEnableBtn.getToggleState(),
+        juce::jlimit(0, 4, lfoShapeBox.getSelectedId() - 1),
+        static_cast<float>(lfoRateSlider.getValue()),
+        static_cast<float>(lfoDepthSlider.getValue() * 0.01),
+        static_cast<float>(lfoPhaseSlider.getValue() * 0.01));
+    laneList.repaint();
+    if (canvas != nullptr)
+        canvas->repaint();
 }
 
 void AutomationPanel::timerCallback()
@@ -621,11 +761,12 @@ void AutomationPanel::paint(juce::Graphics& g)
 {
     g.fillAll(background);
     g.setColour(panel);
-    g.fillRect(0, 0, getWidth(), 36);
+    g.fillRect(0, 0, getWidth(), 66);
     g.setColour(engine.isAutoRecordOnly() && engine.isPlaying() ? juce::Colour(0xffe04f4f) : lineColour);
     g.drawRect(getLocalBounds(), 1);
     g.setColour(lineColour);
     g.drawHorizontalLine(35, 0.0f, static_cast<float>(getWidth()));
+    g.drawHorizontalLine(65, 0.0f, static_cast<float>(getWidth()));
 }
 
 void AutomationPanel::resized()
@@ -651,7 +792,24 @@ void AutomationPanel::resized()
     top.removeFromRight(8);
     statusLabel.setBounds(top);
 
-    auto body = getLocalBounds().withTrimmedTop(36);
+    auto lfoBar = getLocalBounds().withTrimmedTop(36).removeFromTop(30).reduced(8, 4);
+    lfoEnableBtn.setBounds(lfoBar.removeFromLeft(46));
+    lfoBar.removeFromLeft(6);
+    lfoShapeBox.setBounds(lfoBar.removeFromLeft(82));
+    lfoBar.removeFromLeft(10);
+    lfoRateLabel.setBounds(lfoBar.removeFromLeft(34));
+    lfoBar.removeFromLeft(4);
+    lfoRateSlider.setBounds(lfoBar.removeFromLeft(140));
+    lfoBar.removeFromLeft(10);
+    lfoDepthLabel.setBounds(lfoBar.removeFromLeft(40));
+    lfoBar.removeFromLeft(4);
+    lfoDepthSlider.setBounds(lfoBar.removeFromLeft(130));
+    lfoBar.removeFromLeft(10);
+    lfoPhaseLabel.setBounds(lfoBar.removeFromLeft(40));
+    lfoBar.removeFromLeft(4);
+    lfoPhaseSlider.setBounds(lfoBar.removeFromLeft(130));
+
+    auto body = getLocalBounds().withTrimmedTop(66);
     const int listW = juce::jlimit(150, 220, body.getWidth() / 5);
     laneList.setBounds(body.removeFromLeft(listW));
     viewport.setBounds(body);
