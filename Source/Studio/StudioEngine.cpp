@@ -2262,12 +2262,12 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
                 for (auto& targetPtr : lanes)
                 {
-                    if (targetPtr == nullptr || targetPtr.get() == lane)
+                    if (targetPtr == nullptr || targetPtr.get() == lane.get())
                         continue;
                     if (targetPtr->type != LaneType::midi && targetPtr->type != LaneType::vst)
                         continue;
                     const int targetInCh = targetPtr->midiInChannel.load();
-                    const juce::SpinLock::ScopedTryLockType tLock(targetPtr->liveMidiLock);
+                    const juce::SpinLock::ScopedTryLockType tLock(targetPtr->midiInLock);
                     if (!tLock.isLocked())
                         continue;
                     for (const auto meta : lane->midi)
