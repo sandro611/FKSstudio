@@ -480,7 +480,7 @@ private:
     std::array<std::unique_ptr<ButtonAttachment>, FrankensteinAudioProcessor::channelCount> trackSoloAttachments;
 
     bool updatingFromModel = false;
-    juce::TooltipWindow tooltipWindow { this, 300 };
+    juce::TooltipWindow tooltipWindow { this, 2000 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FrankensteinAudioProcessorEditor)
 };
