@@ -1,0 +1,74 @@
+#pragma once
+
+#include <JuceHeader.h>
+#include <array>
+#include <memory>
+
+#include "StudioEngine.h"
+
+namespace studio
+{
+//  Bitwig-style horizontal live sequence / clip launcher grid.
+//  Every row maps directly to a lane in StudioEngine and shares its instrument, FX rack,
+//  mono mode, gain, pan, mute, solo, and peak meters.
+class SequencesView final : public juce::Component, private juce::Timer
+{
+public:
+    explicit SequencesView(StudioEngine& engine);
+    ~SequencesView() override;
+
+    void lanesChanged();
+    void setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Colour raised,
+                         juce::Colour acc, juce::Colour txt, juce::Colour dim, juce::Colour line);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+private:
+    class InlineEditor;
+
+    void timerCallback() override;
+    void openAudioChooser(int laneIdx, int slotIdx);
+    void showSlotContextMenu(int laneIdx, int slotIdx);
+    void selectSlot(int laneIdx, int slotIdx);
+    void createDefaultSlot(int laneIdx, int slotIdx);
+    juce::Rectangle<int> getGridBounds() const;
+    juce::Rectangle<int> getCellBounds(int laneIdx, int slotIdx) const;
+    juce::Rectangle<int> getSceneHeaderBounds(int slotIdx) const;
+    juce::Rectangle<int> getLaneHeaderBounds(int laneIdx) const;
+    juce::Rectangle<int> getLaneStopBounds(int laneIdx) const;
+    juce::Rectangle<int> getLaneMuteBounds(int laneIdx) const;
+    juce::Rectangle<int> getLaneSoloBounds(int laneIdx) const;
+    juce::Rectangle<int> getCellPlayBounds(int laneIdx, int slotIdx) const;
+    juce::Colour laneAccentColour(int laneIdx, LaneType type) const;
+    static const char* laneTypeLabel(LaneType type);
+
+    StudioEngine& engine;
+    int selectedLane = 0;
+    int selectedSlot = 0;
+    bool hasSelection = false;
+    std::array<float, maxLanes> laneMeters {};
+
+    juce::TextButton stopAllBtn { "STOP ALL" };
+    juce::Label hintLabel;
+    std::unique_ptr<InlineEditor> editorPanel;
+    std::unique_ptr<juce::FileChooser> fileChooser;
+
+    juce::Colour background  { 0xff111317 };
+    juce::Colour panel       { 0xff191d24 };
+    juce::Colour panelRaised { 0xff222832 };
+    juce::Colour accent      { 0xff4ecdc4 };
+    juce::Colour textColour  { 0xffe6e9ef };
+    juce::Colour dimText     { 0xff8b93a1 };
+    juce::Colour lineColour  { 0xff2b313c };
+
+    static constexpr int topBarHeight = 38;
+    static constexpr int sceneHeaderHeight = 34;
+    static constexpr int laneHeaderWidth = 216;
+    static constexpr int rowHeight = 62;
+    static constexpr int editorHeight = 206;
+    static constexpr int gridPad = 10;
+};
+} // namespace studio

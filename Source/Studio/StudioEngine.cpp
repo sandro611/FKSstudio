@@ -57,6 +57,32 @@ void Lane::setClips(ClipList list)
     clips = std::move(fresh);
 }
 
+std::shared_ptr<const SequenceSlot> Lane::getSequenceSlot(int slotIndex) const
+{
+    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+        return {};
+    const juce::SpinLock::ScopedLockType scoped(seqLock);
+    return seqSlots[static_cast<size_t>(slotIndex)];
+}
+
+void Lane::setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> slot)
+{
+    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+        return;
+    const juce::SpinLock::ScopedLockType scoped(seqLock);
+    seqSlots[static_cast<size_t>(slotIndex)] = std::move(slot);
+}
+
+void Lane::clearSequenceSlot(int slotIndex)
+{
+    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+        return;
+    if (activeSeqSlot.load() == slotIndex)
+        activeSeqSlot.store(-1);
+    const juce::SpinLock::ScopedLockType scoped(seqLock);
+    seqSlots[static_cast<size_t>(slotIndex)].reset();
+}
+
 //  ---- Engine -----------------------------------------------------------------------------------
 
 StudioEngine::StudioEngine()
@@ -594,6 +620,117 @@ bool StudioEngine::consolidateAudioLane(int laneIndex)
     next.push_back(std::move(joined));
     lane->setClips(std::move(next));
     return true;
+}
+
+std::shared_ptr<const SequenceSlot> StudioEngine::getSequenceSlot(int laneIndex, int slotIndex) const
+{
+    if (auto* lane = getLane(laneIndex))
+        return lane->getSequenceSlot(slotIndex);
+    return {};
+}
+
+void StudioEngine::setSequenceSlot(int laneIndex, int slotIndex, SequenceSlot slot)
+{
+    if (auto* lane = getLane(laneIndex))
+    {
+        if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+            return;
+        slot.lengthBeats = juce::jmax(1.0, slot.lengthBeats);
+        lane->setSequenceSlot(slotIndex, std::make_shared<SequenceSlot>(std::move(slot)));
+        dirty.store(true);
+    }
+}
+
+void StudioEngine::clearSequenceSlot(int laneIndex, int slotIndex)
+{
+    if (auto* lane = getLane(laneIndex))
+    {
+        lane->clearSequenceSlot(slotIndex);
+        dirty.store(true);
+    }
+}
+
+bool StudioEngine::loadSequenceAudio(int laneIndex, int slotIndex, const juce::File& file)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= numSequenceSlots || !file.existsAsFile())
+        return false;
+
+    std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return false;
+
+    const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+    const int numSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples,
+                                                                   static_cast<juce::int64>(48000 * 60 * 5)));
+    auto buf = std::make_shared<juce::AudioBuffer<float>>(numCh, numSamples);
+    reader->read(buf.get(), 0, numSamples, 0, true, numCh > 1);
+
+    SequenceSlot slot;
+    if (auto existing = lane->getSequenceSlot(slotIndex))
+        slot = *existing;
+    slot.name = file.getFileNameWithoutExtension();
+    slot.audioFile = file;
+    slot.audioSampleRate = reader->sampleRate;
+    slot.audioData = buf;
+    slot.hasContent = true;
+    if (slot.lengthBeats <= 0.0)
+        slot.lengthBeats = 16.0;
+
+    lane->setSequenceSlot(slotIndex, std::make_shared<SequenceSlot>(std::move(slot)));
+    dirty.store(true);
+    return true;
+}
+
+void StudioEngine::triggerSequence(int laneIndex, int slotIndex)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= numSequenceSlots)
+        return;
+    if (lane->getSequenceSlot(slotIndex) == nullptr)
+        return;
+    if (lane->activeSeqSlot.load() == slotIndex)
+        lane->activeSeqSlot.store(-1);
+    else
+        lane->activeSeqSlot.store(slotIndex);
+}
+
+void StudioEngine::stopLaneSequence(int laneIndex)
+{
+    if (auto* lane = getLane(laneIndex))
+        lane->activeSeqSlot.store(-1);
+}
+
+void StudioEngine::triggerScene(int slotIndex)
+{
+    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+        return;
+    const int count = getNumLanes();
+    for (int i = 0; i < count; ++i)
+    {
+        if (auto* lane = getLane(i))
+        {
+            if (auto slot = lane->getSequenceSlot(slotIndex); slot != nullptr && slot->hasContent)
+                lane->activeSeqSlot.store(slotIndex);
+            else
+                lane->activeSeqSlot.store(-1);
+        }
+    }
+}
+
+void StudioEngine::stopAllSequences()
+{
+    const int count = getNumLanes();
+    for (int i = 0; i < count; ++i)
+        if (auto* lane = getLane(i))
+            lane->activeSeqSlot.store(-1);
+}
+
+int StudioEngine::getActiveSequenceSlot(int laneIndex) const
+{
+    if (auto* lane = getLane(laneIndex))
+        return lane->activeSeqSlot.load();
+    return -1;
 }
 
 void StudioEngine::removeLane(int index)
@@ -1332,7 +1469,42 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             if (isPlaying)
             {
                 const double secPerBeat = 60.0 / juce::jmax(1.0, bpm);
-                for (const auto& c : *clips)
+                const int activeSeqIdx = lane->activeSeqSlot.load();
+                const auto seqSlot = activeSeqIdx >= 0 ? lane->getSequenceSlot(activeSeqIdx) : nullptr;
+                if (seqSlot != nullptr && seqSlot->audioData != nullptr && seqSlot->audioData->getNumSamples() > 0)
+                {
+                    const int srcLen = seqSlot->audioData->getNumSamples();
+                    const int srcCh = seqSlot->audioData->getNumChannels();
+                    const double loopLen = juce::jmax(1.0, seqSlot->lengthBeats);
+                    const double clipLenSec = loopLen * secPerBeat;
+                    const double srcDurSec = static_cast<double>(srcLen) / juce::jmax(1.0, seqSlot->audioSampleRate);
+                    const double ratio = seqSlot->syncToTempo && clipLenSec > 0.001
+                                           ? (srcDurSec / clipLenSec) : 1.0;
+
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const double b = startBeat + beatsPerSample * i;
+                        const double relBeat = std::fmod(juce::jmax(0.0, b), loopLen);
+                        const double relSec = relBeat * secPerBeat;
+                        double srcPos = relSec * ratio * seqSlot->audioSampleRate;
+                        if (seqSlot->reverse)
+                            srcPos = static_cast<double>(srcLen - 1) - srcPos;
+                        const int s0 = static_cast<int>(std::floor(srcPos));
+                        if (s0 >= 0 && s0 < srcLen)
+                        {
+                            const int s1 = juce::jmin(srcLen - 1, s0 + 1);
+                            const float frac = static_cast<float>(srcPos - static_cast<double>(s0));
+                            const float l0 = seqSlot->audioData->getSample(0, s0);
+                            const float l1 = seqSlot->audioData->getSample(0, s1);
+                            const float r0 = seqSlot->audioData->getSample(srcCh > 1 ? 1 : 0, s0);
+                            const float r1 = seqSlot->audioData->getSample(srcCh > 1 ? 1 : 0, s1);
+                            part.addSample(0, i, (l0 + (l1 - l0) * frac) * seqSlot->gain);
+                            if (channels > 1)
+                                part.addSample(1, i, (r0 + (r1 - r0) * frac) * seqSlot->gain);
+                        }
+                    }
+                }
+                else for (const auto& c : *clips)
                 {
                     if (c.audioData == nullptr || c.audioData->getNumSamples() <= 0)
                         continue;
@@ -1451,7 +1623,51 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             if (isPlaying)
             {
                 const double endBeat = startBeat + beatsPerSample * count;
-                for (const auto& clip : *clips)
+                const int activeSeqIdx = lane->activeSeqSlot.load();
+                const auto seqSlot = activeSeqIdx >= 0 ? lane->getSequenceSlot(activeSeqIdx) : nullptr;
+                if (seqSlot != nullptr && seqSlot->hasContent)
+                {
+                    const double loopLen = juce::jmax(1.0, seqSlot->lengthBeats);
+                    const double baseCycle = std::floor(juce::jmax(0.0, startBeat) / loopLen);
+                    for (int cyc = 0; cyc < 2; ++cyc)
+                    {
+                        const double cycleOffset = (baseCycle + static_cast<double>(cyc)) * loopLen;
+                        if (cycleOffset >= endBeat + 1.0e-9)
+                            break;
+                        for (const auto& mn : seqSlot->midiNotes)
+                        {
+                            if (mn.muted)
+                                continue;
+                            const double noteOn = cycleOffset + mn.startBeat;
+                            const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
+                            if (noteOn >= startBeat - 1.0e-9 && noteOn < endBeat - 1.0e-9 && noteOn < cycleOffset + loopLen)
+                            {
+                                const int evtOffset = juce::jlimit(0, count - 1,
+                                    static_cast<int>(std::round((noteOn - startBeat) / beatsPerSample)));
+                                if (mn.pitchBend != 0)
+                                    lane->midi.addEvent(juce::MidiMessage::pitchWheel(1,
+                                        juce::jlimit(0, 16383, 8192 + mn.pitchBend)), evtOffset);
+                                if (mn.modulation > 0)
+                                    lane->midi.addEvent(juce::MidiMessage::controllerEvent(1, 1,
+                                        juce::jlimit(0, 127, mn.modulation)), evtOffset);
+                                lane->midi.addEvent(juce::MidiMessage::noteOn(1,
+                                    juce::jlimit(0, 127, mn.note),
+                                    static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), evtOffset);
+                            }
+                            const double clampedOff = juce::jmin(noteOff, cycleOffset + loopLen);
+                            if (clampedOff >= startBeat - 1.0e-9 && clampedOff < endBeat - 1.0e-9)
+                            {
+                                const int evtOffset = juce::jlimit(0, count - 1,
+                                    static_cast<int>(std::round((clampedOff - startBeat) / beatsPerSample)));
+                                lane->midi.addEvent(juce::MidiMessage::noteOff(1,
+                                    juce::jlimit(0, 127, mn.note)), evtOffset);
+                                if (mn.pitchBend != 0)
+                                    lane->midi.addEvent(juce::MidiMessage::pitchWheel(1, 8192), evtOffset);
+                            }
+                        }
+                    }
+                }
+                else for (const auto& clip : *clips)
                 {
                     const double clipStart = static_cast<double>(clip.startBeat);
                     const double clipEnd = static_cast<double>(clip.endBeat());
@@ -1581,6 +1797,8 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             }
             continue;
         }
+        const int activeSeqIdx = lane->activeSeqSlot.load();
+        const auto activeSeqSlot = activeSeqIdx >= 0 ? lane->getSequenceSlot(activeSeqIdx) : nullptr;
         const bool hasAnyClips = !clips->empty();
         const bool trackerRun = lane->processor->isRunEnabled();
 
@@ -1625,16 +1843,29 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             if (isPlaying && boundary < std::numeric_limits<double>::max())
                 segment = juce::jlimit(1, segment, static_cast<int>(std::ceil((boundary - beat) / beatsPerSample - 1.0e-9)));
 
-            lane->processor->setArrangerPattern(activePattern);
-            lane->processor->setArrangerIteration(activeIter);
+            if (activeSeqSlot != nullptr && activeSeqSlot->hasContent)
+            {
+                const double loopLen = juce::jmax(1.0, activeSeqSlot->lengthBeats);
+                lane->processor->setArrangerPattern(activeSeqSlot->pattern);
+                lane->processor->setArrangerIteration(0);
+                auto& info = lane->playHead.info;
+                info.setIsPlaying(isPlaying);
+                info.setBpm(bpm);
+                info.setPpqPosition(isPlaying ? std::fmod(juce::jmax(0.0, beat), loopLen) : 0.0);
+            }
+            else
+            {
+                lane->processor->setArrangerPattern(activePattern);
+                lane->processor->setArrangerIteration(activeIter);
 
-            auto& info = lane->playHead.info;
-            const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
-            info.setIsPlaying(lanePlaying);
-            info.setBpm(bpm);
-            info.setPpqPosition(active != nullptr
-                                    ? beat - static_cast<double>(active->startBeat)
-                                    : (lanePlaying ? beat : 0.0));
+                auto& info = lane->playHead.info;
+                const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
+                info.setIsPlaying(lanePlaying);
+                info.setBpm(bpm);
+                info.setPpqPosition(active != nullptr
+                                        ? beat - static_cast<double>(active->startBeat)
+                                        : (lanePlaying ? beat : 0.0));
+            }
 
             juce::AudioBuffer<float> part(lane->buffer.getArrayOfWritePointers(), channels, done, segment);
             part.clear();
@@ -1749,6 +1980,40 @@ bool StudioEngine::saveProject(const juce::File& file)
                 if (mn.muted) n->setAttribute("m", 1);
                 if (mn.pitchBend != 0) n->setAttribute("pb", mn.pitchBend);
                 if (mn.modulation > 0) n->setAttribute("mod", mn.modulation);
+                }
+            }
+
+            {
+                juce::XmlElement* seqRoot = nullptr;
+                for (int si = 0; si < numSequenceSlots; ++si)
+                {
+                    const auto slot = lane->getSequenceSlot(si);
+                    if (slot == nullptr || !slot->hasContent)
+                        continue;
+                    if (seqRoot == nullptr)
+                        seqRoot = element->createNewChildElement("SEQUENCES");
+                    auto* se = seqRoot->createNewChildElement("SLOT");
+                    se->setAttribute("index", si);
+                    se->setAttribute("name", slot->name);
+                    se->setAttribute("length", slot->lengthBeats);
+                    se->setAttribute("pattern", slot->pattern);
+                    se->setAttribute("gain", slot->gain);
+                    se->setAttribute("sync", slot->syncToTempo);
+                    se->setAttribute("reverse", slot->reverse);
+                    if (slot->audioFile.existsAsFile())
+                        se->setAttribute("audioFile", slot->audioFile.getFullPathName());
+                    for (const auto& mn : slot->midiNotes)
+                    {
+                        auto* n = se->createNewChildElement("NOTE");
+                        n->setAttribute("id", mn.id);
+                        n->setAttribute("n", mn.note);
+                        n->setAttribute("v", mn.velocity);
+                        n->setAttribute("s", mn.startBeat);
+                        n->setAttribute("l", mn.lengthBeats);
+                        if (mn.muted) n->setAttribute("m", 1);
+                        if (mn.pitchBend != 0) n->setAttribute("pb", mn.pitchBend);
+                        if (mn.modulation > 0) n->setAttribute("mod", mn.modulation);
+                    }
                 }
             }
 
@@ -1916,6 +2181,59 @@ bool StudioEngine::loadProject(const juce::File& file)
             list.push_back(clip);
         }
         lane->setClips(std::move(list));
+
+        if (auto* seqRoot = element->getChildByName("SEQUENCES"))
+        {
+            for (auto* se : seqRoot->getChildWithTagNameIterator("SLOT"))
+            {
+                const int si = se->getIntAttribute("index", -1);
+                if (si < 0 || si >= numSequenceSlots)
+                    continue;
+                SequenceSlot slot;
+                slot.hasContent = true;
+                slot.name = se->getStringAttribute("name", "SEQ " + juce::String(si + 1));
+                slot.lengthBeats = juce::jmax(1.0, se->getDoubleAttribute("length", 16.0));
+                slot.pattern = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, se->getIntAttribute("pattern", 0));
+                slot.gain = juce::jlimit(0.0f, 4.0f, static_cast<float>(se->getDoubleAttribute("gain", 1.0)));
+                slot.syncToTempo = se->getBoolAttribute("sync", true);
+                slot.reverse = se->getBoolAttribute("reverse", false);
+                const auto audioPath = se->getStringAttribute("audioFile");
+                if (audioPath.isNotEmpty())
+                {
+                    juce::File af(audioPath);
+                    if (af.existsAsFile())
+                    {
+                        std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(af));
+                        if (reader != nullptr && reader->lengthInSamples > 0)
+                        {
+                            const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+                            const int numSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples,
+                                                                                           static_cast<juce::int64>(48000 * 60 * 5)));
+                            auto buf = std::make_shared<juce::AudioBuffer<float>>(numCh, numSamples);
+                            reader->read(buf.get(), 0, numSamples, 0, true, numCh > 1);
+                            slot.audioFile = af;
+                            slot.audioSampleRate = reader->sampleRate;
+                            slot.audioData = buf;
+                        }
+                    }
+                }
+                for (auto* n : se->getChildWithTagNameIterator("NOTE"))
+                {
+                    MidiNote mn;
+                    mn.id = n->getIntAttribute("id", slot.nextNoteId);
+                    slot.nextNoteId = juce::jmax(slot.nextNoteId, mn.id + 1);
+                    mn.note = juce::jlimit(0, 127, n->getIntAttribute("n", 60));
+                    mn.velocity = juce::jlimit(1, 127, n->getIntAttribute("v", 100));
+                    mn.startBeat = juce::jmax(0.0, n->getDoubleAttribute("s", 0.0));
+                    mn.lengthBeats = juce::jmax(0.03125, n->getDoubleAttribute("l", 0.5));
+                    mn.muted = n->getIntAttribute("m", 0) != 0;
+                    mn.pitchBend = juce::jlimit(-8192, 8191, n->getIntAttribute("pb", 0));
+                    mn.modulation = juce::jlimit(0, 127, n->getIntAttribute("mod", 0));
+                    slot.midiNotes.push_back(mn);
+                }
+                lane->setSequenceSlot(si, std::make_shared<SequenceSlot>(std::move(slot)));
+            }
+        }
 
         if (lane->processor != nullptr)
         {

@@ -1,0 +1,1168 @@
+#include "SequencesView.h"
+
+#include <cmath>
+
+namespace studio
+{
+namespace
+{
+const char* noteNameForOffset(int midiNote)
+{
+    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return names[static_cast<size_t>(midiNote % 12)];
+}
+
+juce::String formatMidiNoteName(int midiNote)
+{
+    const int oct = (midiNote / 12) - 1;
+    return juce::String(noteNameForOffset(midiNote)) + juce::String(oct);
+}
+
+juce::String formatBars(double beats)
+{
+    const int bars = juce::jmax(1, static_cast<int>(std::round(beats / static_cast<double>(beatsPerBar))));
+    return juce::String(bars) + "B";
+}
+} // namespace
+
+//  ---- Inline bottom editor for the currently selected sequence slot ----------------------------
+class SequencesView::InlineEditor final : public juce::Component
+{
+public:
+    explicit InlineEditor(SequencesView& ownerRef) : owner(ownerRef)
+    {
+        titleLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        addAndMakeVisible(titleLabel);
+
+        lengthBox.addItem("1 Bar (4 beats)", 1);
+        lengthBox.addItem("2 Bars (8 beats)", 2);
+        lengthBox.addItem("4 Bars (16 beats)", 4);
+        lengthBox.addItem("8 Bars (32 beats)", 8);
+        lengthBox.addItem("16 Bars (64 beats)", 16);
+        lengthBox.setSelectedId(4, juce::dontSendNotification);
+        lengthBox.onChange = [this] { applyLengthChange(); };
+        addAndMakeVisible(lengthBox);
+
+        patternBox.setTooltip("Tracker pattern triggered by this sequence slot");
+        for (int p = 0; p < FrankensteinAudioProcessor::patternCount; ++p)
+            patternBox.addItem("PAT " + juce::String(p).paddedLeft('0', 2), p + 1);
+        patternBox.onChange = [this] { applyPatternChange(); };
+        addChildComponent(patternBox);
+
+        octDownBtn.setTooltip("Shift inline step grid down 1 octave");
+        octUpBtn.setTooltip("Shift inline step grid up 1 octave");
+        octDownBtn.onClick = [this] { baseNote = juce::jmax(12, baseNote - 12); repaint(); };
+        octUpBtn.onClick = [this] { baseNote = juce::jmin(96, baseNote + 12); repaint(); };
+        addChildComponent(octDownBtn);
+        addChildComponent(octUpBtn);
+
+        loadAudioBtn.onClick = [this]
+        {
+            if (owner.hasSelection)
+                owner.openAudioChooser(owner.selectedLane, owner.selectedSlot);
+        };
+        addChildComponent(loadAudioBtn);
+
+        syncBtn.setClickingTogglesState(true);
+        syncBtn.onClick = [this] { applyAudioProps(); };
+        addChildComponent(syncBtn);
+
+        revBtn.setClickingTogglesState(true);
+        revBtn.onClick = [this] { applyAudioProps(); };
+        addChildComponent(revBtn);
+
+        gainSlider.setRange(0.0, 2.0, 0.01);
+        gainSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        gainSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
+        gainSlider.onValueChange = [this] { applyAudioProps(); };
+        addChildComponent(gainSlider);
+
+        playSlotBtn.onClick = [this]
+        {
+            if (owner.hasSelection)
+            {
+                owner.engine.triggerSequence(owner.selectedLane, owner.selectedSlot);
+                owner.repaint();
+            }
+        };
+        addAndMakeVisible(playSlotBtn);
+
+        clearSlotBtn.onClick = [this]
+        {
+            if (owner.hasSelection)
+            {
+                owner.engine.clearSequenceSlot(owner.selectedLane, owner.selectedSlot);
+                refreshFromSelection();
+                owner.repaint();
+            }
+        };
+        addAndMakeVisible(clearSlotBtn);
+    }
+
+    void refreshFromSelection()
+    {
+        if (!owner.hasSelection)
+        {
+            titleLabel.setText("Select or double-click any sequence cell above to edit", juce::dontSendNotification);
+            patternBox.setVisible(false);
+            octDownBtn.setVisible(false);
+            octUpBtn.setVisible(false);
+            loadAudioBtn.setVisible(false);
+            syncBtn.setVisible(false);
+            revBtn.setVisible(false);
+            gainSlider.setVisible(false);
+            playSlotBtn.setEnabled(false);
+            clearSlotBtn.setEnabled(false);
+            lengthBox.setEnabled(false);
+            repaint();
+            return;
+        }
+
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr)
+            return;
+
+        const auto slot = lane->getSequenceSlot(owner.selectedSlot);
+        const bool isActive = (lane->activeSeqSlot.load() == owner.selectedSlot);
+        const bool hasSlot = (slot != nullptr && slot->hasContent);
+
+        juce::String title = lane->name + "  /  SLOT " + juce::String(owner.selectedSlot + 1);
+        if (hasSlot)
+            title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Clip"));
+        else
+            title += "  (Empty)";
+        titleLabel.setText(title, juce::dontSendNotification);
+
+        playSlotBtn.setEnabled(hasSlot);
+        playSlotBtn.setButtonText(isActive ? "STOP SLOT" : "PLAY SLOT");
+        clearSlotBtn.setEnabled(hasSlot);
+        lengthBox.setEnabled(true);
+
+        if (hasSlot)
+        {
+            const int bars = juce::jlimit(1, 16, static_cast<int>(std::round(slot->lengthBeats / static_cast<double>(beatsPerBar))));
+            if (bars <= 1) lengthBox.setSelectedId(1, juce::dontSendNotification);
+            else if (bars <= 2) lengthBox.setSelectedId(2, juce::dontSendNotification);
+            else if (bars <= 4) lengthBox.setSelectedId(4, juce::dontSendNotification);
+            else if (bars <= 8) lengthBox.setSelectedId(8, juce::dontSendNotification);
+            else lengthBox.setSelectedId(16, juce::dontSendNotification);
+        }
+
+        const bool isTracker = (lane->type == LaneType::tracker);
+        const bool isAudio   = (lane->type == LaneType::audio);
+        const bool isMidi    = (lane->type == LaneType::midi || lane->type == LaneType::vst);
+
+        patternBox.setVisible(isTracker);
+        octDownBtn.setVisible(isMidi);
+        octUpBtn.setVisible(isMidi);
+        loadAudioBtn.setVisible(isAudio);
+        syncBtn.setVisible(isAudio);
+        revBtn.setVisible(isAudio);
+        gainSlider.setVisible(isAudio);
+
+        if (isTracker && hasSlot)
+            patternBox.setSelectedId(juce::jlimit(1, FrankensteinAudioProcessor::patternCount, slot->pattern + 1),
+                                     juce::dontSendNotification);
+        if (isAudio && hasSlot)
+        {
+            syncBtn.setToggleState(slot->syncToTempo, juce::dontSendNotification);
+            revBtn.setToggleState(slot->reverse, juce::dontSendNotification);
+            gainSlider.setValue(slot->gain, juce::dontSendNotification);
+        }
+
+        resized();
+        repaint();
+    }
+
+    void applyTheme()
+    {
+        titleLabel.setColour(juce::Label::textColourId, owner.textColour);
+        for (auto* b : std::initializer_list<juce::TextButton*> {
+                 &playSlotBtn, &clearSlotBtn, &octDownBtn, &octUpBtn, &loadAudioBtn, &syncBtn, &revBtn })
+        {
+            b->setColour(juce::TextButton::buttonColourId, owner.panelRaised);
+            b->setColour(juce::TextButton::buttonOnColourId, owner.accent.darker(0.4f));
+            b->setColour(juce::TextButton::textColourOffId, owner.textColour);
+            b->setColour(juce::TextButton::textColourOnId, owner.accent);
+        }
+        for (auto* c : std::initializer_list<juce::ComboBox*> { &lengthBox, &patternBox })
+        {
+            c->setColour(juce::ComboBox::backgroundColourId, owner.panelRaised);
+            c->setColour(juce::ComboBox::textColourId, owner.textColour);
+            c->setColour(juce::ComboBox::outlineColourId, owner.lineColour);
+            c->setColour(juce::ComboBox::arrowColourId, owner.accent);
+        }
+        gainSlider.setColour(juce::Slider::trackColourId, owner.accent);
+        gainSlider.setColour(juce::Slider::thumbColourId, owner.textColour);
+        gainSlider.setColour(juce::Slider::textBoxTextColourId, owner.textColour);
+        gainSlider.setColour(juce::Slider::textBoxBackgroundColourId, owner.panelRaised);
+        gainSlider.setColour(juce::Slider::textBoxOutlineColourId, owner.lineColour);
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(owner.panel);
+        g.setColour(owner.lineColour);
+        g.drawHorizontalLine(0, 0.0f, static_cast<float>(getWidth()));
+
+        if (!owner.hasSelection)
+            return;
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr)
+            return;
+
+        const auto body = getLocalBounds().withTrimmedTop(36).reduced(10, 6);
+        const auto slot = lane->getSequenceSlot(owner.selectedSlot);
+
+        if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+        {
+            paintMidiGrid(g, body, slot.get(), owner.laneAccentColour(owner.selectedLane, lane->type));
+        }
+        else if (lane->type == LaneType::audio)
+        {
+            paintAudioPreview(g, body, slot.get(), owner.laneAccentColour(owner.selectedLane, lane->type));
+        }
+        else
+        {
+            g.setColour(owner.panelRaised);
+            g.fillRoundedRectangle(body.toFloat(), 4.0f);
+            g.setColour(owner.lineColour);
+            g.drawRoundedRectangle(body.toFloat(), 4.0f, 1.0f);
+            g.setColour(owner.dimText);
+            g.setFont(juce::FontOptions(12.0f));
+            const int pat = (slot != nullptr) ? slot->pattern : 0;
+            g.drawText("Tracker Pattern PAT " + juce::String(pat).paddedLeft('0', 2)
+                       + " loops through this lane's tracker engine and FX chain when launched.",
+                       body, juce::Justification::centred, false);
+        }
+    }
+
+    void resized() override
+    {
+        auto top = getLocalBounds().removeFromTop(34).reduced(10, 5);
+        titleLabel.setBounds(top.removeFromLeft(340));
+        clearSlotBtn.setBounds(top.removeFromRight(76));
+        top.removeFromRight(6);
+        playSlotBtn.setBounds(top.removeFromRight(84));
+        top.removeFromRight(8);
+        lengthBox.setBounds(top.removeFromRight(130));
+        top.removeFromRight(8);
+
+        if (patternBox.isVisible())
+            patternBox.setBounds(top.removeFromRight(92));
+        if (octUpBtn.isVisible())
+        {
+            octUpBtn.setBounds(top.removeFromRight(42));
+            top.removeFromRight(4);
+            octDownBtn.setBounds(top.removeFromRight(42));
+        }
+        if (loadAudioBtn.isVisible())
+        {
+            gainSlider.setBounds(top.removeFromRight(130));
+            top.removeFromRight(6);
+            revBtn.setBounds(top.removeFromRight(44));
+            top.removeFromRight(4);
+            syncBtn.setBounds(top.removeFromRight(52));
+            top.removeFromRight(6);
+            loadAudioBtn.setBounds(top.removeFromRight(96));
+        }
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!owner.hasSelection)
+            return;
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr || (lane->type != LaneType::midi && lane->type != LaneType::vst))
+            return;
+
+        const auto gridArea = getMidiGridArea();
+        if (!gridArea.contains(e.getPosition()))
+            return;
+
+        const int step = juce::jlimit(0, numSteps - 1,
+                                      ((e.x - gridArea.getX()) * numSteps) / juce::jmax(1, gridArea.getWidth()));
+        const int rowFromTop = juce::jlimit(0, numRows - 1,
+                                            ((e.y - gridArea.getY()) * numRows) / juce::jmax(1, gridArea.getHeight()));
+        const int midiNote = baseNote + (numRows - 1 - rowFromTop);
+
+        SequenceSlot slot;
+        if (auto existing = lane->getSequenceSlot(owner.selectedSlot))
+            slot = *existing;
+        else
+            slot.name = "SEQ " + juce::String(owner.selectedSlot + 1);
+        slot.hasContent = true;
+
+        const double stepLen = juce::jmax(0.25, slot.lengthBeats / static_cast<double>(numSteps));
+        const double startBeat = static_cast<double>(step) * stepLen;
+
+        bool removed = false;
+        for (auto it = slot.midiNotes.begin(); it != slot.midiNotes.end(); ++it)
+        {
+            if (it->note == midiNote && std::abs(it->startBeat - startBeat) < stepLen * 0.45)
+            {
+                slot.midiNotes.erase(it);
+                removed = true;
+                break;
+            }
+        }
+        if (!removed)
+        {
+            MidiNote mn;
+            mn.id = slot.nextNoteId++;
+            mn.note = midiNote;
+            mn.velocity = 104;
+            mn.startBeat = startBeat;
+            mn.lengthBeats = stepLen * 0.92;
+            slot.midiNotes.push_back(mn);
+        }
+
+        owner.engine.setSequenceSlot(owner.selectedLane, owner.selectedSlot, std::move(slot));
+        refreshFromSelection();
+        owner.repaint();
+    }
+
+private:
+    static constexpr int numSteps = 16;
+    static constexpr int numRows = 12;
+    static constexpr int keyLabelWidth = 42;
+
+    juce::Rectangle<int> getMidiGridArea() const
+    {
+        return getLocalBounds().withTrimmedTop(36).reduced(10, 6).withTrimmedLeft(keyLabelWidth);
+    }
+
+    void paintMidiGrid(juce::Graphics& g, juce::Rectangle<int> body, const SequenceSlot* slot, juce::Colour col)
+    {
+        const auto labelCol = body.removeFromLeft(keyLabelWidth);
+        const float rowH = static_cast<float>(body.getHeight()) / static_cast<float>(numRows);
+        const float stepW = static_cast<float>(body.getWidth()) / static_cast<float>(numSteps);
+        const double loopLen = (slot != nullptr && slot->lengthBeats > 0.0) ? slot->lengthBeats : 16.0;
+
+        for (int r = 0; r < numRows; ++r)
+        {
+            const int note = baseNote + (numRows - 1 - r);
+            const int pitchClass = note % 12;
+            const bool isBlack = (pitchClass == 1 || pitchClass == 3 || pitchClass == 6 || pitchClass == 8 || pitchClass == 10);
+            const float y = static_cast<float>(body.getY()) + rowH * static_cast<float>(r);
+
+            g.setColour(isBlack ? owner.background.darker(0.15f) : owner.panelRaised);
+            g.fillRect(static_cast<float>(labelCol.getX()), y, static_cast<float>(labelCol.getWidth()), rowH);
+            g.setColour(owner.dimText);
+            g.setFont(juce::FontOptions(9.5f));
+            g.drawText(formatMidiNoteName(note), labelCol.getX(), static_cast<int>(y), labelCol.getWidth() - 4,
+                       static_cast<int>(rowH) + 1, juce::Justification::centredRight, false);
+
+            g.setColour(isBlack ? owner.background.brighter(0.03f) : owner.background.brighter(0.08f));
+            g.fillRect(static_cast<float>(body.getX()), y, static_cast<float>(body.getWidth()), rowH);
+            g.setColour(owner.lineColour.withAlpha(0.55f));
+            g.drawHorizontalLine(static_cast<int>(y), static_cast<float>(body.getX()), static_cast<float>(body.getRight()));
+        }
+
+        for (int s = 0; s <= numSteps; ++s)
+        {
+            const float x = static_cast<float>(body.getX()) + stepW * static_cast<float>(s);
+            g.setColour((s % 4 == 0) ? owner.lineColour.brighter(0.35f) : owner.lineColour.withAlpha(0.45f));
+            g.drawVerticalLine(static_cast<int>(x), static_cast<float>(body.getY()), static_cast<float>(body.getBottom()));
+        }
+
+        if (slot != nullptr)
+        {
+            for (const auto& mn : slot->midiNotes)
+            {
+                if (mn.note < baseNote || mn.note >= baseNote + numRows)
+                    continue;
+                const int r = (numRows - 1) - (mn.note - baseNote);
+                const float x = static_cast<float>(body.getX())
+                                + static_cast<float>(mn.startBeat / loopLen) * static_cast<float>(body.getWidth());
+                const float w = juce::jmax(6.0f, static_cast<float>(mn.lengthBeats / loopLen) * static_cast<float>(body.getWidth()));
+                const float y = static_cast<float>(body.getY()) + rowH * static_cast<float>(r) + 1.0f;
+                g.setColour(mn.muted ? owner.dimText.withAlpha(0.5f) : col);
+                g.fillRoundedRectangle(x + 1.0f, y, juce::jmax(4.0f, w - 2.0f), juce::jmax(4.0f, rowH - 2.0f), 2.5f);
+            }
+        }
+
+        // Playhead inside active slot
+        if (auto* lane = owner.engine.getLane(owner.selectedLane);
+            lane != nullptr && lane->activeSeqSlot.load() == owner.selectedSlot && owner.engine.isPlaying())
+        {
+            const double rel = std::fmod(juce::jmax(0.0, owner.engine.getPositionBeats()), loopLen);
+            const float px = static_cast<float>(body.getX())
+                             + static_cast<float>(rel / loopLen) * static_cast<float>(body.getWidth());
+            g.setColour(owner.accent);
+            g.drawVerticalLine(static_cast<int>(px), static_cast<float>(body.getY()), static_cast<float>(body.getBottom()));
+        }
+    }
+
+    void paintAudioPreview(juce::Graphics& g, juce::Rectangle<int> body, const SequenceSlot* slot, juce::Colour col)
+    {
+        g.setColour(owner.background.brighter(0.05f));
+        g.fillRoundedRectangle(body.toFloat(), 4.0f);
+        g.setColour(owner.lineColour);
+        g.drawRoundedRectangle(body.toFloat(), 4.0f, 1.0f);
+
+        if (slot == nullptr || slot->audioData == nullptr || slot->audioData->getNumSamples() <= 0)
+        {
+            g.setColour(owner.dimText);
+            g.setFont(juce::FontOptions(12.0f));
+            g.drawText("No audio file loaded. Click LOAD AUDIO... or double-click the slot above.",
+                       body, juce::Justification::centred, false);
+            return;
+        }
+
+        const int numSamples = slot->audioData->getNumSamples();
+        const int w = juce::jmax(1, body.getWidth() - 12);
+        const float midY = static_cast<float>(body.getCentreY());
+        const float maxAmp = static_cast<float>(body.getHeight()) * 0.42f;
+        const float* data = slot->audioData->getReadPointer(0);
+
+        g.setColour(col.withAlpha(0.85f));
+        for (int x = 0; x < w; ++x)
+        {
+            const int s0 = static_cast<int>((static_cast<double>(x) / static_cast<double>(w)) * static_cast<double>(numSamples));
+            const int s1 = juce::jmin(numSamples,
+                static_cast<int>((static_cast<double>(x + 1) / static_cast<double>(w)) * static_cast<double>(numSamples)));
+            float peak = 0.0f;
+            for (int s = s0; s < s1; ++s)
+                peak = juce::jmax(peak, std::abs(data[slot->reverse ? (numSamples - 1 - s) : s]));
+            const float h = peak * maxAmp;
+            g.drawVerticalLine(body.getX() + 6 + x, midY - h, midY + h);
+        }
+
+        if (auto* lane = owner.engine.getLane(owner.selectedLane);
+            lane != nullptr && lane->activeSeqSlot.load() == owner.selectedSlot && owner.engine.isPlaying())
+        {
+            const double loopLen = juce::jmax(1.0, slot->lengthBeats);
+            const double rel = std::fmod(juce::jmax(0.0, owner.engine.getPositionBeats()), loopLen);
+            const float px = static_cast<float>(body.getX() + 6)
+                             + static_cast<float>(rel / loopLen) * static_cast<float>(w);
+            g.setColour(owner.accent);
+            g.drawVerticalLine(static_cast<int>(px), static_cast<float>(body.getY()), static_cast<float>(body.getBottom()));
+        }
+    }
+
+    void applyLengthChange()
+    {
+        if (!owner.hasSelection)
+            return;
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr)
+            return;
+        const int bars = lengthBox.getSelectedId();
+        if (bars <= 0)
+            return;
+        SequenceSlot slot;
+        if (auto existing = lane->getSequenceSlot(owner.selectedSlot))
+            slot = *existing;
+        else
+            slot.name = "SEQ " + juce::String(owner.selectedSlot + 1);
+        slot.hasContent = true;
+        slot.lengthBeats = static_cast<double>(bars * beatsPerBar);
+        owner.engine.setSequenceSlot(owner.selectedLane, owner.selectedSlot, std::move(slot));
+        owner.repaint();
+    }
+
+    void applyPatternChange()
+    {
+        if (!owner.hasSelection)
+            return;
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr || lane->type != LaneType::tracker)
+            return;
+        const int pat = patternBox.getSelectedId() - 1;
+        if (pat < 0)
+            return;
+        SequenceSlot slot;
+        if (auto existing = lane->getSequenceSlot(owner.selectedSlot))
+            slot = *existing;
+        slot.hasContent = true;
+        slot.pattern = pat;
+        slot.name = "PAT " + juce::String(pat).paddedLeft('0', 2);
+        owner.engine.setSequenceSlot(owner.selectedLane, owner.selectedSlot, std::move(slot));
+        owner.repaint();
+    }
+
+    void applyAudioProps()
+    {
+        if (!owner.hasSelection)
+            return;
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr || lane->type != LaneType::audio)
+            return;
+        auto existing = lane->getSequenceSlot(owner.selectedSlot);
+        if (existing == nullptr)
+            return;
+        SequenceSlot slot = *existing;
+        slot.syncToTempo = syncBtn.getToggleState();
+        slot.reverse = revBtn.getToggleState();
+        slot.gain = static_cast<float>(gainSlider.getValue());
+        owner.engine.setSequenceSlot(owner.selectedLane, owner.selectedSlot, std::move(slot));
+        repaint();
+    }
+
+    SequencesView& owner;
+    int baseNote = 48; // C3..B3
+
+    juce::Label titleLabel;
+    juce::ComboBox lengthBox;
+    juce::ComboBox patternBox;
+    juce::TextButton octDownBtn { "OCT-" };
+    juce::TextButton octUpBtn   { "OCT+" };
+    juce::TextButton loadAudioBtn { "LOAD AUDIO..." };
+    juce::TextButton syncBtn { "SYNC" };
+    juce::TextButton revBtn  { "REV" };
+    juce::Slider gainSlider;
+    juce::TextButton playSlotBtn  { "PLAY SLOT" };
+    juce::TextButton clearSlotBtn { "CLEAR" };
+};
+
+//  ---- SequencesView ----------------------------------------------------------------------------
+SequencesView::SequencesView(StudioEngine& engineRef)
+    : engine(engineRef)
+{
+    hintLabel.setText("LIVE SEQUENCES  -  Click > to launch, double-click cell to create/load, right-click for menu",
+                      juce::dontSendNotification);
+    hintLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    addAndMakeVisible(hintLabel);
+
+    stopAllBtn.setTooltip("Stop all live sequence slots and return lanes to the arranger timeline");
+    stopAllBtn.onClick = [this]
+    {
+        engine.stopAllSequences();
+        if (editorPanel != nullptr)
+            editorPanel->refreshFromSelection();
+        repaint();
+    };
+    addAndMakeVisible(stopAllBtn);
+
+    editorPanel = std::make_unique<InlineEditor>(*this);
+    addAndMakeVisible(*editorPanel);
+
+    setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+    startTimerHz(20);
+}
+
+SequencesView::~SequencesView()
+{
+    stopTimer();
+}
+
+void SequencesView::lanesChanged()
+{
+    const int count = engine.getNumLanes();
+    if (count <= 0)
+    {
+        hasSelection = false;
+    }
+    else if (selectedLane >= count)
+    {
+        selectedLane = count - 1;
+    }
+    if (editorPanel != nullptr)
+        editorPanel->refreshFromSelection();
+    repaint();
+}
+
+void SequencesView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Colour raised,
+                                    juce::Colour acc, juce::Colour txt, juce::Colour dim, juce::Colour line)
+{
+    background = bg;
+    panel = pnl;
+    panelRaised = raised;
+    accent = acc;
+    textColour = txt;
+    dimText = dim;
+    lineColour = line;
+
+    hintLabel.setColour(juce::Label::textColourId, textColour);
+    stopAllBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+    stopAllBtn.setColour(juce::TextButton::textColourOffId, textColour);
+    if (editorPanel != nullptr)
+        editorPanel->applyTheme();
+    repaint();
+}
+
+void SequencesView::timerCallback()
+{
+    const int count = engine.getNumLanes();
+    for (int i = 0; i < count && i < maxLanes; ++i)
+    {
+        if (auto* lane = engine.getLane(i))
+        {
+            const float peak = juce::jmax(lane->peakL.load(), lane->peakR.load());
+            const float prev = laneMeters[static_cast<size_t>(i)];
+            laneMeters[static_cast<size_t>(i)] = peak > prev ? peak : prev * 0.85f;
+        }
+    }
+    if (isVisible())
+    {
+        repaint();
+        if (editorPanel != nullptr && engine.isPlaying())
+            editorPanel->repaint();
+    }
+}
+
+juce::Rectangle<int> SequencesView::getGridBounds() const
+{
+    return getLocalBounds()
+        .withTrimmedTop(topBarHeight)
+        .withTrimmedBottom(editorHeight)
+        .reduced(gridPad, 6);
+}
+
+juce::Rectangle<int> SequencesView::getSceneHeaderBounds(int slotIdx) const
+{
+    const auto grid = getGridBounds();
+    const int cellAreaW = juce::jmax(80, grid.getWidth() - laneHeaderWidth);
+    const int cellW = cellAreaW / numSequenceSlots;
+    const int x = grid.getX() + laneHeaderWidth + slotIdx * cellW;
+    return { x + 2, grid.getY(), cellW - 4, sceneHeaderHeight - 4 };
+}
+
+juce::Rectangle<int> SequencesView::getLaneHeaderBounds(int laneIdx) const
+{
+    const auto grid = getGridBounds();
+    const int y = grid.getY() + sceneHeaderHeight + laneIdx * rowHeight;
+    return { grid.getX(), y + 2, laneHeaderWidth - 6, rowHeight - 4 };
+}
+
+juce::Rectangle<int> SequencesView::getLaneStopBounds(int laneIdx) const
+{
+    const auto h = getLaneHeaderBounds(laneIdx);
+    return { h.getRight() - 72, h.getBottom() - 24, 22, 18 };
+}
+
+juce::Rectangle<int> SequencesView::getLaneMuteBounds(int laneIdx) const
+{
+    const auto h = getLaneHeaderBounds(laneIdx);
+    return { h.getRight() - 48, h.getBottom() - 24, 20, 18 };
+}
+
+juce::Rectangle<int> SequencesView::getLaneSoloBounds(int laneIdx) const
+{
+    const auto h = getLaneHeaderBounds(laneIdx);
+    return { h.getRight() - 26, h.getBottom() - 24, 20, 18 };
+}
+
+juce::Rectangle<int> SequencesView::getCellBounds(int laneIdx, int slotIdx) const
+{
+    const auto grid = getGridBounds();
+    const int cellAreaW = juce::jmax(80, grid.getWidth() - laneHeaderWidth);
+    const int cellW = cellAreaW / numSequenceSlots;
+    const int x = grid.getX() + laneHeaderWidth + slotIdx * cellW;
+    const int y = grid.getY() + sceneHeaderHeight + laneIdx * rowHeight;
+    return { x + 2, y + 2, cellW - 4, rowHeight - 4 };
+}
+
+juce::Rectangle<int> SequencesView::getCellPlayBounds(int laneIdx, int slotIdx) const
+{
+    const auto c = getCellBounds(laneIdx, slotIdx);
+    return { c.getX() + 4, c.getY() + 4, 20, 20 };
+}
+
+juce::Colour SequencesView::laneAccentColour(int laneIdx, LaneType type) const
+{
+    juce::ignoreUnused(laneIdx);
+    switch (type)
+    {
+        case LaneType::tracker: return accent;
+        case LaneType::audio:   return juce::Colour(0xffe09f3e);
+        case LaneType::midi:    return juce::Colour(0xff64b5f6);
+        case LaneType::vst:     return juce::Colour(0xffba68c8);
+    }
+    return accent;
+}
+
+const char* SequencesView::laneTypeLabel(LaneType type)
+{
+    switch (type)
+    {
+        case LaneType::tracker: return "TRK";
+        case LaneType::audio:   return "AUD";
+        case LaneType::midi:    return "MIDI";
+        case LaneType::vst:     return "VST";
+    }
+    return "TRK";
+}
+
+void SequencesView::paint(juce::Graphics& g)
+{
+    g.fillAll(background);
+
+    // Top bar
+    g.setColour(panel);
+    g.fillRect(0, 0, getWidth(), topBarHeight);
+    g.setColour(lineColour);
+    g.drawHorizontalLine(topBarHeight - 1, 0.0f, static_cast<float>(getWidth()));
+
+    const auto grid = getGridBounds();
+
+    // Left corner header
+    const juce::Rectangle<int> corner { grid.getX(), grid.getY(), laneHeaderWidth - 6, sceneHeaderHeight - 4 };
+    g.setColour(panel);
+    g.fillRoundedRectangle(corner.toFloat(), 4.0f);
+    g.setColour(lineColour);
+    g.drawRoundedRectangle(corner.toFloat(), 4.0f, 1.0f);
+    g.setColour(dimText);
+    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.drawText("LANES (FX LINKED)", corner.reduced(8, 0), juce::Justification::centredLeft, false);
+
+    // Scene headers
+    for (int s = 0; s < numSequenceSlots; ++s)
+    {
+        const auto sh = getSceneHeaderBounds(s);
+        g.setColour(panelRaised);
+        g.fillRoundedRectangle(sh.toFloat(), 4.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(sh.toFloat(), 4.0f, 1.0f);
+        g.setColour(accent);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText(">", sh.getX() + 6, sh.getY(), 14, sh.getHeight(), juce::Justification::centredLeft, false);
+        g.setColour(textColour);
+        g.drawText("SCENE " + juce::String(s + 1), sh.withTrimmedLeft(20), juce::Justification::centredLeft, false);
+    }
+
+    const int laneCount = engine.getNumLanes();
+    const bool playing = engine.isPlaying();
+    const double posBeats = engine.getPositionBeats();
+
+    for (int i = 0; i < laneCount; ++i)
+    {
+        auto* lane = engine.getLane(i);
+        if (lane == nullptr)
+            continue;
+
+        const juce::Colour col = laneAccentColour(i, lane->type);
+        const int activeSlot = lane->activeSeqSlot.load();
+
+        // Lane header
+        const auto lh = getLaneHeaderBounds(i);
+        g.setColour(panel);
+        g.fillRoundedRectangle(lh.toFloat(), 4.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(lh.toFloat(), 4.0f, 1.0f);
+        g.setColour(col);
+        g.fillRoundedRectangle(static_cast<float>(lh.getX()), static_cast<float>(lh.getY()),
+                               5.0f, static_cast<float>(lh.getHeight()), 2.0f);
+
+        g.setColour(textColour);
+        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.drawText(lane->name, lh.getX() + 11, lh.getY() + 6, lh.getWidth() - 56, 18,
+                   juce::Justification::centredLeft, true);
+
+        g.setColour(col.withAlpha(0.22f));
+        g.fillRoundedRectangle(static_cast<float>(lh.getRight() - 42), static_cast<float>(lh.getY() + 6),
+                               36.0f, 16.0f, 3.0f);
+        g.setColour(col);
+        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+        g.drawText(laneTypeLabel(lane->type), lh.getRight() - 42, lh.getY() + 6, 36, 16,
+                   juce::Justification::centred, false);
+
+        // Mini live peak meter bar
+        const float level = juce::jlimit(0.0f, 1.0f, laneMeters[static_cast<size_t>(i)]);
+        const juce::Rectangle<float> meterBg { static_cast<float>(lh.getX() + 11),
+                                               static_cast<float>(lh.getBottom() - 18),
+                                               static_cast<float>(lh.getWidth() - 92), 6.0f };
+        g.setColour(background);
+        g.fillRoundedRectangle(meterBg, 2.0f);
+        if (level > 0.005f)
+        {
+            g.setColour(level > 0.92f ? juce::Colour(0xffd94b4b) : col);
+            g.fillRoundedRectangle(meterBg.withWidth(meterBg.getWidth() * level), 2.0f);
+        }
+
+        // Stop lane, M, S buttons
+        const auto stopR = getLaneStopBounds(i);
+        g.setColour(activeSlot >= 0 ? accent.darker(0.35f) : panelRaised);
+        g.fillRoundedRectangle(stopR.toFloat(), 3.0f);
+        g.setColour(activeSlot >= 0 ? accent : dimText);
+        g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+        g.drawText("[]", stopR, juce::Justification::centred, false);
+
+        const bool isMute = lane->mute.load();
+        const auto mR = getLaneMuteBounds(i);
+        g.setColour(isMute ? juce::Colour(0xffc93b3b) : panelRaised);
+        g.fillRoundedRectangle(mR.toFloat(), 3.0f);
+        g.setColour(isMute ? juce::Colours::white : dimText);
+        g.drawText("M", mR, juce::Justification::centred, false);
+
+        const bool isSolo = lane->solo.load();
+        const auto sR = getLaneSoloBounds(i);
+        g.setColour(isSolo ? juce::Colour(0xffe09f3e) : panelRaised);
+        g.fillRoundedRectangle(sR.toFloat(), 3.0f);
+        g.setColour(isSolo ? juce::Colours::black : dimText);
+        g.drawText("S", sR, juce::Justification::centred, false);
+
+        // Sequence slot cells
+        for (int s = 0; s < numSequenceSlots; ++s)
+        {
+            const auto cell = getCellBounds(i, s);
+            const auto slot = lane->getSequenceSlot(s);
+            const bool hasSlot = (slot != nullptr && slot->hasContent);
+            const bool isSelected = (hasSelection && selectedLane == i && selectedSlot == s);
+            const bool isActive = (activeSlot == s);
+
+            if (hasSlot)
+            {
+                g.setColour(isActive ? col.withAlpha(0.30f) : panelRaised);
+                g.fillRoundedRectangle(cell.toFloat(), 4.0f);
+                g.setColour(isActive ? col : (isSelected ? textColour : lineColour.brighter(0.18f)));
+                g.drawRoundedRectangle(cell.toFloat(), 4.0f, (isActive || isSelected) ? 1.8f : 1.0f);
+
+                // Play / Stop icon badge
+                const auto playR = getCellPlayBounds(i, s);
+                g.setColour(isActive ? col : background.withAlpha(0.75f));
+                g.fillRoundedRectangle(playR.toFloat(), 3.0f);
+                g.setColour(isActive ? juce::Colours::black : col);
+                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                g.drawText(isActive ? "[]" : ">", playR, juce::Justification::centred, false);
+
+                // Slot label and length badge
+                g.setColour(textColour);
+                g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+                const juce::String name = slot->name.isNotEmpty() ? slot->name : ("SEQ " + juce::String(s + 1));
+                g.drawText(name, cell.getX() + 27, cell.getY() + 4, cell.getWidth() - 54, 18,
+                           juce::Justification::centredLeft, true);
+
+                g.setColour(dimText);
+                g.setFont(juce::FontOptions(9.0f));
+                g.drawText(formatBars(slot->lengthBeats), cell.getRight() - 26, cell.getY() + 5, 22, 16,
+                           juce::Justification::centredRight, false);
+
+                // Mini content preview
+                const auto preview = cell.reduced(6, 0).withTrimmedTop(26).withTrimmedBottom(6);
+                if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+                {
+                    g.setColour(background.withAlpha(0.55f));
+                    g.fillRoundedRectangle(preview.toFloat(), 2.0f);
+                    const double loopLen = juce::jmax(1.0, slot->lengthBeats);
+                    g.setColour(col.withAlpha(0.9f));
+                    for (const auto& mn : slot->midiNotes)
+                    {
+                        const float nx = static_cast<float>(preview.getX())
+                                         + static_cast<float>(mn.startBeat / loopLen) * static_cast<float>(preview.getWidth());
+                        const float nw = juce::jmax(3.0f,
+                                         static_cast<float>(mn.lengthBeats / loopLen) * static_cast<float>(preview.getWidth()));
+                        const float normY = 1.0f - juce::jlimit(0.0f, 1.0f, static_cast<float>(mn.note - 36) / 48.0f);
+                        const float ny = static_cast<float>(preview.getY() + 2)
+                                         + normY * static_cast<float>(juce::jmax(2, preview.getHeight() - 5));
+                        g.fillRect(nx, ny, nw, 2.5f);
+                    }
+                }
+                else if (lane->type == LaneType::audio && slot->audioData != nullptr)
+                {
+                    const int nSamp = slot->audioData->getNumSamples();
+                    const float* data = slot->audioData->getReadPointer(0);
+                    const float midY = static_cast<float>(preview.getCentreY());
+                    const float maxH = static_cast<float>(preview.getHeight()) * 0.45f;
+                    g.setColour(col.withAlpha(0.85f));
+                    for (int px = 0; px < preview.getWidth(); px += 2)
+                    {
+                        const int idx = juce::jlimit(0, nSamp - 1,
+                            static_cast<int>((static_cast<double>(px) / static_cast<double>(juce::jmax(1, preview.getWidth()))) * nSamp));
+                        const float h = std::abs(data[idx]) * maxH;
+                        g.drawVerticalLine(preview.getX() + px, midY - h, midY + h);
+                    }
+                }
+                else if (lane->type == LaneType::tracker)
+                {
+                    g.setColour(col.withAlpha(0.18f));
+                    g.fillRoundedRectangle(preview.toFloat(), 2.0f);
+                    g.setColour(textColour);
+                    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+                    g.drawText("PAT " + juce::String(slot->pattern).paddedLeft('0', 2),
+                               preview, juce::Justification::centred, false);
+                }
+
+                // Live looping progress bar sweep
+                if (isActive && playing)
+                {
+                    const double loopLen = juce::jmax(1.0, slot->lengthBeats);
+                    const double prog = std::fmod(juce::jmax(0.0, posBeats), loopLen) / loopLen;
+                    g.setColour(col);
+                    g.fillRect(static_cast<float>(cell.getX() + 2),
+                               static_cast<float>(cell.getBottom() - 4),
+                               static_cast<float>(cell.getWidth() - 4) * static_cast<float>(prog),
+                               2.5f);
+                }
+            }
+            else
+            {
+                g.setColour(panel.withAlpha(0.65f));
+                g.fillRoundedRectangle(cell.toFloat(), 4.0f);
+                g.setColour(isSelected ? accent.withAlpha(0.75f) : lineColour.withAlpha(0.65f));
+                g.drawRoundedRectangle(cell.toFloat(), 4.0f, isSelected ? 1.5f : 1.0f);
+            }
+        }
+    }
+}
+
+void SequencesView::resized()
+{
+    auto top = getLocalBounds().removeFromTop(topBarHeight).reduced(10, 6);
+    stopAllBtn.setBounds(top.removeFromRight(88));
+    top.removeFromRight(10);
+    hintLabel.setBounds(top);
+
+    if (editorPanel != nullptr)
+        editorPanel->setBounds(getLocalBounds().removeFromBottom(editorHeight));
+}
+
+void SequencesView::mouseDown(const juce::MouseEvent& e)
+{
+    // Scene header launch buttons
+    for (int s = 0; s < numSequenceSlots; ++s)
+    {
+        if (getSceneHeaderBounds(s).contains(e.getPosition()))
+        {
+            engine.triggerScene(s);
+            if (editorPanel != nullptr)
+                editorPanel->refreshFromSelection();
+            repaint();
+            return;
+        }
+    }
+
+    const int laneCount = engine.getNumLanes();
+    for (int i = 0; i < laneCount; ++i)
+    {
+        auto* lane = engine.getLane(i);
+        if (lane == nullptr)
+            continue;
+
+        if (getLaneStopBounds(i).contains(e.getPosition()))
+        {
+            engine.stopLaneSequence(i);
+            if (editorPanel != nullptr)
+                editorPanel->refreshFromSelection();
+            repaint();
+            return;
+        }
+        if (getLaneMuteBounds(i).contains(e.getPosition()))
+        {
+            lane->mute.store(!lane->mute.load());
+            engine.markDirty();
+            repaint();
+            return;
+        }
+        if (getLaneSoloBounds(i).contains(e.getPosition()))
+        {
+            lane->solo.store(!lane->solo.load());
+            engine.markDirty();
+            repaint();
+            return;
+        }
+
+        for (int s = 0; s < numSequenceSlots; ++s)
+        {
+            if (getCellBounds(i, s).contains(e.getPosition()))
+            {
+                if (e.mods.isRightButtonDown())
+                {
+                    selectSlot(i, s);
+                    showSlotContextMenu(i, s);
+                    return;
+                }
+                if (getCellPlayBounds(i, s).contains(e.getPosition()) && lane->getSequenceSlot(s) != nullptr)
+                {
+                    engine.triggerSequence(i, s);
+                    selectSlot(i, s);
+                    repaint();
+                    return;
+                }
+                selectSlot(i, s);
+                return;
+            }
+        }
+    }
+}
+
+void SequencesView::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const int laneCount = engine.getNumLanes();
+    for (int i = 0; i < laneCount; ++i)
+    {
+        auto* lane = engine.getLane(i);
+        if (lane == nullptr)
+            continue;
+        for (int s = 0; s < numSequenceSlots; ++s)
+        {
+            if (getCellBounds(i, s).contains(e.getPosition()))
+            {
+                selectSlot(i, s);
+                if (lane->type == LaneType::audio)
+                {
+                    openAudioChooser(i, s);
+                }
+                else if (lane->getSequenceSlot(s) == nullptr)
+                {
+                    createDefaultSlot(i, s);
+                }
+                else
+                {
+                    engine.triggerSequence(i, s);
+                }
+                if (editorPanel != nullptr)
+                    editorPanel->refreshFromSelection();
+                repaint();
+                return;
+            }
+        }
+    }
+}
+
+void SequencesView::selectSlot(int laneIdx, int slotIdx)
+{
+    selectedLane = laneIdx;
+    selectedSlot = slotIdx;
+    hasSelection = true;
+    if (editorPanel != nullptr)
+        editorPanel->refreshFromSelection();
+    repaint();
+}
+
+void SequencesView::createDefaultSlot(int laneIdx, int slotIdx)
+{
+    auto* lane = engine.getLane(laneIdx);
+    if (lane == nullptr)
+        return;
+    SequenceSlot slot;
+    slot.hasContent = true;
+    slot.lengthBeats = 16.0;
+    if (lane->type == LaneType::tracker)
+    {
+        slot.pattern = slotIdx % FrankensteinAudioProcessor::patternCount;
+        slot.name = "PAT " + juce::String(slot.pattern).paddedLeft('0', 2);
+    }
+    else
+    {
+        slot.name = "SEQ " + juce::String(slotIdx + 1);
+    }
+    engine.setSequenceSlot(laneIdx, slotIdx, std::move(slot));
+}
+
+void SequencesView::openAudioChooser(int laneIdx, int slotIdx)
+{
+    fileChooser = std::make_unique<juce::FileChooser>(
+        "Load Audio Sample for Sequence Slot",
+        juce::File(),
+        "*.wav;*.aiff;*.aif;*.flac;*.ogg;*.mp3");
+    const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+    fileChooser->launchAsync(flags, [this, laneIdx, slotIdx](const juce::FileChooser& fc)
+    {
+        const auto f = fc.getResult();
+        if (f.existsAsFile())
+        {
+            engine.loadSequenceAudio(laneIdx, slotIdx, f);
+            selectSlot(laneIdx, slotIdx);
+            repaint();
+        }
+    });
+}
+
+void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
+{
+    auto* lane = engine.getLane(laneIdx);
+    if (lane == nullptr)
+        return;
+    const auto slot = lane->getSequenceSlot(slotIdx);
+    const bool hasSlot = (slot != nullptr && slot->hasContent);
+    const bool isActive = (lane->activeSeqSlot.load() == slotIdx);
+
+    juce::PopupMenu menu;
+    menu.addItem(1, isActive ? "Stop Slot" : "Play Slot", hasSlot);
+    menu.addSeparator();
+    if (lane->type == LaneType::audio)
+        menu.addItem(2, "Load Audio File...");
+    else if (lane->type == LaneType::tracker)
+        menu.addItem(2, hasSlot ? "Cycle Pattern" : "Create Tracker Slot");
+    else
+        menu.addItem(2, hasSlot ? "Edit Notes Below" : "Create MIDI Clip");
+
+    if (hasSlot)
+    {
+        juce::PopupMenu lenMenu;
+        lenMenu.addItem(10, "1 Bar (4 beats)");
+        lenMenu.addItem(11, "2 Bars (8 beats)");
+        lenMenu.addItem(12, "4 Bars (16 beats)");
+        lenMenu.addItem(13, "8 Bars (32 beats)");
+        lenMenu.addItem(14, "16 Bars (64 beats)");
+        menu.addSubMenu("Length", lenMenu);
+
+        if (lane->type == LaneType::audio)
+        {
+            menu.addItem(20, "Tempo Sync", true, slot->syncToTempo);
+            menu.addItem(21, "Reverse", true, slot->reverse);
+        }
+        menu.addItem(30, "Duplicate Right", slotIdx + 1 < numSequenceSlots);
+        menu.addSeparator();
+        menu.addItem(40, "Clear Slot");
+    }
+
+    menu.showMenuAsync(juce::PopupMenu::Options(), [this, laneIdx, slotIdx](int r)
+    {
+        auto* l = engine.getLane(laneIdx);
+        if (l == nullptr || r == 0)
+            return;
+        if (r == 1)
+        {
+            engine.triggerSequence(laneIdx, slotIdx);
+        }
+        else if (r == 2)
+        {
+            if (l->type == LaneType::audio)
+                openAudioChooser(laneIdx, slotIdx);
+            else if (l->getSequenceSlot(slotIdx) == nullptr)
+                createDefaultSlot(laneIdx, slotIdx);
+            else if (l->type == LaneType::tracker)
+            {
+                SequenceSlot s = *l->getSequenceSlot(slotIdx);
+                s.pattern = (s.pattern + 1) % FrankensteinAudioProcessor::patternCount;
+                s.name = "PAT " + juce::String(s.pattern).paddedLeft('0', 2);
+                engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
+            }
+        }
+        else if (r >= 10 && r <= 14)
+        {
+            if (auto ex = l->getSequenceSlot(slotIdx))
+            {
+                static constexpr double bars[5] = { 4.0, 8.0, 16.0, 32.0, 64.0 };
+                SequenceSlot s = *ex;
+                s.lengthBeats = bars[static_cast<size_t>(r - 10)];
+                engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
+            }
+        }
+        else if (r == 20)
+        {
+            if (auto ex = l->getSequenceSlot(slotIdx))
+            {
+                SequenceSlot s = *ex;
+                s.syncToTempo = !s.syncToTempo;
+                engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
+            }
+        }
+        else if (r == 21)
+        {
+            if (auto ex = l->getSequenceSlot(slotIdx))
+            {
+                SequenceSlot s = *ex;
+                s.reverse = !s.reverse;
+                engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
+            }
+        }
+        else if (r == 30 && slotIdx + 1 < numSequenceSlots)
+        {
+            if (auto ex = l->getSequenceSlot(slotIdx))
+                engine.setSequenceSlot(laneIdx, slotIdx + 1, *ex);
+        }
+        else if (r == 40)
+        {
+            engine.clearSequenceSlot(laneIdx, slotIdx);
+        }
+        if (editorPanel != nullptr)
+            editorPanel->refreshFromSelection();
+        repaint();
+    });
+}
+} // namespace studio

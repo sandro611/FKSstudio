@@ -19,6 +19,7 @@ constexpr int maxLanes = 8;                 // 8 lanes x 8 tracks = 64 tracks
 constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
+constexpr int numSequenceSlots = 8;
 
 
 enum class BakeFormat
@@ -116,6 +117,29 @@ struct Clip
 };
 
 using ClipList = std::vector<Clip>;
+
+//  A live sequence clip (Bitwig-style slot) tied directly to a lane's instrument and FX chain.
+struct SequenceSlot
+{
+    juce::String name;
+    double lengthBeats = 16.0;
+    bool hasContent = false;
+
+    // MIDI / VST notes
+    std::vector<MidiNote> midiNotes;
+    int nextNoteId = 1;
+
+    // Audio sample properties
+    juce::File audioFile;
+    double audioSampleRate = 44100.0;
+    float gain = 1.0f;
+    bool syncToTempo = true;
+    bool reverse = false;
+    std::shared_ptr<const juce::AudioBuffer<float>> audioData;
+
+    // Tracker pattern (0..15)
+    int pattern = 0;
+};
 
 struct AutomationPoint
 {
@@ -225,9 +249,17 @@ public:
     std::shared_ptr<const ClipList> getClips() const;
     void setClips(ClipList list);
 
+    // Live sequence slots (connected to this lane's instrument, FX rack, mono, gain, pan, mute/solo).
+    std::atomic<int> activeSeqSlot { -1 }; // -1 = follow arranger timeline, 0..numSequenceSlots-1 = looping slot
+    std::shared_ptr<const SequenceSlot> getSequenceSlot(int slotIndex) const;
+    void setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> slot);
+    void clearSequenceSlot(int slotIndex);
+
 private:
     mutable juce::SpinLock lock;
     std::shared_ptr<const ClipList> clips;
+    mutable juce::SpinLock seqLock;
+    std::array<std::shared_ptr<const SequenceSlot>, numSequenceSlots> seqSlots;
 };
 
 class StudioEngine final : public juce::AudioIODeviceCallback,
@@ -247,6 +279,17 @@ public:
     bool loadAudioClip(int laneIndex, int startBeat, const juce::File& file);
     bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
+
+    //  ---- Live Sequences (Bitwig-style horizontal clip grid) --------------------------------
+    std::shared_ptr<const SequenceSlot> getSequenceSlot(int laneIndex, int slotIndex) const;
+    void setSequenceSlot(int laneIndex, int slotIndex, SequenceSlot slot);
+    void clearSequenceSlot(int laneIndex, int slotIndex);
+    bool loadSequenceAudio(int laneIndex, int slotIndex, const juce::File& file);
+    void triggerSequence(int laneIndex, int slotIndex);
+    void stopLaneSequence(int laneIndex);
+    void triggerScene(int slotIndex);
+    void stopAllSequences();
+    int getActiveSequenceSlot(int laneIndex) const;
 
     //  ---- Per-lane External MIDI I/O & Audio Interface Input --------------------------------
     void setLaneMidiInput(int laneIndex, const juce::String& deviceIdentifier);
