@@ -43,6 +43,7 @@ private:
     void selectAutomationId(int id);
     const AutomationLane* getSelectedLane() const;
     void syncToolbarButtons();
+    void pushLfoSettings();
 
     StudioEngine& engine;
     std::vector<AutomationParamDesc> availableParams;
@@ -58,6 +59,15 @@ private:
     juce::TextButton clearBtn { "CLEAR" };
     juce::TextButton deleteBtn { "DEL" };
     juce::TextButton closeBtn { "X" };
+
+    juce::TextButton lfoEnableBtn { "LFO" };
+    juce::ComboBox lfoShapeBox;
+    juce::Label lfoRateLabel { {}, "RATE" };
+    juce::Slider lfoRateSlider;
+    juce::Label lfoDepthLabel { {}, "DEPTH" };
+    juce::Slider lfoDepthSlider;
+    juce::Label lfoPhaseLabel { {}, "PHASE" };
+    juce::Slider lfoPhaseSlider;
 
     LaneListBoxModel listModel;
     juce::ListBox laneList;
