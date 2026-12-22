@@ -1298,11 +1298,27 @@ void PianoRollView::setTargetClip(int laneIndex, int clipId)
 {
     targetLane = laneIndex;
     targetClipId = clipId;
+    targetSeqSlot = -1;
     grid.selectedNoteId = -1;
+    grid.selectedNoteIds.clear();
     refreshHeader();
     grid.refreshSize();
 
     // Scroll vertically so middle C (C4 / note 60) sits near the center.
+    const int midY = (Grid::highestNote - 60) * Grid::rowHeight;
+    viewport.setViewPosition(0, juce::jmax(0, midY - viewport.getHeight() / 2));
+}
+
+void PianoRollView::setTargetSequenceSlot(int laneIndex, int slotIndex)
+{
+    targetLane = laneIndex;
+    targetClipId = -1;
+    targetSeqSlot = slotIndex;
+    grid.selectedNoteId = -1;
+    grid.selectedNoteIds.clear();
+    refreshHeader();
+    grid.refreshSize();
+
     const int midY = (Grid::highestNote - 60) * Grid::rowHeight;
     viewport.setViewPosition(0, juce::jmax(0, midY - viewport.getHeight() / 2));
 }
@@ -1392,11 +1408,21 @@ void PianoRollView::refreshHeader()
     }
 
     const char* kind = lane->type == LaneType::vst ? "VST" : "MIDI";
-    const int bar = (clip.startBeat / beatsPerBar) + 1;
-    titleLabel.setText(juce::String(kind) + " PIANO ROLL  |  " + lane->name
-                       + "  |  Bar " + juce::String(bar)
-                       + "  (" + juce::String(clip.lengthBeats) + " beats)",
-                       juce::dontSendNotification);
+    if (targetSeqSlot >= 0)
+    {
+        titleLabel.setText(juce::String(kind) + " SEQ PIANO ROLL  |  " + lane->name
+                           + "  |  SCENE " + juce::String(targetSeqSlot + 1)
+                           + "  (" + juce::String(clip.lengthBeats) + " beats)",
+                           juce::dontSendNotification);
+    }
+    else
+    {
+        const int bar = (clip.startBeat / beatsPerBar) + 1;
+        titleLabel.setText(juce::String(kind) + " PIANO ROLL  |  " + lane->name
+                           + "  |  Bar " + juce::String(bar)
+                           + "  (" + juce::String(clip.lengthBeats) + " beats)",
+                           juce::dontSendNotification);
+    }
     if (lane->fxRack.getNumSlots() > 0)
         instBtn.setButtonText("INST: " + lane->fxRack.getPluginName(0));
     else
@@ -1517,6 +1543,20 @@ const Clip* PianoRollView::findClipCopy(Clip& outClip) const
     auto* lane = engine.getLane(targetLane);
     if (lane == nullptr)
         return nullptr;
+    if (targetSeqSlot >= 0)
+    {
+        if (auto slot = lane->getSequenceSlot(targetSeqSlot))
+        {
+            outClip = Clip {};
+            outClip.id = targetSeqSlot;
+            outClip.startBeat = 0;
+            outClip.lengthBeats = juce::jmax(1, static_cast<int>(std::round(slot->lengthBeats)));
+            outClip.midiNotes = slot->midiNotes;
+            outClip.nextNoteId = slot->nextNoteId;
+            return &outClip;
+        }
+        return nullptr;
+    }
     for (const auto& c : *lane->getClips())
     {
         if (c.id == targetClipId)
@@ -1533,6 +1573,34 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
     auto* lane = engine.getLane(targetLane);
     if (lane == nullptr)
         return;
+
+    if (targetSeqSlot >= 0)
+    {
+        SequenceSlot slot;
+        if (auto existing = lane->getSequenceSlot(targetSeqSlot))
+            slot = *existing;
+        else
+            slot.name = "SEQ " + juce::String(targetSeqSlot + 1);
+
+        Clip temp;
+        temp.id = targetSeqSlot;
+        temp.startBeat = 0;
+        temp.lengthBeats = juce::jmax(1, static_cast<int>(std::round(slot.lengthBeats)));
+        temp.midiNotes = slot.midiNotes;
+        temp.nextNoteId = slot.nextNoteId;
+
+        engine.pushUndoSnapshot();
+        fn(temp);
+
+        slot.hasContent = true;
+        slot.lengthBeats = static_cast<double>(juce::jmax(1, temp.lengthBeats));
+        slot.midiNotes = std::move(temp.midiNotes);
+        slot.nextNoteId = temp.nextNoteId;
+        engine.setSequenceSlot(targetLane, targetSeqSlot, std::move(slot));
+        if (onNotesChanged)
+            onNotesChanged();
+        return;
+    }
 
     ClipList copy = *lane->getClips();
     bool changed = false;

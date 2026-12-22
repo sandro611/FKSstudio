@@ -218,6 +218,8 @@ public:
     // External MIDI I/O routing (for midi and vst lanes).
     juce::String midiInId;
     juce::String midiOutId;
+    std::atomic<int> midiInChannel { 0 };  // 0 = ALL, 1..16 = specific input channel
+    std::atomic<int> midiOutChannel { 1 }; // 1..16 = output channel
     std::unique_ptr<juce::MidiInput> midiIn;
     std::unique_ptr<juce::MidiOutput> midiOut;
     std::unique_ptr<juce::MidiInputCallback> midiInCallback;
@@ -304,6 +306,8 @@ public:
     //  ---- Per-lane External MIDI I/O & Audio Interface Input --------------------------------
     void setLaneMidiInput(int laneIndex, const juce::String& deviceIdentifier);
     void setLaneMidiOutput(int laneIndex, const juce::String& deviceIdentifier);
+    void setLaneMidiInputChannel(int laneIndex, int channel);
+    void setLaneMidiOutputChannel(int laneIndex, int channel);
     void setLaneAudioInput(int laneIndex, int startChannel, bool stereo);
     void setLaneInputMonitor(int laneIndex, bool shouldMonitor);
     int getAvailableAudioInputChannels() const;

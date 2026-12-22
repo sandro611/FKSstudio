@@ -118,6 +118,8 @@ private:
         juce::TextButton remove { "X" };
         juce::ComboBox midiInBox;
         juce::ComboBox midiOutBox;
+        juce::ComboBox midiInChBox;
+        juce::ComboBox midiOutChBox;
         juce::StringArray midiInIds;
         juce::StringArray midiOutIds;
         juce::ComboBox audioInBox;

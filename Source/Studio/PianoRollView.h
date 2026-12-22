@@ -16,8 +16,10 @@ public:
     ~PianoRollView() override;
 
     void setTargetClip(int laneIndex, int clipId);
+    void setTargetSequenceSlot(int laneIndex, int slotIndex);
     int getTargetLane() const { return targetLane; }
     int getTargetClipId() const { return targetClipId; }
+    int getTargetSequenceSlot() const { return targetSeqSlot; }
 
     void setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Colour raised,
                          juce::Colour acc, juce::Colour txt, juce::Colour dim,
@@ -108,6 +110,7 @@ private:
     StudioEngine& engine;
     int targetLane = -1;
     int targetClipId = -1;
+    int targetSeqSlot = -1; // >= 0 when editing a live sequence slot on the SEQ page
 
     juce::Colour bgColour     { 0xff16181d };
     juce::Colour panelColour  { 0xff1e2128 };

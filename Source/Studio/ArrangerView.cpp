@@ -1435,6 +1435,42 @@ void LaneHeaders::rebuild()
                 engine.setLaneMidiOutput(i, devId);
             };
             addAndMakeVisible(header->midiOutBox);
+
+            styleIoBox(header->midiInChBox);
+            header->midiInChBox.setTooltip("MIDI input channel filter (ALL or 1-16)");
+            header->midiInChBox.addItem("ALL", 1);
+            for (int ch = 1; ch <= 16; ++ch)
+                header->midiInChBox.addItem("I:" + juce::String(ch), ch + 1);
+            header->midiInChBox.setSelectedId(juce::jlimit(0, 16, lane->midiInChannel.load()) + 1, juce::dontSendNotification);
+            header->midiInChBox.onChange = [this, i, h = header.get()]
+            {
+                engine.setLaneMidiInputChannel(i, h->midiInChBox.getSelectedId() - 1);
+            };
+            addAndMakeVisible(header->midiInChBox);
+
+            styleIoBox(header->midiOutChBox);
+            header->midiOutChBox.setTooltip("MIDI output channel (1-16)");
+            for (int ch = 1; ch <= 16; ++ch)
+                header->midiOutChBox.addItem("O:" + juce::String(ch), ch);
+            header->midiOutChBox.setSelectedId(juce::jlimit(1, 16, lane->midiOutChannel.load()), juce::dontSendNotification);
+            header->midiOutChBox.onChange = [this, i, h = header.get()]
+            {
+                engine.setLaneMidiOutputChannel(i, h->midiOutChBox.getSelectedId());
+            };
+            addAndMakeVisible(header->midiOutChBox);
+
+            header->monitorBtn.setClickingTogglesState(true);
+            header->monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
+            header->monitorBtn.setTooltip("Input monitoring: hear live MIDI input through this lane's instrument and FX");
+            header->monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            header->monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
+            header->monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
+            header->monitorBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+            header->monitorBtn.onClick = [this, i, h = header.get()]
+            {
+                engine.setLaneInputMonitor(i, h->monitorBtn.getToggleState());
+            };
+            addAndMakeVisible(header->monitorBtn);
         }
         else if (lane->type == LaneType::audio)
         {
@@ -1520,9 +1556,19 @@ void LaneHeaders::resized()
         h.remove.setBounds(getWidth() - 38, y + 25, 28, 23);
         if (h.type == LaneType::midi || h.type == LaneType::vst)
         {
-            const int half = (getWidth() - 20) / 2;
-            h.midiInBox.setBounds(8, y + 53, half - 2, 20);
-            h.midiOutBox.setBounds(8 + half + 2, y + 53, half - 2, 20);
+            h.edit.setBounds(68, y + 25, 50, 23);
+            h.monitorBtn.setBounds(121, y + 25, 38, 23);
+            const int avail = getWidth() - 16;
+            const int chW = 42;
+            const int devW = juce::jmax(36, (avail - chW * 2 - 6) / 2);
+            int rx = 8;
+            h.midiInBox.setBounds(rx, y + 53, devW, 20);
+            rx += devW + 2;
+            h.midiInChBox.setBounds(rx, y + 53, chW, 20);
+            rx += chW + 2;
+            h.midiOutBox.setBounds(rx, y + 53, devW, 20);
+            rx += devW + 2;
+            h.midiOutChBox.setBounds(rx, y + 53, chW, 20);
         }
         else if (h.type == LaneType::audio)
         {

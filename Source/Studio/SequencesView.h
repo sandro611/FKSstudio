@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "StudioEngine.h"
+#include "PianoRollView.h"
 
 namespace studio
 {
@@ -45,6 +46,8 @@ private:
     void performUndo();
     void performRedo();
     int getSceneColumnWidth() const;
+    int getActiveEditorHeight() const;
+    void openFullPianoRoll(int laneIdx, int slotIdx);
 
     juce::Rectangle<int> getGridBounds() const;
     juce::Rectangle<int> getClipAreaBounds() const;
@@ -76,6 +79,8 @@ private:
     juce::Label hintLabel;
     juce::ScrollBar hScrollBar      { false };
     std::unique_ptr<InlineEditor> editorPanel;
+    PianoRollView seqPianoRoll;
+    bool showingFullPianoRoll = false;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     juce::Colour background  { 0xff111317 };

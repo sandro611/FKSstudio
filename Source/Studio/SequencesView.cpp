@@ -80,6 +80,14 @@ public:
         addChildComponent(octDownBtn);
         addChildComponent(octUpBtn);
 
+        fullRollBtn.setTooltip("Open full Piano Roll with multi-select, marquee, velocity lane, bend/mod, split/join/quant, and random generator");
+        fullRollBtn.onClick = [this]
+        {
+            if (owner.hasSelection)
+                owner.openFullPianoRoll(owner.selectedLane, owner.selectedSlot);
+        };
+        addChildComponent(fullRollBtn);
+
         loadAudioBtn.onClick = [this]
         {
             if (owner.hasSelection)
@@ -125,6 +133,7 @@ public:
             patternBox.setVisible(false);
             octDownBtn.setVisible(false);
             octUpBtn.setVisible(false);
+            fullRollBtn.setVisible(false);
             loadAudioBtn.setVisible(false);
             syncBtn.setVisible(false);
             revBtn.setVisible(false);
@@ -180,6 +189,7 @@ public:
         patternBox.setVisible(isTracker);
         octDownBtn.setVisible(isMidi);
         octUpBtn.setVisible(isMidi);
+        fullRollBtn.setVisible(isMidi);
         loadAudioBtn.setVisible(isAudio);
         syncBtn.setVisible(isAudio);
         revBtn.setVisible(isAudio);
@@ -203,7 +213,7 @@ public:
     {
         titleLabel.setColour(juce::Label::textColourId, owner.textColour);
         for (auto* b : std::initializer_list<juce::TextButton*> {
-                 &playSlotBtn, &clearSlotBtn, &octDownBtn, &octUpBtn, &loadAudioBtn, &syncBtn, &revBtn })
+                 &playSlotBtn, &clearSlotBtn, &octDownBtn, &octUpBtn, &fullRollBtn, &loadAudioBtn, &syncBtn, &revBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, owner.panelRaised);
             b->setColour(juce::TextButton::buttonOnColourId, owner.accent.darker(0.4f));
@@ -278,6 +288,8 @@ public:
             patternBox.setBounds(top.removeFromRight(92));
         if (octUpBtn.isVisible())
         {
+            fullRollBtn.setBounds(top.removeFromRight(84));
+            top.removeFromRight(4);
             octUpBtn.setBounds(top.removeFromRight(42));
             top.removeFromRight(4);
             octDownBtn.setBounds(top.removeFromRight(42));
@@ -537,8 +549,9 @@ private:
     juce::Label titleLabel;
     juce::ComboBox lengthBox;
     juce::ComboBox patternBox;
-    juce::TextButton octDownBtn { "OCT-" };
-    juce::TextButton octUpBtn   { "OCT+" };
+    juce::TextButton octDownBtn  { "OCT-" };
+    juce::TextButton octUpBtn    { "OCT+" };
+    juce::TextButton fullRollBtn { "PIANO ROLL" };
     juce::TextButton loadAudioBtn { "LOAD AUDIO..." };
     juce::TextButton syncBtn { "SYNC" };
     juce::TextButton revBtn  { "REV" };
@@ -549,7 +562,7 @@ private:
 
 //  ---- SequencesView ----------------------------------------------------------------------------
 SequencesView::SequencesView(StudioEngine& engineRef)
-    : engine(engineRef)
+    : engine(engineRef), seqPianoRoll(engineRef)
 {
     setWantsKeyboardFocus(true);
 
@@ -633,6 +646,25 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     editorPanel = std::make_unique<InlineEditor>(*this);
     addAndMakeVisible(*editorPanel);
 
+    seqPianoRoll.onClose = [this]
+    {
+        showingFullPianoRoll = false;
+        seqPianoRoll.setVisible(false);
+        if (editorPanel != nullptr)
+        {
+            editorPanel->setVisible(true);
+            editorPanel->refreshFromSelection();
+        }
+        resized();
+        repaint();
+    };
+    seqPianoRoll.onNotesChanged = [this]
+    {
+        engine.markDirty();
+        repaint();
+    };
+    addChildComponent(seqPianoRoll);
+
     setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
     updateScrollBar();
     startTimerHz(20);
@@ -660,6 +692,22 @@ void SequencesView::lanesChanged()
     addSceneBtn.setEnabled(nScenes < maxSequenceSlots);
     removeSceneBtn.setEnabled(nScenes > 1);
     updateScrollBar();
+    if (showingFullPianoRoll)
+    {
+        auto* lane = engine.getLane(selectedLane);
+        if (lane == nullptr || (lane->type != LaneType::midi && lane->type != LaneType::vst))
+        {
+            showingFullPianoRoll = false;
+            seqPianoRoll.setVisible(false);
+            if (editorPanel != nullptr)
+                editorPanel->setVisible(true);
+            resized();
+        }
+        else
+        {
+            seqPianoRoll.setTargetSequenceSlot(selectedLane, selectedSlot);
+        }
+    }
     if (editorPanel != nullptr)
         editorPanel->refreshFromSelection();
     repaint();
@@ -693,6 +741,7 @@ void SequencesView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
 
     if (editorPanel != nullptr)
         editorPanel->applyTheme();
+    seqPianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
     repaint();
 }
 
@@ -759,11 +808,37 @@ void SequencesView::updateScrollBar()
     hScrollBar.setCurrentRange(static_cast<double>(scrollX), static_cast<double>(visibleW), juce::dontSendNotification);
 }
 
+int SequencesView::getActiveEditorHeight() const
+{
+    if (showingFullPianoRoll)
+        return juce::jlimit(260, 420, getHeight() / 2);
+    return editorHeight;
+}
+
+void SequencesView::openFullPianoRoll(int laneIdx, int slotIdx)
+{
+    auto* lane = engine.getLane(laneIdx);
+    if (lane == nullptr || (lane->type != LaneType::midi && lane->type != LaneType::vst))
+        return;
+    if (lane->getSequenceSlot(slotIdx) == nullptr)
+        createDefaultSlot(laneIdx, slotIdx);
+    selectedLane = laneIdx;
+    selectedSlot = slotIdx;
+    hasSelection = true;
+    showingFullPianoRoll = true;
+    if (editorPanel != nullptr)
+        editorPanel->setVisible(false);
+    seqPianoRoll.setTargetSequenceSlot(laneIdx, slotIdx);
+    seqPianoRoll.setVisible(true);
+    resized();
+    repaint();
+}
+
 juce::Rectangle<int> SequencesView::getGridBounds() const
 {
     return getLocalBounds()
         .withTrimmedTop(topBarHeight)
-        .withTrimmedBottom(editorHeight + hScrollHeight)
+        .withTrimmedBottom(getActiveEditorHeight() + hScrollHeight)
         .reduced(gridPad, 6);
 }
 
@@ -1114,11 +1189,13 @@ void SequencesView::resized()
     top.removeFromRight(4);
     quantLabel.setBounds(top.removeFromRight(52));
 
-    auto bottom = getLocalBounds().removeFromBottom(editorHeight);
+    const int activeH = getActiveEditorHeight();
+    auto bottom = getLocalBounds().removeFromBottom(activeH);
     if (editorPanel != nullptr)
         editorPanel->setBounds(bottom);
+    seqPianoRoll.setBounds(bottom);
 
-    auto scrollRow = getLocalBounds().withTrimmedBottom(editorHeight).removeFromBottom(hScrollHeight);
+    auto scrollRow = getLocalBounds().withTrimmedBottom(activeH).removeFromBottom(hScrollHeight);
     hScrollBar.setBounds(scrollRow.withTrimmedLeft(gridPad + laneHeaderWidth).withTrimmedRight(gridPad));
     updateScrollBar();
 }
@@ -1293,6 +1370,8 @@ void SequencesView::mouseDoubleClick(const juce::MouseEvent& e)
                 selectSlot(i, s);
                 if (lane->type == LaneType::audio)
                     openAudioChooser(i, s);
+                else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+                    openFullPianoRoll(i, s);
                 else if (lane->getSequenceSlot(s) == nullptr)
                     createDefaultSlot(i, s);
                 else
@@ -1312,6 +1391,24 @@ void SequencesView::selectSlot(int laneIdx, int slotIdx)
     selectedLane = laneIdx;
     selectedSlot = slotIdx;
     hasSelection = true;
+    if (showingFullPianoRoll)
+    {
+        auto* lane = engine.getLane(laneIdx);
+        if (lane != nullptr && (lane->type == LaneType::midi || lane->type == LaneType::vst))
+        {
+            if (lane->getSequenceSlot(slotIdx) == nullptr)
+                createDefaultSlot(laneIdx, slotIdx);
+            seqPianoRoll.setTargetSequenceSlot(laneIdx, slotIdx);
+        }
+        else
+        {
+            showingFullPianoRoll = false;
+            seqPianoRoll.setVisible(false);
+            if (editorPanel != nullptr)
+                editorPanel->setVisible(true);
+            resized();
+        }
+    }
     if (editorPanel != nullptr)
         editorPanel->refreshFromSelection();
     repaint();
@@ -1431,6 +1528,8 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         {
             if (l->type == LaneType::audio)
                 openAudioChooser(laneIdx, slotIdx);
+            else if (l->type == LaneType::midi || l->type == LaneType::vst)
+                openFullPianoRoll(laneIdx, slotIdx);
             else if (l->getSequenceSlot(slotIdx) == nullptr)
                 createDefaultSlot(laneIdx, slotIdx);
             else if (l->type == LaneType::tracker)
