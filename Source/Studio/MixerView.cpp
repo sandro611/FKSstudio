@@ -175,6 +175,24 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
                 lane->solo.store(soloBtn.getToggleState());
         };
         addAndMakeVisible(soloBtn);
+
+        inDeviceBox.setTooltip("Input device / audio interface channel");
+        inChannelBox.setTooltip("MIDI input channel (ALL or 1-16)");
+        outDeviceBox.setTooltip("MIDI output device");
+        outChannelBox.setTooltip("MIDI output channel (1-16)");
+        monitorBtn.setClickingTogglesState(true);
+        monitorBtn.setTooltip("Input monitoring: hear live audio/MIDI input through this channel");
+        monitorBtn.onClick = [this]
+        {
+            engine.setLaneInputMonitor(laneIndex, monitorBtn.getToggleState());
+        };
+
+        addChildComponent(inDeviceBox);
+        addChildComponent(inChannelBox);
+        addChildComponent(outDeviceBox);
+        addChildComponent(outChannelBox);
+        addChildComponent(monitorBtn);
+        rebuildIoControls();
     }
 
     refreshTheme();
@@ -222,6 +240,12 @@ void ChannelStrip::syncFromEngine()
         monoBtn.setButtonText(lMono ? "MO" : "ST");
         muteBtn.setToggleState(lane->mute.load(), juce::dontSendNotification);
         soloBtn.setToggleState(lane->solo.load(), juce::dontSendNotification);
+        monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
+        if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+        {
+            inChannelBox.setSelectedId(juce::jlimit(0, 16, lane->midiInChannel.load()) + 1, juce::dontSendNotification);
+            outChannelBox.setSelectedId(juce::jlimit(1, 16, lane->midiOutChannel.load()), juce::dontSendNotification);
+        }
         updateGainLabel();
     }
 }
@@ -235,6 +259,131 @@ void ChannelStrip::updateMeters()
     else if (auto* lane = engine.getLane(laneIndex))
     {
         meter.pushPeaks(lane->peakL.exchange(0.0f), lane->peakR.exchange(0.0f));
+    }
+}
+
+void ChannelStrip::rebuildIoControls()
+{
+    if (isMaster())
+        return;
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+
+    inDeviceBox.clear(juce::dontSendNotification);
+    inChannelBox.clear(juce::dontSendNotification);
+    outDeviceBox.clear(juce::dontSendNotification);
+    outChannelBox.clear(juce::dontSendNotification);
+    midiInIds.clear();
+    midiOutIds.clear();
+
+    if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+    {
+        inDeviceBox.setVisible(true);
+        inChannelBox.setVisible(true);
+        outDeviceBox.setVisible(true);
+        outChannelBox.setVisible(true);
+        monitorBtn.setVisible(true);
+
+        inDeviceBox.addItem("IN: Off", 1);
+        int selIn = 1;
+        const auto inDevices = juce::MidiInput::getAvailableDevices();
+        for (int d = 0; d < inDevices.size(); ++d)
+        {
+            midiInIds.add(inDevices[d].identifier);
+            inDeviceBox.addItem(inDevices[d].name, d + 2);
+            if (lane->midiInId == inDevices[d].identifier)
+                selIn = d + 2;
+        }
+        inDeviceBox.setSelectedId(selIn, juce::dontSendNotification);
+        inDeviceBox.onChange = [this]
+        {
+            const int sel = inDeviceBox.getSelectedId();
+            const juce::String devId = (sel >= 2 && sel - 2 < midiInIds.size()) ? midiInIds[sel - 2] : juce::String();
+            engine.setLaneMidiInput(laneIndex, devId);
+        };
+
+        inChannelBox.addItem("ALL", 1);
+        for (int ch = 1; ch <= 16; ++ch)
+            inChannelBox.addItem("I:" + juce::String(ch), ch + 1);
+        inChannelBox.setSelectedId(juce::jlimit(0, 16, lane->midiInChannel.load()) + 1, juce::dontSendNotification);
+        inChannelBox.onChange = [this]
+        {
+            engine.setLaneMidiInputChannel(laneIndex, inChannelBox.getSelectedId() - 1);
+        };
+
+        outDeviceBox.addItem("OUT: Off", 1);
+        int selOut = 1;
+        const auto outDevices = juce::MidiOutput::getAvailableDevices();
+        for (int d = 0; d < outDevices.size(); ++d)
+        {
+            midiOutIds.add(outDevices[d].identifier);
+            outDeviceBox.addItem(outDevices[d].name, d + 2);
+            if (lane->midiOutId == outDevices[d].identifier)
+                selOut = d + 2;
+        }
+        outDeviceBox.setSelectedId(selOut, juce::dontSendNotification);
+        outDeviceBox.onChange = [this]
+        {
+            const int sel = outDeviceBox.getSelectedId();
+            const juce::String devId = (sel >= 2 && sel - 2 < midiOutIds.size()) ? midiOutIds[sel - 2] : juce::String();
+            engine.setLaneMidiOutput(laneIndex, devId);
+        };
+
+        for (int ch = 1; ch <= 16; ++ch)
+            outChannelBox.addItem("O:" + juce::String(ch), ch);
+        outChannelBox.setSelectedId(juce::jlimit(1, 16, lane->midiOutChannel.load()), juce::dontSendNotification);
+        outChannelBox.onChange = [this]
+        {
+            engine.setLaneMidiOutputChannel(laneIndex, outChannelBox.getSelectedId());
+        };
+    }
+    else if (lane->type == LaneType::audio)
+    {
+        inDeviceBox.setVisible(true);
+        inChannelBox.setVisible(false);
+        outDeviceBox.setVisible(false);
+        outChannelBox.setVisible(false);
+        monitorBtn.setVisible(true);
+
+        inDeviceBox.addItem("IN: Off", 1);
+        const int numIn = engine.getAvailableAudioInputChannels();
+        const int curCh = lane->audioInputChannel.load();
+        const bool curStereo = lane->audioInputStereo.load();
+        int selId = 1;
+        for (int ch = 0; ch < numIn; ++ch)
+        {
+            const int id = 100 + ch;
+            inDeviceBox.addItem("In " + juce::String(ch + 1), id);
+            if (!curStereo && curCh == ch)
+                selId = id;
+        }
+        for (int ch = 0; ch + 1 < numIn; ch += 2)
+        {
+            const int id = 200 + ch;
+            inDeviceBox.addItem("In " + juce::String(ch + 1) + "+" + juce::String(ch + 2), id);
+            if (curStereo && curCh == ch)
+                selId = id;
+        }
+        inDeviceBox.setSelectedId(selId, juce::dontSendNotification);
+        inDeviceBox.onChange = [this]
+        {
+            const int id = inDeviceBox.getSelectedId();
+            if (id >= 200)
+                engine.setLaneAudioInput(laneIndex, id - 200, true);
+            else if (id >= 100)
+                engine.setLaneAudioInput(laneIndex, id - 100, false);
+            else
+                engine.setLaneAudioInput(laneIndex, -1, false);
+        };
+    }
+    else
+    {
+        inDeviceBox.setVisible(false);
+        inChannelBox.setVisible(false);
+        outDeviceBox.setVisible(false);
+        outChannelBox.setVisible(false);
+        monitorBtn.setVisible(false);
     }
 }
 
@@ -524,8 +673,22 @@ void ChannelStrip::refreshTheme()
         soloBtn.setColour(juce::TextButton::buttonOnColourId, warnColour.darker(0.4f));
         soloBtn.setColour(juce::TextButton::textColourOffId, textColour);
         soloBtn.setColour(juce::TextButton::textColourOnId, warnColour);
+
+        monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
+        monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
+        monitorBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+
+        for (auto* box : { &inDeviceBox, &inChannelBox, &outDeviceBox, &outChannelBox })
+        {
+            box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            box->setColour(juce::ComboBox::textColourId, textColour);
+            box->setColour(juce::ComboBox::outlineColourId, lineColour);
+            box->setColour(juce::ComboBox::arrowColourId, dimText);
+        }
     }
 
+    rebuildIoControls();
     rebuildSlots();
     repaint();
 }
@@ -554,8 +717,38 @@ void ChannelStrip::resized()
     addFxBtn.setBounds(area.removeFromTop(19));
     area.removeFromTop(3);
 
-    fxViewport.setBounds(area.removeFromTop(66));
-    area.removeFromTop(6);
+    fxViewport.setBounds(area.removeFromTop(54));
+    area.removeFromTop(3);
+
+    if (!isMaster())
+    {
+        if (auto* lane = engine.getLane(laneIndex))
+        {
+            if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+            {
+                auto r1 = area.removeFromTop(17);
+                inChannelBox.setBounds(r1.removeFromRight(40));
+                r1.removeFromRight(2);
+                inDeviceBox.setBounds(r1);
+                area.removeFromTop(2);
+                auto r2 = area.removeFromTop(17);
+                monitorBtn.setBounds(r2.removeFromRight(32));
+                r2.removeFromRight(2);
+                outChannelBox.setBounds(r2.removeFromRight(38));
+                r2.removeFromRight(2);
+                outDeviceBox.setBounds(r2);
+                area.removeFromTop(3);
+            }
+            else if (lane->type == LaneType::audio)
+            {
+                auto r1 = area.removeFromTop(17);
+                monitorBtn.setBounds(r1.removeFromRight(34));
+                r1.removeFromRight(2);
+                inDeviceBox.setBounds(r1);
+                area.removeFromTop(3);
+            }
+        }
+    }
 
     gainLabel.setBounds(area.removeFromBottom(14));
     area.removeFromBottom(3);

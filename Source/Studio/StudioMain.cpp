@@ -601,6 +601,129 @@ private:
     float smoothed = 0.0f;
 };
 
+class TransportSymbolButton final : public juce::Button
+{
+public:
+    enum class Symbol { playStop, rec, recAuto, loop };
+
+    TransportSymbolButton(const juce::String& name, Symbol sym)
+        : juce::Button(name), symbol(sym)
+    {
+        setClickingTogglesState(true);
+    }
+
+    void setColours(juce::Colour bg, juce::Colour bgOn, juce::Colour fg, juce::Colour fgOn)
+    {
+        colBg = bg;
+        colBgOn = bgOn;
+        colFg = fg;
+        colFgOn = fgOn;
+        repaint();
+    }
+
+    void setActiveRecording(bool isRec)
+    {
+        if (activeRecording != isRec)
+        {
+            activeRecording = isRec;
+            repaint();
+        }
+    }
+
+    void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        const bool on = getToggleState();
+        juce::Colour bg = on ? colBgOn : colBg;
+        if (down)
+            bg = bg.darker(0.18f);
+        else if (highlighted)
+            bg = bg.brighter(0.10f);
+
+        g.setColour(bg);
+        g.fillRoundedRectangle(bounds, 4.0f);
+        g.setColour(on ? colFgOn.withAlpha(0.65f) : lineColour);
+        g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
+
+        const juce::Colour fg = on ? colFgOn : colFg;
+        const auto cx = bounds.getCentreX();
+        const auto cy = bounds.getCentreY();
+        g.setColour(fg);
+
+        switch (symbol)
+        {
+            case Symbol::playStop:
+            {
+                if (on)
+                {
+                    // Stop square
+                    g.fillRoundedRectangle(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f, 1.2f);
+                }
+                else
+                {
+                    // Play triangle
+                    juce::Path p;
+                    p.addTriangle(cx - 4.5f, cy - 6.0f, cx - 4.5f, cy + 6.0f, cx + 6.0f, cy);
+                    g.fillPath(p);
+                }
+                break;
+            }
+            case Symbol::rec:
+            {
+                const float r = activeRecording ? 6.0f : 5.2f;
+                g.setColour(on ? juce::Colours::white : juce::Colour(0xffe04848));
+                g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
+                if (on && !activeRecording)
+                {
+                    g.setColour(juce::Colours::white.withAlpha(0.85f));
+                    g.drawEllipse(cx - 7.8f, cy - 7.8f, 15.6f, 15.6f, 1.2f);
+                }
+                break;
+            }
+            case Symbol::recAuto:
+            {
+                // Small red rec dot + automation curve underneath
+                const juce::Colour dotCol = on ? juce::Colours::white : juce::Colour(0xffe04848);
+                g.setColour(dotCol);
+                g.fillEllipse(cx - 3.6f, cy - 6.8f, 7.2f, 7.2f);
+                juce::Path curve;
+                curve.startNewSubPath(cx - 7.5f, cy + 5.8f);
+                curve.lineTo(cx - 2.0f, cy + 2.5f);
+                curve.lineTo(cx + 3.0f, cy + 6.0f);
+                curve.lineTo(cx + 7.5f, cy + 1.8f);
+                g.setColour(on ? juce::Colours::white : fg);
+                g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillEllipse(cx - 3.6f, cy + 1.0f, 3.2f, 3.2f);
+                g.fillEllipse(cx + 1.4f, cy + 4.4f, 3.2f, 3.2f);
+                break;
+            }
+            case Symbol::loop:
+            {
+                juce::Path arc;
+                arc.addRoundedRectangle(cx - 7.0f, cy - 4.8f, 14.0f, 9.6f, 3.8f);
+                g.strokePath(arc, juce::PathStrokeType(1.6f));
+                // Right arrow head on top edge
+                juce::Path a1;
+                a1.addTriangle(cx + 1.5f, cy - 7.3f, cx + 1.5f, cy - 2.3f, cx + 5.2f, cy - 4.8f);
+                g.fillPath(a1);
+                // Left arrow head on bottom edge
+                juce::Path a2;
+                a2.addTriangle(cx - 1.5f, cy + 2.3f, cx - 1.5f, cy + 7.3f, cx - 5.2f, cy + 4.8f);
+                g.fillPath(a2);
+                break;
+            }
+        }
+    }
+
+private:
+    Symbol symbol;
+    bool activeRecording = false;
+    juce::Colour colBg   { 0xff222832 };
+    juce::Colour colBgOn { 0xff3b5250 };
+    juce::Colour colFg   { 0xffe6e9ef };
+    juce::Colour colFgOn { 0xff4ecdc4 };
+};
+
 class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
@@ -673,18 +796,12 @@ public:
             resized();
         };
 
-        recBtn.setClickingTogglesState(true);
-        recBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffc93b3b));
-        recBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
-        recBtn.setTooltip("Arm recording: press PLAY to record audio inputs on audio lanes and MIDI notes on MIDI/VST lanes");
+        recBtn.setTooltip("Arm recording: press Play to record audio inputs on audio lanes and MIDI notes on MIDI/VST lanes");
         recBtn.onClick = [this]
         {
             engine.setRecordArmed(recBtn.getToggleState());
         };
 
-        recAutoBtn.setClickingTogglesState(true);
-        recAutoBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffc93b3b));
-        recAutoBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
         recAutoBtn.setTooltip("Record ONLY automation while playing (does not overwrite MIDI or audio clips)");
         recAutoBtn.onClick = [this]
         {
@@ -692,7 +809,6 @@ public:
             automationPanel.syncRecordOnlyButton();
         };
 
-        loopBtn.setClickingTogglesState(true);
         loopBtn.setTooltip("Toggle loop playback between the two ruler loop markers (double-click loop bar on ruler)");
         loopBtn.onClick = [this]
         {
@@ -700,7 +816,7 @@ public:
             arranger.repaint();
         };
 
-        playBtn.setClickingTogglesState(true);
+        playBtn.setTooltip("Play / Stop (Space)");
         playBtn.onClick = [this]
         {
             if (engine.isPlaying())
@@ -912,13 +1028,13 @@ public:
 
         rewindBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
-        playBtn.setBounds(top.removeFromLeft(64));
+        playBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
-        recBtn.setBounds(top.removeFromLeft(54));
+        recBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
-        recAutoBtn.setBounds(top.removeFromLeft(78));
+        recAutoBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
-        loopBtn.setBounds(top.removeFromLeft(50));
+        loopBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(8);
         posLabel.setBounds(top.removeFromLeft(74));
         top.removeFromLeft(8);
@@ -1031,11 +1147,10 @@ private:
     {
         const bool playing = engine.isPlaying();
         playBtn.setToggleState(playing, juce::dontSendNotification);
-        playBtn.setButtonText(playing ? "STOP" : "PLAY");
         const bool isRec = engine.isRecording();
         const bool isArmed = engine.isRecordArmed();
         recBtn.setToggleState(isRec || isArmed, juce::dontSendNotification);
-        recBtn.setButtonText(isRec ? "REC*" : "REC");
+        recBtn.setActiveRecording(isRec);
         const bool recOnly = engine.isAutoRecordOnly();
         if (recAutoBtn.getToggleState() != recOnly)
             recAutoBtn.setToggleState(recOnly, juce::dontSendNotification);
@@ -1299,13 +1414,17 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<juce::TextButton*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &playBtn, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
+                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
         {
             b->setColour(juce::TextButton::buttonColourId, panelRaised);
-            b->setColour(juce::TextButton::buttonOnColourId, (b == &recAutoBtn || b == &recBtn) ? juce::Colour(0xffc93b3b) : accent.darker(0.45f));
+            b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
             b->setColour(juce::TextButton::textColourOffId, textColour);
             b->setColour(juce::TextButton::textColourOnId, accent);
         }
+        playBtn.setColours(panelRaised, accent.darker(0.45f), textColour, accent);
+        recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
+        recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
+        loopBtn.setColours(panelRaised, accent.darker(0.45f), textColour, accent);
         posLabel.setColour(juce::Label::textColourId, accent);
         scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         scaleBox.setColour(juce::ComboBox::textColourId, textColour);
@@ -1350,10 +1469,10 @@ private:
     juce::ComboBox laneBox;
     juce::ComboBox scaleBox;
     juce::TextButton rewindBtn   { "|<" };
-    juce::TextButton playBtn     { "PLAY" };
-    juce::TextButton recBtn      { "REC" };
-    juce::TextButton recAutoBtn  { "REC AUTO" };
-    juce::TextButton loopBtn     { "LOOP" };
+    TransportSymbolButton playBtn    { "PLAY", TransportSymbolButton::Symbol::playStop };
+    TransportSymbolButton recBtn     { "REC", TransportSymbolButton::Symbol::rec };
+    TransportSymbolButton recAutoBtn { "REC AUTO", TransportSymbolButton::Symbol::recAuto };
+    TransportSymbolButton loopBtn    { "LOOP", TransportSymbolButton::Symbol::loop };
     juce::Label posLabel;
     juce::Slider tempoSlider;
     juce::TextButton undoBtn     { "UNDO" };

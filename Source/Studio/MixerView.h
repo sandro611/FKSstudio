@@ -48,6 +48,7 @@ private:
     void showAddEffectMenu();
     void browseVst3AndAdd();
     void updateGainLabel();
+    void rebuildIoControls();
 
     struct SlotRow
     {
@@ -74,6 +75,15 @@ private:
     juce::TextButton monoBtn { "ST" };
     juce::TextButton muteBtn { "M" };
     juce::TextButton soloBtn { "S" };
+
+    // Per-channel I/O and MIDI channel routing (hidden on Master and Tracker lanes).
+    juce::ComboBox inDeviceBox;
+    juce::ComboBox inChannelBox;
+    juce::ComboBox outDeviceBox;
+    juce::ComboBox outChannelBox;
+    juce::StringArray midiInIds;
+    juce::StringArray midiOutIds;
+    juce::TextButton monitorBtn { "MON" };
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 };
