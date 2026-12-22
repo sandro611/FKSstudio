@@ -120,6 +120,18 @@ public:
         };
         addAndMakeVisible(playSlotBtn);
 
+        recSlotBtn.setTooltip("Quick record audio/MIDI directly into this sequence slot (starts playback automatically)");
+        recSlotBtn.onClick = [this]
+        {
+            if (owner.hasSelection)
+            {
+                owner.engine.toggleSequenceRecord(owner.selectedLane, owner.selectedSlot);
+                refreshFromSelection();
+                owner.repaint();
+            }
+        };
+        addAndMakeVisible(recSlotBtn);
+
         clearSlotBtn.setTooltip("Clear the selected sequence slot (Delete / Backspace)");
         clearSlotBtn.onClick = [this] { owner.clearSelectedSlot(); };
         addAndMakeVisible(clearSlotBtn);
@@ -139,6 +151,7 @@ public:
             revBtn.setVisible(false);
             gainSlider.setVisible(false);
             playSlotBtn.setEnabled(false);
+            recSlotBtn.setEnabled(false);
             clearSlotBtn.setEnabled(false);
             lengthBox.setEnabled(false);
             repaint();
@@ -160,6 +173,15 @@ public:
         else
             title += "  (Empty)";
         titleLabel.setText(title, juce::dontSendNotification);
+
+        const bool canRec = (lane->type != LaneType::tracker);
+        const bool isRecSlot = owner.engine.isSequenceRecording(owner.selectedLane, owner.selectedSlot);
+        recSlotBtn.setEnabled(canRec);
+        recSlotBtn.setButtonText(isRecSlot ? "STOP REC" : "REC SLOT");
+        recSlotBtn.setColour(juce::TextButton::buttonColourId,
+                             isRecSlot ? juce::Colour(0xffc93b3b) : owner.panelRaised);
+        recSlotBtn.setColour(juce::TextButton::textColourOffId,
+                             isRecSlot ? juce::Colours::white : owner.textColour);
 
         playSlotBtn.setEnabled(hasSlot);
         if (pending == owner.selectedSlot)
@@ -279,7 +301,9 @@ public:
         titleLabel.setBounds(top.removeFromLeft(340));
         clearSlotBtn.setBounds(top.removeFromRight(76));
         top.removeFromRight(6);
-        playSlotBtn.setBounds(top.removeFromRight(92));
+        playSlotBtn.setBounds(top.removeFromRight(88));
+        top.removeFromRight(6);
+        recSlotBtn.setBounds(top.removeFromRight(78));
         top.removeFromRight(8);
         lengthBox.setBounds(top.removeFromRight(130));
         top.removeFromRight(8);
@@ -556,6 +580,7 @@ private:
     juce::TextButton syncBtn { "SYNC" };
     juce::TextButton revBtn  { "REV" };
     juce::Slider gainSlider;
+    juce::TextButton recSlotBtn   { "REC SLOT" };
     juce::TextButton playSlotBtn  { "PLAY SLOT" };
     juce::TextButton clearSlotBtn { "CLEAR" };
 };
@@ -895,6 +920,12 @@ juce::Rectangle<int> SequencesView::getCellPlayBounds(int laneIdx, int slotIdx) 
     return { c.getX() + 4, c.getY() + 4, 20, 20 };
 }
 
+juce::Rectangle<int> SequencesView::getCellRecBounds(int laneIdx, int slotIdx) const
+{
+    const auto c = getCellBounds(laneIdx, slotIdx);
+    return { c.getRight() - 22, c.getBottom() - 21, 18, 17 };
+}
+
 juce::Colour SequencesView::laneAccentColour(int laneIdx, LaneType type) const
 {
     juce::ignoreUnused(laneIdx);
@@ -1060,6 +1091,8 @@ void SequencesView::paint(juce::Graphics& g)
             const bool isActive = (activeSlot == s);
             const bool isQueuedLaunch = (pendingSlot == s);
             const bool isQueuedStop = (isActive && pendingSlot == -1);
+            const bool isRecCell = (lane->recSeqSlot.load() == s);
+            const juce::Colour recRed(0xffc93b3b);
 
             if (hasSlot)
             {
@@ -1072,7 +1105,8 @@ void SequencesView::paint(juce::Graphics& g)
                 g.setColour(fill);
                 g.fillRoundedRectangle(cell.toFloat(), 4.0f);
 
-                const juce::Colour borderCol = (isQueuedLaunch || isQueuedStop) ? queuedColour
+                const juce::Colour borderCol = isRecCell ? recRed
+                                             : (isQueuedLaunch || isQueuedStop) ? queuedColour
                                              : isActive ? col
                                              : isSelected ? textColour
                                              : lineColour.brighter(0.18f);
@@ -1152,7 +1186,7 @@ void SequencesView::paint(juce::Graphics& g)
                 {
                     const double loopLen = juce::jmax(1.0, slot->lengthBeats);
                     const double prog = std::fmod(juce::jmax(0.0, posBeats), loopLen) / loopLen;
-                    g.setColour(isQueuedStop ? queuedColour : col);
+                    g.setColour(isRecCell ? recRed : (isQueuedStop ? queuedColour : col));
                     g.fillRect(static_cast<float>(cell.getX() + 2),
                                static_cast<float>(cell.getBottom() - 4),
                                static_cast<float>(cell.getWidth() - 4) * static_cast<float>(prog),
@@ -1161,10 +1195,22 @@ void SequencesView::paint(juce::Graphics& g)
             }
             else
             {
-                g.setColour(panel.withAlpha(0.65f));
+                g.setColour(isRecCell ? recRed.withAlpha(blinkOn ? 0.25f : 0.10f) : panel.withAlpha(0.65f));
                 g.fillRoundedRectangle(cell.toFloat(), 4.0f);
-                g.setColour(isSelected ? accent.withAlpha(0.75f) : lineColour.withAlpha(0.65f));
-                g.drawRoundedRectangle(cell.toFloat(), 4.0f, isSelected ? 1.5f : 1.0f);
+                g.setColour(isRecCell ? recRed : (isSelected ? accent.withAlpha(0.75f) : lineColour.withAlpha(0.65f)));
+                g.drawRoundedRectangle(cell.toFloat(), 4.0f, (isRecCell || isSelected) ? 1.5f : 1.0f);
+            }
+
+            // Compact quick-record button (R) on Audio / MIDI / VST cells
+            if (lane->type != LaneType::tracker)
+            {
+                const auto recR = getCellRecBounds(i, s);
+                g.setColour(isRecCell ? (blinkOn ? recRed : recRed.darker(0.35f))
+                                      : background.withAlpha(0.72f));
+                g.fillRoundedRectangle(recR.toFloat(), 3.0f);
+                g.setColour(isRecCell ? juce::Colours::white : recRed.brighter(0.2f));
+                g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+                g.drawText(isRecCell ? "R*" : "R", recR, juce::Justification::centred, false);
             }
         }
     }
@@ -1332,6 +1378,13 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
                     {
                         selectSlot(i, s);
                         showSlotContextMenu(i, s);
+                        return;
+                    }
+                    if (lane->type != LaneType::tracker && getCellRecBounds(i, s).contains(e.getPosition()))
+                    {
+                        engine.toggleSequenceRecord(i, s);
+                        selectSlot(i, s);
+                        repaint();
                         return;
                     }
                     if (getCellPlayBounds(i, s).contains(e.getPosition()) && lane->getSequenceSlot(s) != nullptr)

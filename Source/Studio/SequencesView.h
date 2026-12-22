@@ -58,6 +58,7 @@ private:
     juce::Rectangle<int> getLaneMuteBounds(int laneIdx) const;
     juce::Rectangle<int> getLaneSoloBounds(int laneIdx) const;
     juce::Rectangle<int> getCellPlayBounds(int laneIdx, int slotIdx) const;
+    juce::Rectangle<int> getCellRecBounds(int laneIdx, int slotIdx) const;
     juce::Colour laneAccentColour(int laneIdx, LaneType type) const;
     static const char* laneTypeLabel(LaneType type);
 

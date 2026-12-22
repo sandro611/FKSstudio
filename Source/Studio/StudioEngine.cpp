@@ -823,6 +823,222 @@ double StudioEngine::getSequenceSwitchBeat(int laneIndex) const
     return -1.0;
 }
 
+void StudioEngine::toggleSequenceRecord(int laneIndex, int slotIndex)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= numScenes.load())
+        return;
+
+    if (lane->recSeqSlot.load() == slotIndex)
+    {
+        stopSequenceRecord(laneIndex);
+        return;
+    }
+
+    // Stop any previous quick-record on this lane first.
+    if (lane->recSeqSlot.load() >= 0)
+        stopSequenceRecord(laneIndex);
+
+    // Ensure slot exists for MIDI/VST lanes.
+    if (lane->getSequenceSlot(slotIndex) == nullptr && (lane->type == LaneType::midi || lane->type == LaneType::vst))
+    {
+        pushUndoSnapshot();
+        SequenceSlot slot;
+        slot.name = "SEQ " + juce::String(slotIndex + 1);
+        slot.lengthBeats = 16.0;
+        slot.hasContent = true;
+        setSequenceSlot(laneIndex, slotIndex, std::move(slot));
+    }
+
+    const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
+    const int maxRecSamples = static_cast<int>(sr * 120.0);
+    {
+        const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
+        lane->recStartBeat = position.load();
+        lane->recAudioSamples = 0;
+        lane->recMidiEvents.clear();
+        if (lane->type == LaneType::audio && lane->audioInputChannel.load() >= 0)
+        {
+            lane->recAudioChannels = lane->audioInputStereo.load() ? 2 : 1;
+            lane->recAudioBuffer.setSize(lane->recAudioChannels, maxRecSamples, false, true, false);
+            lane->recAudioMaxSamples = lane->recAudioBuffer.getNumSamples();
+        }
+        else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+        {
+            lane->recMidiEvents.reserve(8192);
+        }
+    }
+
+    lane->recSeqSlot.store(slotIndex);
+    lane->recordActive.store(true);
+    lane->pendingSeqSlot.store(-2);
+    lane->seqSwitchBeat.store(-1.0);
+    lane->activeSeqSlot.store(slotIndex);
+
+    if (!playing.load())
+    {
+        if (!followingClock.load())
+            pendingMidiTransport.store(position.load() < 1.0e-6 ? 1 : 2);
+        playing.store(true);
+    }
+}
+
+void StudioEngine::stopSequenceRecord(int laneIndex)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+        return;
+
+    const int slotIdx = lane->recSeqSlot.exchange(-1);
+    if (slotIdx < 0)
+        return;
+    lane->recordActive.store(false);
+
+    const double stopBeat = position.load();
+    const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
+    auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                             .getChildFile("FKStrackerStudio")
+                             .getChildFile("Recordings");
+
+    if (lane->type == LaneType::audio)
+    {
+        juce::AudioBuffer<float> captured;
+        {
+            const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
+            const int nSamp = lane->recAudioSamples;
+            if (nSamp > 0 && lane->recAudioChannels > 0)
+            {
+                captured.setSize(lane->recAudioChannels, nSamp);
+                for (int c = 0; c < lane->recAudioChannels; ++c)
+                    captured.copyFrom(c, 0, lane->recAudioBuffer, c, 0, nSamp);
+            }
+            lane->recAudioSamples = 0;
+            lane->recAudioMaxSamples = 0;
+            lane->recAudioBuffer.setSize(0, 0);
+        }
+
+        if (captured.getNumSamples() > 0)
+        {
+            pushUndoSnapshot();
+            recordingsDir.createDirectory();
+            const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+            juce::File wavFile = recordingsDir.getChildFile(
+                "seq_lane" + juce::String(laneIndex + 1) + "_s" + juce::String(slotIdx + 1) + "_" + stamp + ".wav");
+            int suffix = 1;
+            while (wavFile.existsAsFile())
+            {
+                wavFile = recordingsDir.getChildFile(
+                    "seq_lane" + juce::String(laneIndex + 1) + "_s" + juce::String(slotIdx + 1)
+                    + "_" + stamp + "_" + juce::String(suffix++) + ".wav");
+            }
+            juce::WavAudioFormat wav;
+            if (auto outStream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream()))
+            {
+                if (auto writer = std::unique_ptr<juce::AudioFormatWriter>(
+                        wav.createWriterFor(outStream.get(), sr, static_cast<unsigned int>(captured.getNumChannels()), 24, {}, 0)))
+                {
+                    outStream.release();
+                    writer->writeFromAudioSampleBuffer(captured, 0, captured.getNumSamples());
+                    writer.reset();
+                    loadSequenceAudio(laneIndex, slotIdx, wavFile);
+                }
+            }
+        }
+    }
+    else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+    {
+        std::vector<Lane::RecordedMidiEvent> events;
+        {
+            const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
+            events.swap(lane->recMidiEvents);
+        }
+
+        if (!events.empty())
+        {
+            pushUndoSnapshot();
+            SequenceSlot slot;
+            if (auto existing = lane->getSequenceSlot(slotIdx))
+                slot = *existing;
+            else
+                slot.name = "SEQ " + juce::String(slotIdx + 1);
+            slot.hasContent = true;
+            const double loopLen = juce::jmax(1.0, slot.lengthBeats);
+
+            struct ActiveNote { double startRel; int vel; };
+            std::array<std::vector<ActiveNote>, 128> active;
+
+            for (const auto& ev : events)
+            {
+                const int noteNum = juce::jlimit(0, 127, ev.note);
+                const double relBeat = std::fmod(juce::jmax(0.0, ev.beat), loopLen);
+                if (ev.isNoteOn)
+                {
+                    active[static_cast<size_t>(noteNum)].push_back({ relBeat, juce::jlimit(1, 127, ev.velocity) });
+                }
+                else
+                {
+                    auto& stack = active[static_cast<size_t>(noteNum)];
+                    if (!stack.empty())
+                    {
+                        const auto on = stack.back();
+                        stack.pop_back();
+                        double dur = relBeat - on.startRel;
+                        if (dur < 0.0)
+                            dur += loopLen;
+                        MidiNote mn;
+                        mn.id = slot.nextNoteId++;
+                        mn.note = noteNum;
+                        mn.velocity = on.vel;
+                        mn.startBeat = on.startRel;
+                        mn.lengthBeats = juce::jlimit(0.0625, loopLen - on.startRel, juce::jmax(0.0625, dur));
+                        slot.midiNotes.push_back(mn);
+                    }
+                }
+            }
+
+            const double endRel = std::fmod(juce::jmax(0.0, stopBeat), loopLen);
+            for (int noteNum = 0; noteNum < 128; ++noteNum)
+            {
+                for (const auto& on : active[static_cast<size_t>(noteNum)])
+                {
+                    double dur = endRel - on.startRel;
+                    if (dur < 0.0)
+                        dur += loopLen;
+                    MidiNote mn;
+                    mn.id = slot.nextNoteId++;
+                    mn.note = noteNum;
+                    mn.velocity = on.vel;
+                    mn.startBeat = on.startRel;
+                    mn.lengthBeats = juce::jlimit(0.0625, loopLen - on.startRel, juce::jmax(0.0625, dur));
+                    slot.midiNotes.push_back(mn);
+                }
+            }
+
+            setSequenceSlot(laneIndex, slotIdx, std::move(slot));
+        }
+    }
+
+    dirty.store(true);
+    if (onLanesChanged)
+        onLanesChanged();
+}
+
+bool StudioEngine::isSequenceRecording(int laneIndex, int slotIndex) const
+{
+    if (auto* lane = getLane(laneIndex))
+        return lane->recSeqSlot.load() == slotIndex;
+    return false;
+}
+
+bool StudioEngine::isAnySequenceRecording() const
+{
+    const int count = getNumLanes();
+    for (int i = 0; i < count; ++i)
+        if (auto* lane = getLane(i); lane != nullptr && lane->recSeqSlot.load() >= 0)
+            return true;
+    return false;
+}
+
 void StudioEngine::removeLane(int index)
 {
     if (!restoringUndo) pushUndoSnapshot();
@@ -1053,6 +1269,10 @@ void StudioEngine::stop()
         recordArmed.store(false);
         finalizeRecording(stopBeat);
     }
+    const int nLanes = getNumLanes();
+    for (int i = 0; i < nLanes; ++i)
+        if (auto* lane = getLane(i); lane != nullptr && lane->recSeqSlot.load() >= 0)
+            stopSequenceRecord(i);
 }
 
 void StudioEngine::finalizeRecording(double stopBeat)

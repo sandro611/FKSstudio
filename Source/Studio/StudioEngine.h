@@ -256,6 +256,7 @@ public:
     std::atomic<int> activeSeqSlot { -1 };  // -1 = follow arranger timeline, 0..maxSequenceSlots-1 = looping slot
     std::atomic<int> pendingSeqSlot { -2 }; // -2 = none pending, -1 = queued stop, >= 0 = queued launch
     std::atomic<double> seqSwitchBeat { -1.0 };
+    std::atomic<int> recSeqSlot { -1 }; // >= 0 when quick-recording directly into a SEQ slot
     std::shared_ptr<const SequenceSlot> getSequenceSlot(int slotIndex) const;
     void setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> slot);
     void clearSequenceSlot(int slotIndex);
@@ -302,6 +303,10 @@ public:
     int getActiveSequenceSlot(int laneIndex) const;
     int getPendingSequenceSlot(int laneIndex) const;
     double getSequenceSwitchBeat(int laneIndex) const;
+    void toggleSequenceRecord(int laneIndex, int slotIndex);
+    void stopSequenceRecord(int laneIndex);
+    bool isSequenceRecording(int laneIndex, int slotIndex) const;
+    bool isAnySequenceRecording() const;
 
     //  ---- Per-lane External MIDI I/O & Audio Interface Input --------------------------------
     void setLaneMidiInput(int laneIndex, const juce::String& deviceIdentifier);

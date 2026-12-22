@@ -203,19 +203,44 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
         g.fillRect(gridRight, 0, getWidth() - gridRight, getHeight());
     }
 
-    // Playhead column band matching TrackerGrid active line highlight.
-    if (hasClip && owner.engine.isPlaying())
+    // Playhead column band (works in both Arranger and SEQ Piano Roll, playing or paused).
+    if (hasClip)
     {
         const double pos = owner.engine.getPositionBeats();
-        if (pos >= static_cast<double>(clip.startBeat) && pos < static_cast<double>(clip.endBeat()))
+        const bool isPlay = owner.engine.isPlaying();
+        bool showHead = false;
+        double rel = 0.0;
+        if (owner.targetSeqSlot >= 0)
         {
-            const double rel = pos - static_cast<double>(clip.startBeat);
+            const double loopLen = juce::jmax(1.0, static_cast<double>(clip.lengthBeats));
+            auto* lane = owner.engine.getLane(owner.targetLane);
+            const bool slotActive = (lane != nullptr && (lane->activeSeqSlot.load() == owner.targetSeqSlot
+                                                         || lane->recSeqSlot.load() == owner.targetSeqSlot));
+            if (slotActive || !isPlay)
+            {
+                rel = std::fmod(juce::jmax(0.0, pos), loopLen);
+                showHead = true;
+            }
+        }
+        else if (pos >= static_cast<double>(clip.startBeat) && pos < static_cast<double>(clip.endBeat()))
+        {
+            rel = pos - static_cast<double>(clip.startBeat);
+            showHead = true;
+        }
+        if (showHead)
+        {
             const int px = xForBeat(rel);
             const int bandW = juce::jmax(10, static_cast<int>(step * pixelsPerBeat));
-            g.setColour(owner.accentColour.withAlpha(0.13f));
+            g.setColour(owner.accentColour.withAlpha(isPlay ? 0.16f : 0.08f));
             g.fillRect(px, 0, bandW, getHeight());
-            g.setColour(owner.accentColour);
-            g.drawVerticalLine(px, 0.0f, static_cast<float>(getHeight()));
+            g.setColour(isPlay ? owner.accentColour : owner.accentColour.withAlpha(0.65f));
+            g.fillRect(px - 1, 0, 2, getHeight());
+            // Top triangle flag for clear visibility
+            juce::Path tri;
+            tri.addTriangle(static_cast<float>(px - 5), 0.0f,
+                            static_cast<float>(px + 5), 0.0f,
+                            static_cast<float>(px), 7.0f);
+            g.fillPath(tri);
         }
     }
 
@@ -1623,7 +1648,7 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
 
 void PianoRollView::timerCallback()
 {
-    if (isVisible() && engine.isPlaying())
+    if (isVisible())
     {
         grid.repaint();
         velocityLane.repaint();
@@ -1774,6 +1799,36 @@ void PianoRollView::VelocityLane::paint(juce::Graphics& g)
             g.fillRoundedRectangle(x, topY, barW, barH, 1.5f);
             g.setColour(col);
             g.fillRect(x - 1.0f, topY, barW + 2.0f, 2.5f);
+        }
+
+        // Playhead line in VelocityLane synced with Piano Roll grid.
+        const double pos = owner.engine.getPositionBeats();
+        const bool isPlay = owner.engine.isPlaying();
+        bool showHead = false;
+        double rel = 0.0;
+        if (owner.targetSeqSlot >= 0)
+        {
+            const double loopLen = juce::jmax(1.0, static_cast<double>(clip.lengthBeats));
+            auto* lane = owner.engine.getLane(owner.targetLane);
+            const bool slotActive = (lane != nullptr && (lane->activeSeqSlot.load() == owner.targetSeqSlot
+                                                         || lane->recSeqSlot.load() == owner.targetSeqSlot));
+            if (slotActive || !isPlay)
+            {
+                rel = std::fmod(juce::jmax(0.0, pos), loopLen);
+                showHead = true;
+            }
+        }
+        else if (pos >= static_cast<double>(clip.startBeat) && pos < static_cast<double>(clip.endBeat()))
+        {
+            rel = pos - static_cast<double>(clip.startBeat);
+            showHead = true;
+        }
+        if (showHead)
+        {
+            const float px = static_cast<float>(Grid::keyWidth) + static_cast<float>(rel) * Grid::pixelsPerBeat
+                             - static_cast<float>(scrollX);
+            g.setColour(isPlay ? owner.accentColour : owner.accentColour.withAlpha(0.65f));
+            g.fillRect(px - 1.0f, 0.0f, 2.0f, static_cast<float>(h));
         }
 
         g.restoreState();
