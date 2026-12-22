@@ -75,6 +75,10 @@ inline std::array<juce::Colour, 8> trackColours = baseTrackColours;
 
 inline int currentColourTheme = baseColourTheme;
 inline bool lightMode = false;
+inline float bgBrightnessDark  = 0.0f;   // -0.5 .. +0.5 (0 = default dark background)
+inline float bgBrightnessLight = 0.0f;   // -0.5 .. +0.5 (0 = default light gray background)
+
+inline float getCurrentBgBrightness() { return lightMode ? bgBrightnessLight : bgBrightnessDark; }
 
 //  Track (and lane) colours repeat after the eighth.
 inline juce::Colour trackColour(int index)
@@ -121,6 +125,14 @@ inline juce::Colour retint(juce::Colour base, int theme)
     return juce::Colour::fromHSV(h, s, b, base.getFloatAlpha());
 }
 
+inline juce::Colour shiftBrightness(juce::Colour c, float delta, float minB, float maxB)
+{
+    float h = 0.0f, s = 0.0f, b = 0.0f;
+    c.getHSB(h, s, b);
+    b = juce::jlimit(minB, maxB, b + delta);
+    return juce::Colour::fromHSV(h, s, b, c.getFloatAlpha());
+}
+
 inline void applyColourTheme(int theme)
 {
     currentColourTheme = juce::jlimit(0, static_cast<int>(colourThemes.size()) - 1, theme);
@@ -131,6 +143,25 @@ inline void applyColourTheme(int theme)
     lineColour    = retint(lightMode ? lightBaseLineColour  : baseLineColour,  currentColourTheme);
     textColour    = retint(lightMode ? lightBaseTextColour  : baseTextColour,  currentColourTheme);
     dimText       = retint(lightMode ? lightBaseDimText     : baseDimText,     currentColourTheme);
+
+    const float brDelta = getCurrentBgBrightness() * 0.24f;
+    if (std::abs(brDelta) > 0.0001f)
+    {
+        if (lightMode)
+        {
+            background  = shiftBrightness(background,  brDelta, 0.58f, 0.96f);
+            panel       = shiftBrightness(panel,       brDelta, 0.62f, 0.98f);
+            panelRaised = shiftBrightness(panelRaised, brDelta, 0.66f, 0.99f);
+            lineColour  = shiftBrightness(lineColour,  brDelta, 0.45f, 0.88f);
+        }
+        else
+        {
+            background  = shiftBrightness(background,  brDelta, 0.01f, 0.28f);
+            panel       = shiftBrightness(panel,       brDelta, 0.03f, 0.32f);
+            panelRaised = shiftBrightness(panelRaised, brDelta, 0.06f, 0.37f);
+            lineColour  = shiftBrightness(lineColour,  brDelta, 0.10f, 0.42f);
+        }
+    }
     accent        = retint(baseAccent, currentColourTheme);
     if (lightMode)
     {
@@ -154,6 +185,16 @@ inline void setLightMode(bool enabled)
     applyColourTheme(currentColourTheme);
 }
 
+inline void setCurrentBgBrightness(float value)
+{
+    const float clamped = juce::jlimit(-0.5f, 0.5f, value);
+    if (lightMode)
+        bgBrightnessLight = clamped;
+    else
+        bgBrightnessDark = clamped;
+    applyColourTheme(currentColourTheme);
+}
+
 //  The chosen theme is a user preference, kept beside the library folder setting
 //  rather than in the project.
 inline juce::File colourThemeFile()
@@ -174,7 +215,15 @@ inline void loadSavedColourTheme()
 {
     const auto modeFile = colourModeFile();
     if (modeFile.existsAsFile())
-        lightMode = modeFile.loadFileAsString().trim().equalsIgnoreCase("light");
+    {
+        const auto parts = juce::StringArray::fromTokens(modeFile.loadFileAsString().trim(), "|", "");
+        if (parts.size() >= 1)
+            lightMode = parts[0].trim().equalsIgnoreCase("light");
+        if (parts.size() >= 2)
+            bgBrightnessDark = juce::jlimit(-0.5f, 0.5f, parts[1].getFloatValue());
+        if (parts.size() >= 3)
+            bgBrightnessLight = juce::jlimit(-0.5f, 0.5f, parts[2].getFloatValue());
+    }
 
     const auto file = colourThemeFile();
     if (file.existsAsFile())
@@ -193,7 +242,10 @@ inline void saveColourTheme()
     const auto file = colourThemeFile();
     file.getParentDirectory().createDirectory();
     file.replaceWithText(colourThemes[static_cast<size_t>(currentColourTheme)].name);
-    colourModeFile().replaceWithText(lightMode ? "light" : "dark");
+    const juce::String modeStr = juce::String(lightMode ? "light" : "dark")
+                                 + "|" + juce::String(bgBrightnessDark, 3)
+                                 + "|" + juce::String(bgBrightnessLight, 3);
+    colourModeFile().replaceWithText(modeStr);
 }
 
 inline juce::String hexByte(int value)
