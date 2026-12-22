@@ -452,6 +452,8 @@ private:
             "                              Piano Roll (velocity, expression, random generator).\n"
             "\n"
             "ARRANGER & MIXER\n"
+            "  Up to 99 Lanes              Tracker, Audio, MIDI, and VST lanes (scroll vertically\n"
+            "                              with mouse wheel or the right-hand scrollbar).\n"
             "  Double-click empty space    Left double-click on empty space in Tracker, MIDI, or\n"
             "                              VST lanes adds a new clip (4 bars, clamped to space).\n"
             "  Double-click clip           MIDI/VST opens the Piano Roll; Audio opens Audio Clip\n"
@@ -545,9 +547,13 @@ private:
             "  SMO (Solo Memo)             Save/recall per-clip solo state.\n"
             "  MMO (Mute Memo)             Save/recall per-clip mute state.\n"
             "\n"
-            "THEMES\n"
+            "THEMES, LIGHT/DARK MODE & BRIGHTNESS\n"
             "  8 colour themes apply across all pages, Mixer, SEQ, Piano Roll, and Audio panel:\n"
-            "  including White (#F1F2ED), Pink (#FCBAFF), and Gum (#FFBFBF).\n"
+            "  Yellow, Blue, Red, Green, Orange, White (#F1F2ED), Pink (#FCBAFF), Gum (#FFBFBF).\n"
+            "  Sun/Moon button             Toggle Dark mode and Light mode (light gray with the\n"
+            "                              active theme's undertone).\n"
+            "  BG Brightness slider        Adjust background brightness (-50% to +50%) independently\n"
+            "                              for Dark and Light modes. Double-click to reset.\n"
             "\n"
             "BAKE PAGE (OFFLINE EXPORT)\n"
             "  Formats                     WAV 16/24/32-bit float, AIFF 16/24-bit, FLAC 16/24-bit,\n"
@@ -789,19 +795,7 @@ public:
         themeBox.onChange = [this]
         {
             applyColourTheme(themeBox.getSelectedId() - 1);
-            saveColourTheme();
-            if (trackerEditor != nullptr)
-                trackerEditor->remapColours();
-            mixer.refreshTheme();
-            pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            applyTopBarColours();
-            arranger.repaint();
-            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
-                top->setBackgroundColour(background);
-            repaint();
+            refreshAllThemeColours();
         };
 
         modeBtn.setToggleState(lightMode, juce::dontSendNotification);
@@ -810,19 +804,7 @@ public:
         {
             setLightMode(modeBtn.getToggleState());
             bgSlider.setValue(juce::roundToInt(getCurrentBgBrightness() * 100.0f), juce::dontSendNotification);
-            saveColourTheme();
-            if (trackerEditor != nullptr)
-                trackerEditor->remapColours();
-            mixer.refreshTheme();
-            arranger.repaint();
-            pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            applyTopBarColours();
-            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
-                top->setBackgroundColour(background);
-            repaint();
+            refreshAllThemeColours();
         };
 
         bgSlider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -834,19 +816,7 @@ public:
         bgSlider.onValueChange = [this]
         {
             setCurrentBgBrightness(static_cast<float>(bgSlider.getValue()) / 100.0f);
-            saveColourTheme();
-            if (trackerEditor != nullptr)
-                trackerEditor->remapColours();
-            mixer.refreshTheme();
-            arranger.repaint();
-            pianoRoll.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-            applyTopBarColours();
-            if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
-                top->setBackgroundColour(background);
-            repaint();
+            refreshAllThemeColours();
         };
 
         scaleBox.addItem("AUTO", 1);
@@ -1382,6 +1352,19 @@ private:
         }
         juce::Desktop::getInstance().setGlobalScaleFactor(s);
         resized();
+        repaint();
+    }
+
+    void refreshAllThemeColours()
+    {
+        saveColourTheme();
+        if (trackerEditor != nullptr)
+            trackerEditor->remapColours();
+        mixer.refreshTheme();
+        arranger.repaint();
+        applyTopBarColours();
+        if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+            top->setBackgroundColour(background);
         repaint();
     }
 

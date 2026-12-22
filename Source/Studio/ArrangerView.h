@@ -128,7 +128,7 @@ private:
 
     StudioEngine& engine;
     std::vector<std::unique_ptr<Header>> headers;
-    juce::TextButton addButton { "+  ADD LANE" };
+    // addButton moved to ArrangerView::pinnedAddButton so it never scrolls off-screen.
     std::unique_ptr<juce::FileChooser> audioChooser;
 };
 
@@ -151,6 +151,16 @@ private:
     StudioEngine& engine;
     LaneHeaders headers;
     TimelineCanvas canvas;
-    juce::Viewport viewport;
+    juce::TextButton pinnedAddButton { "+ ADD LANE" };
+    struct SyncedViewport final : public juce::Viewport
+    {
+        std::function<void()> onScrolled;
+        void visibleAreaChanged(const juce::Rectangle<int>&) override
+        {
+            if (onScrolled)
+                onScrolled();
+        }
+    };
+    SyncedViewport viewport;
 };
 }

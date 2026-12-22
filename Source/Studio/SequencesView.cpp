@@ -1494,16 +1494,19 @@ void SequencesView::openAudioChooser(int laneIdx, int slotIdx)
         "Load Audio Sample for Sequence Slot",
         juce::File(),
         "*.wav;*.aiff;*.aif;*.flac;*.ogg;*.mp3");
-    const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-    fileChooser->launchAsync(flags, [this, laneIdx, slotIdx](const juce::FileChooser& fc)
+    const auto chooserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+    juce::Component::SafePointer<SequencesView> safe(this);
+    fileChooser->launchAsync(chooserFlags, [safe, laneIdx, slotIdx](const juce::FileChooser& fc)
     {
+        if (safe == nullptr)
+            return;
         const auto f = fc.getResult();
         if (f.existsAsFile())
         {
-            engine.pushUndoSnapshot();
-            engine.loadSequenceAudio(laneIdx, slotIdx, f);
-            selectSlot(laneIdx, slotIdx);
-            repaint();
+            safe->engine.pushUndoSnapshot();
+            safe->engine.loadSequenceAudio(laneIdx, slotIdx, f);
+            safe->selectSlot(laneIdx, slotIdx);
+            safe->repaint();
         }
     });
 }

@@ -37,7 +37,7 @@ TimelineCanvas::TimelineCanvas(StudioEngine& engineToUse) : engine(engineToUse)
 void TimelineCanvas::refreshSize()
 {
     const auto lanes = juce::jmax(1, engine.getNumLanes());
-    setSize(juce::roundToInt(timelineBeats * pixelsPerBeat), rulerHeight + lanes * laneHeight);
+    setSize(juce::roundToInt(timelineBeats * pixelsPerBeat), rulerHeight + lanes * laneHeight + 48);
     repaint();
 }
 
@@ -1215,8 +1215,6 @@ void TimelineCanvas::mouseWheelMove(const juce::MouseEvent& event, const juce::M
     const int maxY = juce::jmax(0, getHeight() - viewport->getViewHeight());
     const int newY = juce::jlimit(0, maxY, viewport->getViewPositionY() - juce::roundToInt(delta * 180.0f));
     viewport->setViewPosition(viewport->getViewPositionX(), newY);
-    if (auto* arranger = findParentComponentOfClass<ArrangerView>())
-        arranger->resized();
 }
 
 bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
@@ -1241,36 +1239,12 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
 
 LaneHeaders::LaneHeaders(StudioEngine& engineToUse) : engine(engineToUse)
 {
-    addButton.setColour(juce::TextButton::buttonColourId, panelRaised);
-    addButton.setColour(juce::TextButton::textColourOffId, textColour);
-    addButton.setTooltip("Add a tracker lane: a full FKStracker with 8 tracks and 16 clips (up to 8 lanes)");
-    addButton.onClick = [this]
-    {
-        juce::PopupMenu menu;
-        menu.addItem(1, "Tracker Lane (8 tracks, 16 clips)");
-        menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
-        menu.addItem(3, "MIDI Lane (Piano Roll + MIDI routing)");
-        menu.addItem(4, "VST Lane (VST3 instrument + Piano Roll)");
-        juce::Component::SafePointer<LaneHeaders> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addButton),
-                           [safe](int result)
-        {
-            if (safe == nullptr || result == 0)
-                return;
-            if (result == 1) safe->engine.addLane(LaneType::tracker);
-            else if (result == 2) safe->engine.addLane(LaneType::audio);
-            else if (result == 3) safe->engine.addLane(LaneType::midi);
-            else if (result == 4) safe->engine.addLane(LaneType::vst);
-        });
-    };
-    addAndMakeVisible(addButton);
 }
 
 void LaneHeaders::rebuild()
 {
     headers.clear();
     removeAllChildren();
-    addAndMakeVisible(addButton);
 
     for (int i = 0; i < engine.getNumLanes(); ++i)
     {
@@ -1547,7 +1521,7 @@ void LaneHeaders::paint(juce::Graphics& g)
 
     g.setColour(dimText);
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawText("LANES", 10, 0, getWidth() - 20, TimelineCanvas::rulerHeight - 4, juce::Justification::centredLeft, false);
+    // Pinned + ADD LANE button sits in the top-left ruler corner.
 
     for (size_t i = 0; i < headers.size(); ++i)
     {
@@ -1593,9 +1567,7 @@ void LaneHeaders::resized()
         }
     }
 
-    const auto addY = TimelineCanvas::rulerHeight + static_cast<int>(headers.size()) * TimelineCanvas::laneHeight + 10;
-    addButton.setBounds(10, addY, getWidth() - 20, 28);
-    addButton.setVisible(static_cast<int>(headers.size()) < maxLanes);
+
 }
 
 //  ---- Both -------------------------------------------------------------------------------------
@@ -1605,9 +1577,37 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
 {
     addAndMakeVisible(headers);
 
+    pinnedAddButton.setTooltip("Add a new Tracker, Audio, MIDI, or VST lane (up to 99 lanes)");
+    pinnedAddButton.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Tracker Lane (8 tracks, 16 clips)");
+        menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
+        menu.addItem(3, "MIDI Lane (Piano Roll + MIDI routing)");
+        menu.addItem(4, "VST Lane (VST3 instrument + Piano Roll)");
+        juce::Component::SafePointer<ArrangerView> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(pinnedAddButton),
+                           [safe](int result)
+        {
+            if (safe == nullptr || result == 0)
+                return;
+            if (result == 1) safe->engine.addLane(LaneType::tracker);
+            else if (result == 2) safe->engine.addLane(LaneType::audio);
+            else if (result == 3) safe->engine.addLane(LaneType::midi);
+            else if (result == 4) safe->engine.addLane(LaneType::vst);
+        });
+    };
+    addAndMakeVisible(pinnedAddButton);
+
     viewport.setViewedComponent(&canvas, false);
     viewport.setScrollBarsShown(true, true);
     viewport.setSingleStepSizes(48, 48);
+    viewport.onScrolled = [this]
+    {
+        constexpr int headerWidth = 214;
+        const int viewY = viewport.getViewPositionY();
+        headers.setBounds(0, -viewY, headerWidth, juce::jmax(getHeight(), canvas.getHeight()) + viewY);
+    };
     addAndMakeVisible(viewport);
 
     canvas.onOpenClip = [this](int lane, int pattern, int iter) { if (onOpenClip) onOpenClip(lane, pattern, iter); };
@@ -1624,6 +1624,7 @@ void ArrangerView::lanesChanged()
 {
     headers.rebuild();
     canvas.refreshSize();
+    pinnedAddButton.setEnabled(engine.getNumLanes() < maxLanes);
     resized();
 }
 
@@ -1637,6 +1638,10 @@ void ArrangerView::resized()
     constexpr int headerWidth = 214;
     const int viewY = viewport.getViewPositionY();
     headers.setBounds(0, -viewY, headerWidth, juce::jmax(getHeight(), canvas.getHeight()) + viewY);
+    pinnedAddButton.setColour(juce::TextButton::buttonColourId, panelRaised);
+    pinnedAddButton.setColour(juce::TextButton::textColourOffId, textColour);
+    pinnedAddButton.setBounds(8, 3, headerWidth - 16, TimelineCanvas::rulerHeight - 6);
+    pinnedAddButton.toFront(false);
     viewport.setBounds(headerWidth, 0, getWidth() - headerWidth, getHeight());
     headers.resized();
 }
