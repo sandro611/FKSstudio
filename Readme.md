@@ -133,7 +133,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 
 ### Navigation, transport & recording
 
-- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (`juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
+- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (2-second pause, `juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
 - **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 - **Arm-first recording (`REC` then `PLAY`)**:
   - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
@@ -158,14 +158,14 @@ Click **+ ADD LANE** on the Arrange page to add up to **99 total lanes** (left d
 
 ### Live Sequences (`SEQ`)
 
-Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a Bitwig-style horizontal clip launcher grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
+Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizontal sequence launcher grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
 
 - **Dynamic scenes (8–99)**: Starts with 8 scenes and lets you add or remove scenes up to **99 scenes** using **`+ SCENE`** / **`- SCENE`** or right-clicking any scene header. Lane headers stay pinned on the left while scene columns scroll smoothly horizontally via scrollbar or mouse wheel.
-- **Per-lane clip cells**: Launch individual clips (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
+- **Per-lane sequence cells**: Launch individual sequences (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
 - **Quantized start / stop (`QUANT`)**: Choose `OFF`, `1 Beat`, `1/2 Bar`, `1 Bar`, `2 Bars`, or `4 Bars` (default `1 Bar`). While playing, launches and stops queue cleanly to the next beat/bar boundary with blinking amber **`Q>`** / **`Q[]`** indicators.
 - **Quick record (`R`) & embedded Piano Roll**: Every Audio, MIDI, and VST cell has a red **`R`** button (plus **`REC SLOT`** in the inline editor) to record directly into that slot (24-bit WAV for audio, loop-wrapped MIDI notes). Selecting a MIDI/VST slot opens the full **Piano Roll** with velocity, expression, and random generator.
 - **Undo / Redo & keyboard shortcuts**: Dedicated **`UNDO`** / **`REDO`** buttons on the `SEQ` toolbar (plus `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), and **`Delete` / `Backspace`** clears the selected sequence slot.
-- **Project persistence**: Scenes, clip contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
+- **Project persistence**: Scenes, sequence contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
 
 ### Loop selection markers
 
