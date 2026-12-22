@@ -1010,6 +1010,7 @@ private:
         if (!engine.undo())
             return false;
         arranger.repaint();
+        sequencesView.lanesChanged();
         pianoRoll.repaint();
         audioClipPanel.repaint();
         return true;
@@ -1020,6 +1021,7 @@ private:
         if (!engine.redo())
             return false;
         arranger.repaint();
+        sequencesView.lanesChanged();
         pianoRoll.repaint();
         audioClipPanel.repaint();
         return true;

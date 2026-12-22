@@ -11,7 +11,9 @@ namespace studio
 //  Bitwig-style horizontal live sequence / clip launcher grid.
 //  Every row maps directly to a lane in StudioEngine and shares its instrument, FX rack,
 //  mono mode, gain, pan, mute, solo, and peak meters.
-class SequencesView final : public juce::Component, private juce::Timer
+class SequencesView final : public juce::Component,
+                            private juce::Timer,
+                            private juce::ScrollBar::Listener
 {
 public:
     explicit SequencesView(StudioEngine& engine);
@@ -25,16 +27,27 @@ public:
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
 private:
     class InlineEditor;
 
     void timerCallback() override;
+    void scrollBarMoved(juce::ScrollBar* scrollBarThatHasMoved, double newRangeStart) override;
+    void updateScrollBar();
     void openAudioChooser(int laneIdx, int slotIdx);
     void showSlotContextMenu(int laneIdx, int slotIdx);
+    void showSceneContextMenu(int slotIdx);
     void selectSlot(int laneIdx, int slotIdx);
     void createDefaultSlot(int laneIdx, int slotIdx);
+    void clearSelectedSlot();
+    void performUndo();
+    void performRedo();
+    int getSceneColumnWidth() const;
+
     juce::Rectangle<int> getGridBounds() const;
+    juce::Rectangle<int> getClipAreaBounds() const;
     juce::Rectangle<int> getCellBounds(int laneIdx, int slotIdx) const;
     juce::Rectangle<int> getSceneHeaderBounds(int slotIdx) const;
     juce::Rectangle<int> getLaneHeaderBounds(int laneIdx) const;
@@ -49,10 +62,19 @@ private:
     int selectedLane = 0;
     int selectedSlot = 0;
     bool hasSelection = false;
+    int scrollX = 0;
+    int blinkPhase = 0;
     std::array<float, maxLanes> laneMeters {};
 
-    juce::TextButton stopAllBtn { "STOP ALL" };
+    juce::TextButton addSceneBtn    { "+ SCENE" };
+    juce::TextButton removeSceneBtn { "- SCENE" };
+    juce::TextButton seqUndoBtn     { "UNDO" };
+    juce::TextButton seqRedoBtn     { "REDO" };
+    juce::Label quantLabel;
+    juce::ComboBox quantBox;
+    juce::TextButton stopAllBtn     { "STOP ALL" };
     juce::Label hintLabel;
+    juce::ScrollBar hScrollBar      { false };
     std::unique_ptr<InlineEditor> editorPanel;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
@@ -68,7 +90,9 @@ private:
     static constexpr int sceneHeaderHeight = 34;
     static constexpr int laneHeaderWidth = 216;
     static constexpr int rowHeight = 62;
+    static constexpr int hScrollHeight = 14;
     static constexpr int editorHeight = 206;
     static constexpr int gridPad = 10;
+    static constexpr int minCellWidth = 112;
 };
 } // namespace studio

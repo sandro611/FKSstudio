@@ -19,7 +19,8 @@ constexpr int maxLanes = 8;                 // 8 lanes x 8 tracks = 64 tracks
 constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
-constexpr int numSequenceSlots = 8;
+constexpr int defaultSequenceScenes = 8;
+constexpr int maxSequenceSlots = 99;
 
 
 enum class BakeFormat
@@ -250,7 +251,9 @@ public:
     void setClips(ClipList list);
 
     // Live sequence slots (connected to this lane's instrument, FX rack, mono, gain, pan, mute/solo).
-    std::atomic<int> activeSeqSlot { -1 }; // -1 = follow arranger timeline, 0..numSequenceSlots-1 = looping slot
+    std::atomic<int> activeSeqSlot { -1 };  // -1 = follow arranger timeline, 0..maxSequenceSlots-1 = looping slot
+    std::atomic<int> pendingSeqSlot { -2 }; // -2 = none pending, -1 = queued stop, >= 0 = queued launch
+    std::atomic<double> seqSwitchBeat { -1.0 };
     std::shared_ptr<const SequenceSlot> getSequenceSlot(int slotIndex) const;
     void setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> slot);
     void clearSequenceSlot(int slotIndex);
@@ -259,7 +262,7 @@ private:
     mutable juce::SpinLock lock;
     std::shared_ptr<const ClipList> clips;
     mutable juce::SpinLock seqLock;
-    std::array<std::shared_ptr<const SequenceSlot>, numSequenceSlots> seqSlots;
+    std::array<std::shared_ptr<const SequenceSlot>, maxSequenceSlots> seqSlots;
 };
 
 class StudioEngine final : public juce::AudioIODeviceCallback,
@@ -281,6 +284,11 @@ public:
     void removeLane(int index);
 
     //  ---- Live Sequences (Bitwig-style horizontal clip grid) --------------------------------
+    int getNumScenes() const { return numScenes.load(); }
+    void addScene();
+    void removeScene(int slotIndex);
+    void setSequenceQuantizeBeats(double beats);
+    double getSequenceQuantizeBeats() const { return seqQuantizeBeats.load(); }
     std::shared_ptr<const SequenceSlot> getSequenceSlot(int laneIndex, int slotIndex) const;
     void setSequenceSlot(int laneIndex, int slotIndex, SequenceSlot slot);
     void clearSequenceSlot(int laneIndex, int slotIndex);
@@ -290,6 +298,8 @@ public:
     void triggerScene(int slotIndex);
     void stopAllSequences();
     int getActiveSequenceSlot(int laneIndex) const;
+    int getPendingSequenceSlot(int laneIndex) const;
+    double getSequenceSwitchBeat(int laneIndex) const;
 
     //  ---- Per-lane External MIDI I/O & Audio Interface Input --------------------------------
     void setLaneMidiInput(int laneIndex, const juce::String& deviceIdentifier);
@@ -417,6 +427,8 @@ private:
     std::vector<std::unique_ptr<Lane>> lanes;
 
     std::atomic<bool> playing { false };
+    std::atomic<int> numScenes { defaultSequenceScenes };
+    std::atomic<double> seqQuantizeBeats { 4.0 };
     std::atomic<bool> loopEnabled { false };
     std::atomic<double> loopStartBeat { 0.0 };
     std::atomic<double> loopEndBeat { 16.0 };
@@ -455,11 +467,13 @@ private:
         float pan = 0.0f;
         int nextClipId = 1;
         ClipList clips;
+        std::array<std::shared_ptr<const SequenceSlot>, maxSequenceSlots> seqSlots;
     };
     struct UndoSnapshot
     {
         double tempo = 120.0;
         float masterGain = 1.0f;
+        int numScenes = defaultSequenceScenes;
         std::vector<LaneSnapshot> lanes;
     };
     static constexpr size_t maxUndoSteps = 40;

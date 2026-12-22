@@ -23,6 +23,30 @@ juce::String formatBars(double beats)
     const int bars = juce::jmax(1, static_cast<int>(std::round(beats / static_cast<double>(beatsPerBar))));
     return juce::String(bars) + "B";
 }
+
+int quantBoxIdForBeats(double beats)
+{
+    if (beats <= 0.0) return 1;
+    if (beats < 1.5)  return 2; // 1 Beat
+    if (beats < 3.0)  return 3; // 1/2 Bar
+    if (beats < 6.0)  return 4; // 1 Bar
+    if (beats < 12.0) return 5; // 2 Bars
+    return 6;                   // 4 Bars
+}
+
+double beatsForQuantBoxId(int id)
+{
+    switch (id)
+    {
+        case 1: return 0.0;
+        case 2: return 1.0;
+        case 3: return 2.0;
+        case 4: return 4.0;
+        case 5: return 8.0;
+        case 6: return 16.0;
+        default: return 4.0;
+    }
+}
 } // namespace
 
 //  ---- Inline bottom editor for the currently selected sequence slot ----------------------------
@@ -82,20 +106,14 @@ public:
             if (owner.hasSelection)
             {
                 owner.engine.triggerSequence(owner.selectedLane, owner.selectedSlot);
+                refreshFromSelection();
                 owner.repaint();
             }
         };
         addAndMakeVisible(playSlotBtn);
 
-        clearSlotBtn.onClick = [this]
-        {
-            if (owner.hasSelection)
-            {
-                owner.engine.clearSequenceSlot(owner.selectedLane, owner.selectedSlot);
-                refreshFromSelection();
-                owner.repaint();
-            }
-        };
+        clearSlotBtn.setTooltip("Clear the selected sequence slot (Delete / Backspace)");
+        clearSlotBtn.onClick = [this] { owner.clearSelectedSlot(); };
         addAndMakeVisible(clearSlotBtn);
     }
 
@@ -124,9 +142,10 @@ public:
 
         const auto slot = lane->getSequenceSlot(owner.selectedSlot);
         const bool isActive = (lane->activeSeqSlot.load() == owner.selectedSlot);
+        const int pending = lane->pendingSeqSlot.load();
         const bool hasSlot = (slot != nullptr && slot->hasContent);
 
-        juce::String title = lane->name + "  /  SLOT " + juce::String(owner.selectedSlot + 1);
+        juce::String title = lane->name + "  /  SCENE " + juce::String(owner.selectedSlot + 1);
         if (hasSlot)
             title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Clip"));
         else
@@ -134,7 +153,13 @@ public:
         titleLabel.setText(title, juce::dontSendNotification);
 
         playSlotBtn.setEnabled(hasSlot);
-        playSlotBtn.setButtonText(isActive ? "STOP SLOT" : "PLAY SLOT");
+        if (pending == owner.selectedSlot)
+            playSlotBtn.setButtonText("QUEUED >");
+        else if (isActive && pending == -1)
+            playSlotBtn.setButtonText("QUEUED []");
+        else
+            playSlotBtn.setButtonText(isActive ? "STOP SLOT" : "PLAY SLOT");
+
         clearSlotBtn.setEnabled(hasSlot);
         lengthBox.setEnabled(true);
 
@@ -244,7 +269,7 @@ public:
         titleLabel.setBounds(top.removeFromLeft(340));
         clearSlotBtn.setBounds(top.removeFromRight(76));
         top.removeFromRight(6);
-        playSlotBtn.setBounds(top.removeFromRight(84));
+        playSlotBtn.setBounds(top.removeFromRight(92));
         top.removeFromRight(8);
         lengthBox.setBounds(top.removeFromRight(130));
         top.removeFromRight(8);
@@ -271,6 +296,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        owner.grabKeyboardFocus();
         if (!owner.hasSelection)
             return;
         auto* lane = owner.engine.getLane(owner.selectedLane);
@@ -286,6 +312,8 @@ public:
         const int rowFromTop = juce::jlimit(0, numRows - 1,
                                             ((e.y - gridArea.getY()) * numRows) / juce::jmax(1, gridArea.getHeight()));
         const int midiNote = baseNote + (numRows - 1 - rowFromTop);
+
+        owner.engine.pushUndoSnapshot();
 
         SequenceSlot slot;
         if (auto existing = lane->getSequenceSlot(owner.selectedSlot))
@@ -383,7 +411,6 @@ private:
             }
         }
 
-        // Playhead inside active slot
         if (auto* lane = owner.engine.getLane(owner.selectedLane);
             lane != nullptr && lane->activeSeqSlot.load() == owner.selectedSlot && owner.engine.isPlaying())
         {
@@ -452,6 +479,7 @@ private:
         const int bars = lengthBox.getSelectedId();
         if (bars <= 0)
             return;
+        owner.engine.pushUndoSnapshot();
         SequenceSlot slot;
         if (auto existing = lane->getSequenceSlot(owner.selectedSlot))
             slot = *existing;
@@ -473,6 +501,7 @@ private:
         const int pat = patternBox.getSelectedId() - 1;
         if (pat < 0)
             return;
+        owner.engine.pushUndoSnapshot();
         SequenceSlot slot;
         if (auto existing = lane->getSequenceSlot(owner.selectedSlot))
             slot = *existing;
@@ -493,6 +522,7 @@ private:
         auto existing = lane->getSequenceSlot(owner.selectedSlot);
         if (existing == nullptr)
             return;
+        owner.engine.pushUndoSnapshot();
         SequenceSlot slot = *existing;
         slot.syncToTempo = syncBtn.getToggleState();
         slot.reverse = revBtn.getToggleState();
@@ -521,12 +551,72 @@ private:
 SequencesView::SequencesView(StudioEngine& engineRef)
     : engine(engineRef)
 {
-    hintLabel.setText("LIVE SEQUENCES  -  Click > to launch, double-click cell to create/load, right-click for menu",
-                      juce::dontSendNotification);
+    setWantsKeyboardFocus(true);
+
+    hintLabel.setText("LIVE SEQUENCES  (8-99 Scenes)", juce::dontSendNotification);
     hintLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
     addAndMakeVisible(hintLabel);
 
-    stopAllBtn.setTooltip("Stop all live sequence slots and return lanes to the arranger timeline");
+    addSceneBtn.setTooltip("Add a new scene column (up to 99 scenes)");
+    addSceneBtn.onClick = [this]
+    {
+        engine.addScene();
+        updateScrollBar();
+        const int n = engine.getNumScenes();
+        const auto area = getClipAreaBounds();
+        const int cellW = getSceneColumnWidth();
+        const int maxScroll = juce::jmax(0, n * cellW - area.getWidth());
+        scrollX = maxScroll;
+        hScrollBar.setCurrentRangeStart(static_cast<double>(scrollX), juce::dontSendNotification);
+        repaint();
+    };
+    addAndMakeVisible(addSceneBtn);
+
+    removeSceneBtn.setTooltip("Remove the selected scene (or the last scene)");
+    removeSceneBtn.onClick = [this]
+    {
+        const int n = engine.getNumScenes();
+        if (n <= 1)
+            return;
+        const int target = hasSelection ? juce::jlimit(0, n - 1, selectedSlot) : (n - 1);
+        engine.removeScene(target);
+        if (selectedSlot >= engine.getNumScenes())
+            selectedSlot = juce::jmax(0, engine.getNumScenes() - 1);
+        updateScrollBar();
+        if (editorPanel != nullptr)
+            editorPanel->refreshFromSelection();
+        repaint();
+    };
+    addAndMakeVisible(removeSceneBtn);
+
+    seqUndoBtn.setTooltip("Undo last sequence edit (Ctrl+Z)");
+    seqUndoBtn.onClick = [this] { performUndo(); };
+    addAndMakeVisible(seqUndoBtn);
+
+    seqRedoBtn.setTooltip("Redo sequence edit (Ctrl+Y / Ctrl+Shift+Z)");
+    seqRedoBtn.onClick = [this] { performRedo(); };
+    addAndMakeVisible(seqRedoBtn);
+
+    quantLabel.setText("QUANT:", juce::dontSendNotification);
+    quantLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    quantLabel.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(quantLabel);
+
+    quantBox.setTooltip("Launch/stop quantization: wait until the next beat or bar boundary while playing");
+    quantBox.addItem("OFF", 1);
+    quantBox.addItem("1 Beat", 2);
+    quantBox.addItem("1/2 Bar", 3);
+    quantBox.addItem("1 Bar", 4);
+    quantBox.addItem("2 Bars", 5);
+    quantBox.addItem("4 Bars", 6);
+    quantBox.setSelectedId(quantBoxIdForBeats(engine.getSequenceQuantizeBeats()), juce::dontSendNotification);
+    quantBox.onChange = [this]
+    {
+        engine.setSequenceQuantizeBeats(beatsForQuantBoxId(quantBox.getSelectedId()));
+    };
+    addAndMakeVisible(quantBox);
+
+    stopAllBtn.setTooltip("Stop all live sequence slots (quantized while playing)");
     stopAllBtn.onClick = [this]
     {
         engine.stopAllSequences();
@@ -536,29 +626,40 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     };
     addAndMakeVisible(stopAllBtn);
 
+    hScrollBar.addListener(this);
+    hScrollBar.setAutoHide(false);
+    addAndMakeVisible(hScrollBar);
+
     editorPanel = std::make_unique<InlineEditor>(*this);
     addAndMakeVisible(*editorPanel);
 
     setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+    updateScrollBar();
     startTimerHz(20);
 }
 
 SequencesView::~SequencesView()
 {
     stopTimer();
+    hScrollBar.removeListener(this);
 }
 
 void SequencesView::lanesChanged()
 {
     const int count = engine.getNumLanes();
     if (count <= 0)
-    {
         hasSelection = false;
-    }
     else if (selectedLane >= count)
-    {
         selectedLane = count - 1;
-    }
+
+    const int nScenes = engine.getNumScenes();
+    if (selectedSlot >= nScenes)
+        selectedSlot = juce::jmax(0, nScenes - 1);
+
+    quantBox.setSelectedId(quantBoxIdForBeats(engine.getSequenceQuantizeBeats()), juce::dontSendNotification);
+    addSceneBtn.setEnabled(nScenes < maxSequenceSlots);
+    removeSceneBtn.setEnabled(nScenes > 1);
+    updateScrollBar();
     if (editorPanel != nullptr)
         editorPanel->refreshFromSelection();
     repaint();
@@ -576,8 +677,20 @@ void SequencesView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     lineColour = line;
 
     hintLabel.setColour(juce::Label::textColourId, textColour);
-    stopAllBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-    stopAllBtn.setColour(juce::TextButton::textColourOffId, textColour);
+    quantLabel.setColour(juce::Label::textColourId, dimText);
+    for (auto* b : std::initializer_list<juce::TextButton*> {
+             &addSceneBtn, &removeSceneBtn, &seqUndoBtn, &seqRedoBtn, &stopAllBtn })
+    {
+        b->setColour(juce::TextButton::buttonColourId, panelRaised);
+        b->setColour(juce::TextButton::textColourOffId, textColour);
+    }
+    quantBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    quantBox.setColour(juce::ComboBox::textColourId, textColour);
+    quantBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    quantBox.setColour(juce::ComboBox::arrowColourId, accent);
+    hScrollBar.setColour(juce::ScrollBar::thumbColourId, lineColour.brighter(0.35f));
+    hScrollBar.setColour(juce::ScrollBar::backgroundColourId, background);
+
     if (editorPanel != nullptr)
         editorPanel->applyTheme();
     repaint();
@@ -585,6 +698,12 @@ void SequencesView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
 
 void SequencesView::timerCallback()
 {
+    blinkPhase = (blinkPhase + 1) % 20;
+    seqUndoBtn.setEnabled(engine.canUndo());
+    seqRedoBtn.setEnabled(engine.canRedo());
+    addSceneBtn.setEnabled(engine.getNumScenes() < maxSequenceSlots);
+    removeSceneBtn.setEnabled(engine.getNumScenes() > 1);
+
     const int count = engine.getNumLanes();
     for (int i = 0; i < count && i < maxLanes; ++i)
     {
@@ -598,26 +717,67 @@ void SequencesView::timerCallback()
     if (isVisible())
     {
         repaint();
-        if (editorPanel != nullptr && engine.isPlaying())
-            editorPanel->repaint();
+        if (editorPanel != nullptr)
+        {
+            bool anyPending = false;
+            for (int i = 0; i < count; ++i)
+                if (engine.getPendingSequenceSlot(i) != -2)
+                    anyPending = true;
+            if (engine.isPlaying() || anyPending)
+            {
+                editorPanel->refreshFromSelection();
+                editorPanel->repaint();
+            }
+        }
     }
+}
+
+void SequencesView::scrollBarMoved(juce::ScrollBar*, double newRangeStart)
+{
+    scrollX = juce::jmax(0, static_cast<int>(std::round(newRangeStart)));
+    repaint();
+}
+
+int SequencesView::getSceneColumnWidth() const
+{
+    const auto clipArea = getClipAreaBounds();
+    const int nScenes = juce::jmax(1, engine.getNumScenes());
+    if (nScenes <= 8)
+        return juce::jmax(minCellWidth, clipArea.getWidth() / nScenes);
+    return minCellWidth;
+}
+
+void SequencesView::updateScrollBar()
+{
+    const auto clipArea = getClipAreaBounds();
+    const int nScenes = juce::jmax(1, engine.getNumScenes());
+    const int totalW = nScenes * getSceneColumnWidth();
+    const int visibleW = juce::jmax(1, clipArea.getWidth());
+    const int maxScroll = juce::jmax(0, totalW - visibleW);
+    scrollX = juce::jlimit(0, maxScroll, scrollX);
+    hScrollBar.setRangeLimits(0.0, static_cast<double>(juce::jmax(totalW, visibleW)));
+    hScrollBar.setCurrentRange(static_cast<double>(scrollX), static_cast<double>(visibleW), juce::dontSendNotification);
 }
 
 juce::Rectangle<int> SequencesView::getGridBounds() const
 {
     return getLocalBounds()
         .withTrimmedTop(topBarHeight)
-        .withTrimmedBottom(editorHeight)
+        .withTrimmedBottom(editorHeight + hScrollHeight)
         .reduced(gridPad, 6);
+}
+
+juce::Rectangle<int> SequencesView::getClipAreaBounds() const
+{
+    return getGridBounds().withTrimmedLeft(laneHeaderWidth);
 }
 
 juce::Rectangle<int> SequencesView::getSceneHeaderBounds(int slotIdx) const
 {
-    const auto grid = getGridBounds();
-    const int cellAreaW = juce::jmax(80, grid.getWidth() - laneHeaderWidth);
-    const int cellW = cellAreaW / numSequenceSlots;
-    const int x = grid.getX() + laneHeaderWidth + slotIdx * cellW;
-    return { x + 2, grid.getY(), cellW - 4, sceneHeaderHeight - 4 };
+    const auto area = getClipAreaBounds();
+    const int cellW = getSceneColumnWidth();
+    const int x = area.getX() + slotIdx * cellW - scrollX;
+    return { x + 2, area.getY(), cellW - 4, sceneHeaderHeight - 4 };
 }
 
 juce::Rectangle<int> SequencesView::getLaneHeaderBounds(int laneIdx) const
@@ -647,11 +807,10 @@ juce::Rectangle<int> SequencesView::getLaneSoloBounds(int laneIdx) const
 
 juce::Rectangle<int> SequencesView::getCellBounds(int laneIdx, int slotIdx) const
 {
-    const auto grid = getGridBounds();
-    const int cellAreaW = juce::jmax(80, grid.getWidth() - laneHeaderWidth);
-    const int cellW = cellAreaW / numSequenceSlots;
-    const int x = grid.getX() + laneHeaderWidth + slotIdx * cellW;
-    const int y = grid.getY() + sceneHeaderHeight + laneIdx * rowHeight;
+    const auto area = getClipAreaBounds();
+    const int cellW = getSceneColumnWidth();
+    const int x = area.getX() + slotIdx * cellW - scrollX;
+    const int y = area.getY() + sceneHeaderHeight + laneIdx * rowHeight;
     return { x + 2, y + 2, cellW - 4, rowHeight - 4 };
 }
 
@@ -697,6 +856,10 @@ void SequencesView::paint(juce::Graphics& g)
     g.drawHorizontalLine(topBarHeight - 1, 0.0f, static_cast<float>(getWidth()));
 
     const auto grid = getGridBounds();
+    const auto clipArea = getClipAreaBounds();
+    const int nScenes = engine.getNumScenes();
+    const bool blinkOn = (blinkPhase < 10);
+    const juce::Colour queuedColour(0xfff0a500);
 
     // Left corner header
     const juce::Rectangle<int> corner { grid.getX(), grid.getY(), laneHeaderWidth - 6, sceneHeaderHeight - 4 };
@@ -706,21 +869,30 @@ void SequencesView::paint(juce::Graphics& g)
     g.drawRoundedRectangle(corner.toFloat(), 4.0f, 1.0f);
     g.setColour(dimText);
     g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    g.drawText("LANES (FX LINKED)", corner.reduced(8, 0), juce::Justification::centredLeft, false);
+    g.drawText("LANES  (" + juce::String(nScenes) + " SCENES)", corner.reduced(8, 0),
+               juce::Justification::centredLeft, false);
 
-    // Scene headers
-    for (int s = 0; s < numSequenceSlots; ++s)
+    // Scene headers & clip grid (clipped to clipArea so headers stay pinned)
     {
-        const auto sh = getSceneHeaderBounds(s);
-        g.setColour(panelRaised);
-        g.fillRoundedRectangle(sh.toFloat(), 4.0f);
-        g.setColour(lineColour);
-        g.drawRoundedRectangle(sh.toFloat(), 4.0f, 1.0f);
-        g.setColour(accent);
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText(">", sh.getX() + 6, sh.getY(), 14, sh.getHeight(), juce::Justification::centredLeft, false);
-        g.setColour(textColour);
-        g.drawText("SCENE " + juce::String(s + 1), sh.withTrimmedLeft(20), juce::Justification::centredLeft, false);
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(clipArea);
+
+        for (int s = 0; s < nScenes; ++s)
+        {
+            const auto sh = getSceneHeaderBounds(s);
+            if (sh.getRight() < clipArea.getX() || sh.getX() > clipArea.getRight())
+                continue;
+            g.setColour(panelRaised);
+            g.fillRoundedRectangle(sh.toFloat(), 4.0f);
+            g.setColour(hasSelection && selectedSlot == s ? accent.withAlpha(0.75f) : lineColour);
+            g.drawRoundedRectangle(sh.toFloat(), 4.0f, 1.0f);
+            g.setColour(accent);
+            g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+            g.drawText(">", sh.getX() + 6, sh.getY(), 14, sh.getHeight(), juce::Justification::centredLeft, false);
+            g.setColour(textColour);
+            g.drawText("SCENE " + juce::String(s + 1), sh.withTrimmedLeft(20),
+                       juce::Justification::centredLeft, false);
+        }
     }
 
     const int laneCount = engine.getNumLanes();
@@ -735,8 +907,9 @@ void SequencesView::paint(juce::Graphics& g)
 
         const juce::Colour col = laneAccentColour(i, lane->type);
         const int activeSlot = lane->activeSeqSlot.load();
+        const int pendingSlot = lane->pendingSeqSlot.load();
 
-        // Lane header
+        // Pinned lane header
         const auto lh = getLaneHeaderBounds(i);
         g.setColour(panel);
         g.fillRoundedRectangle(lh.toFloat(), 4.0f);
@@ -774,11 +947,13 @@ void SequencesView::paint(juce::Graphics& g)
 
         // Stop lane, M, S buttons
         const auto stopR = getLaneStopBounds(i);
-        g.setColour(activeSlot >= 0 ? accent.darker(0.35f) : panelRaised);
+        const bool stopQueued = (pendingSlot == -1);
+        g.setColour(stopQueued ? (blinkOn ? queuedColour : panelRaised)
+                               : (activeSlot >= 0 ? accent.darker(0.35f) : panelRaised));
         g.fillRoundedRectangle(stopR.toFloat(), 3.0f);
-        g.setColour(activeSlot >= 0 ? accent : dimText);
+        g.setColour(stopQueued ? juce::Colours::black : (activeSlot >= 0 ? accent : dimText));
         g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
-        g.drawText("[]", stopR, juce::Justification::centred, false);
+        g.drawText(stopQueued ? "Q" : "[]", stopR, juce::Justification::centred, false);
 
         const bool isMute = lane->mute.load();
         const auto mR = getLaneMuteBounds(i);
@@ -794,29 +969,51 @@ void SequencesView::paint(juce::Graphics& g)
         g.setColour(isSolo ? juce::Colours::black : dimText);
         g.drawText("S", sR, juce::Justification::centred, false);
 
-        // Sequence slot cells
-        for (int s = 0; s < numSequenceSlots; ++s)
+        // Scrollable sequence slot cells
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(clipArea);
+
+        for (int s = 0; s < nScenes; ++s)
         {
             const auto cell = getCellBounds(i, s);
+            if (cell.getRight() < clipArea.getX() || cell.getX() > clipArea.getRight())
+                continue;
+
             const auto slot = lane->getSequenceSlot(s);
             const bool hasSlot = (slot != nullptr && slot->hasContent);
             const bool isSelected = (hasSelection && selectedLane == i && selectedSlot == s);
             const bool isActive = (activeSlot == s);
+            const bool isQueuedLaunch = (pendingSlot == s);
+            const bool isQueuedStop = (isActive && pendingSlot == -1);
 
             if (hasSlot)
             {
-                g.setColour(isActive ? col.withAlpha(0.30f) : panelRaised);
-                g.fillRoundedRectangle(cell.toFloat(), 4.0f);
-                g.setColour(isActive ? col : (isSelected ? textColour : lineColour.brighter(0.18f)));
-                g.drawRoundedRectangle(cell.toFloat(), 4.0f, (isActive || isSelected) ? 1.8f : 1.0f);
+                juce::Colour fill = isActive ? col.withAlpha(0.30f) : panelRaised;
+                if (isQueuedLaunch)
+                    fill = blinkOn ? queuedColour.withAlpha(0.32f) : panelRaised;
+                else if (isQueuedStop)
+                    fill = blinkOn ? queuedColour.withAlpha(0.28f) : col.withAlpha(0.18f);
 
-                // Play / Stop icon badge
+                g.setColour(fill);
+                g.fillRoundedRectangle(cell.toFloat(), 4.0f);
+
+                const juce::Colour borderCol = (isQueuedLaunch || isQueuedStop) ? queuedColour
+                                             : isActive ? col
+                                             : isSelected ? textColour
+                                             : lineColour.brighter(0.18f);
+                g.setColour(borderCol);
+                g.drawRoundedRectangle(cell.toFloat(), 4.0f,
+                                       (isActive || isSelected || isQueuedLaunch || isQueuedStop) ? 1.8f : 1.0f);
+
+                // Play / Stop / Queued icon badge
                 const auto playR = getCellPlayBounds(i, s);
-                g.setColour(isActive ? col : background.withAlpha(0.75f));
+                g.setColour((isQueuedLaunch || isQueuedStop) ? queuedColour
+                            : (isActive ? col : background.withAlpha(0.75f)));
                 g.fillRoundedRectangle(playR.toFloat(), 3.0f);
-                g.setColour(isActive ? juce::Colours::black : col);
-                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-                g.drawText(isActive ? "[]" : ">", playR, juce::Justification::centred, false);
+                g.setColour((isActive || isQueuedLaunch || isQueuedStop) ? juce::Colours::black : col);
+                g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+                const char* badge = isQueuedLaunch ? "Q>" : (isQueuedStop ? "Q[]" : (isActive ? "[]" : ">"));
+                g.drawText(badge, playR, juce::Justification::centred, false);
 
                 // Slot label and length badge
                 g.setColour(textColour);
@@ -880,7 +1077,7 @@ void SequencesView::paint(juce::Graphics& g)
                 {
                     const double loopLen = juce::jmax(1.0, slot->lengthBeats);
                     const double prog = std::fmod(juce::jmax(0.0, posBeats), loopLen) / loopLen;
-                    g.setColour(col);
+                    g.setColour(isQueuedStop ? queuedColour : col);
                     g.fillRect(static_cast<float>(cell.getX() + 2),
                                static_cast<float>(cell.getBottom() - 4),
                                static_cast<float>(cell.getWidth() - 4) * static_cast<float>(prog),
@@ -901,26 +1098,120 @@ void SequencesView::paint(juce::Graphics& g)
 void SequencesView::resized()
 {
     auto top = getLocalBounds().removeFromTop(topBarHeight).reduced(10, 6);
-    stopAllBtn.setBounds(top.removeFromRight(88));
-    top.removeFromRight(10);
-    hintLabel.setBounds(top);
+    hintLabel.setBounds(top.removeFromLeft(220));
+    top.removeFromLeft(6);
+    addSceneBtn.setBounds(top.removeFromLeft(74));
+    top.removeFromLeft(4);
+    removeSceneBtn.setBounds(top.removeFromLeft(74));
+    top.removeFromLeft(10);
+    seqUndoBtn.setBounds(top.removeFromLeft(50));
+    top.removeFromLeft(4);
+    seqRedoBtn.setBounds(top.removeFromLeft(50));
 
+    stopAllBtn.setBounds(top.removeFromRight(84));
+    top.removeFromRight(8);
+    quantBox.setBounds(top.removeFromRight(92));
+    top.removeFromRight(4);
+    quantLabel.setBounds(top.removeFromRight(52));
+
+    auto bottom = getLocalBounds().removeFromBottom(editorHeight);
     if (editorPanel != nullptr)
-        editorPanel->setBounds(getLocalBounds().removeFromBottom(editorHeight));
+        editorPanel->setBounds(bottom);
+
+    auto scrollRow = getLocalBounds().withTrimmedBottom(editorHeight).removeFromBottom(hScrollHeight);
+    hScrollBar.setBounds(scrollRow.withTrimmedLeft(gridPad + laneHeaderWidth).withTrimmedRight(gridPad));
+    updateScrollBar();
+}
+
+void SequencesView::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    const float delta = (std::abs(wheel.deltaX) > 0.001f) ? wheel.deltaX : (wheel.deltaY * 0.8f);
+    if (std::abs(delta) < 0.001f)
+        return;
+    const auto clipArea = getClipAreaBounds();
+    const int nScenes = juce::jmax(1, engine.getNumScenes());
+    const int maxScroll = juce::jmax(0, nScenes * getSceneColumnWidth() - clipArea.getWidth());
+    scrollX = juce::jlimit(0, maxScroll, scrollX - static_cast<int>(std::round(delta * 180.0f)));
+    hScrollBar.setCurrentRangeStart(static_cast<double>(scrollX), juce::dontSendNotification);
+    repaint();
+}
+
+bool SequencesView::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        if (hasSelection)
+        {
+            clearSelectedSlot();
+            return true;
+        }
+    }
+    if (key == juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+    {
+        performUndo();
+        return true;
+    }
+    if (key == juce::KeyPress('y', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+    {
+        performRedo();
+        return true;
+    }
+    return false;
+}
+
+void SequencesView::clearSelectedSlot()
+{
+    if (!hasSelection)
+        return;
+    auto* lane = engine.getLane(selectedLane);
+    if (lane == nullptr || lane->getSequenceSlot(selectedSlot) == nullptr)
+        return;
+    engine.pushUndoSnapshot();
+    engine.clearSequenceSlot(selectedLane, selectedSlot);
+    if (editorPanel != nullptr)
+        editorPanel->refreshFromSelection();
+    repaint();
+}
+
+void SequencesView::performUndo()
+{
+    if (!engine.undo())
+        return;
+    lanesChanged();
+}
+
+void SequencesView::performRedo()
+{
+    if (!engine.redo())
+        return;
+    lanesChanged();
 }
 
 void SequencesView::mouseDown(const juce::MouseEvent& e)
 {
-    // Scene header launch buttons
-    for (int s = 0; s < numSequenceSlots; ++s)
+    grabKeyboardFocus();
+    const auto clipArea = getClipAreaBounds();
+    const int nScenes = engine.getNumScenes();
+
+    // Scene header launch / menu
+    if (clipArea.contains(e.x, clipArea.getY()) || (e.x >= clipArea.getX() && e.x <= clipArea.getRight()))
     {
-        if (getSceneHeaderBounds(s).contains(e.getPosition()))
+        for (int s = 0; s < nScenes; ++s)
         {
-            engine.triggerScene(s);
-            if (editorPanel != nullptr)
-                editorPanel->refreshFromSelection();
-            repaint();
-            return;
+            if (getSceneHeaderBounds(s).contains(e.getPosition()))
+            {
+                if (e.mods.isRightButtonDown())
+                {
+                    showSceneContextMenu(s);
+                    return;
+                }
+                engine.triggerScene(s);
+                if (editorPanel != nullptr)
+                    editorPanel->refreshFromSelection();
+                repaint();
+                return;
+            }
         }
     }
 
@@ -954,25 +1245,28 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
             return;
         }
 
-        for (int s = 0; s < numSequenceSlots; ++s)
+        if (e.x >= clipArea.getX() && e.x <= clipArea.getRight())
         {
-            if (getCellBounds(i, s).contains(e.getPosition()))
+            for (int s = 0; s < nScenes; ++s)
             {
-                if (e.mods.isRightButtonDown())
+                if (getCellBounds(i, s).contains(e.getPosition()))
                 {
+                    if (e.mods.isRightButtonDown())
+                    {
+                        selectSlot(i, s);
+                        showSlotContextMenu(i, s);
+                        return;
+                    }
+                    if (getCellPlayBounds(i, s).contains(e.getPosition()) && lane->getSequenceSlot(s) != nullptr)
+                    {
+                        engine.triggerSequence(i, s);
+                        selectSlot(i, s);
+                        repaint();
+                        return;
+                    }
                     selectSlot(i, s);
-                    showSlotContextMenu(i, s);
                     return;
                 }
-                if (getCellPlayBounds(i, s).contains(e.getPosition()) && lane->getSequenceSlot(s) != nullptr)
-                {
-                    engine.triggerSequence(i, s);
-                    selectSlot(i, s);
-                    repaint();
-                    return;
-                }
-                selectSlot(i, s);
-                return;
             }
         }
     }
@@ -980,29 +1274,30 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
 
 void SequencesView::mouseDoubleClick(const juce::MouseEvent& e)
 {
+    grabKeyboardFocus();
+    const auto clipArea = getClipAreaBounds();
+    if (e.x < clipArea.getX() || e.x > clipArea.getRight())
+        return;
+
+    const int nScenes = engine.getNumScenes();
     const int laneCount = engine.getNumLanes();
     for (int i = 0; i < laneCount; ++i)
     {
         auto* lane = engine.getLane(i);
         if (lane == nullptr)
             continue;
-        for (int s = 0; s < numSequenceSlots; ++s)
+        for (int s = 0; s < nScenes; ++s)
         {
             if (getCellBounds(i, s).contains(e.getPosition()))
             {
                 selectSlot(i, s);
                 if (lane->type == LaneType::audio)
-                {
                     openAudioChooser(i, s);
-                }
                 else if (lane->getSequenceSlot(s) == nullptr)
-                {
                     createDefaultSlot(i, s);
-                }
                 else
-                {
                     engine.triggerSequence(i, s);
-                }
+
                 if (editorPanel != nullptr)
                     editorPanel->refreshFromSelection();
                 repaint();
@@ -1027,6 +1322,7 @@ void SequencesView::createDefaultSlot(int laneIdx, int slotIdx)
     auto* lane = engine.getLane(laneIdx);
     if (lane == nullptr)
         return;
+    engine.pushUndoSnapshot();
     SequenceSlot slot;
     slot.hasContent = true;
     slot.lengthBeats = 16.0;
@@ -1054,10 +1350,31 @@ void SequencesView::openAudioChooser(int laneIdx, int slotIdx)
         const auto f = fc.getResult();
         if (f.existsAsFile())
         {
+            engine.pushUndoSnapshot();
             engine.loadSequenceAudio(laneIdx, slotIdx, f);
             selectSlot(laneIdx, slotIdx);
             repaint();
         }
+    });
+}
+
+void SequencesView::showSceneContextMenu(int slotIdx)
+{
+    juce::PopupMenu menu;
+    menu.addItem(1, "Launch Scene " + juce::String(slotIdx + 1));
+    menu.addItem(2, "Add New Scene", engine.getNumScenes() < maxSequenceSlots);
+    menu.addSeparator();
+    menu.addItem(3, "Delete Scene " + juce::String(slotIdx + 1), engine.getNumScenes() > 1);
+
+    menu.showMenuAsync(juce::PopupMenu::Options(), [this, slotIdx](int r)
+    {
+        if (r == 1)
+            engine.triggerScene(slotIdx);
+        else if (r == 2)
+            engine.addScene();
+        else if (r == 3)
+            engine.removeScene(slotIdx);
+        lanesChanged();
     });
 }
 
@@ -1069,6 +1386,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
     const auto slot = lane->getSequenceSlot(slotIdx);
     const bool hasSlot = (slot != nullptr && slot->hasContent);
     const bool isActive = (lane->activeSeqSlot.load() == slotIdx);
+    const int nScenes = engine.getNumScenes();
 
     juce::PopupMenu menu;
     menu.addItem(1, isActive ? "Stop Slot" : "Play Slot", hasSlot);
@@ -1095,9 +1413,9 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             menu.addItem(20, "Tempo Sync", true, slot->syncToTempo);
             menu.addItem(21, "Reverse", true, slot->reverse);
         }
-        menu.addItem(30, "Duplicate Right", slotIdx + 1 < numSequenceSlots);
+        menu.addItem(30, "Duplicate Right", slotIdx + 1 < nScenes);
         menu.addSeparator();
-        menu.addItem(40, "Clear Slot");
+        menu.addItem(40, "Clear Slot (Del)");
     }
 
     menu.showMenuAsync(juce::PopupMenu::Options(), [this, laneIdx, slotIdx](int r)
@@ -1117,6 +1435,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
                 createDefaultSlot(laneIdx, slotIdx);
             else if (l->type == LaneType::tracker)
             {
+                engine.pushUndoSnapshot();
                 SequenceSlot s = *l->getSequenceSlot(slotIdx);
                 s.pattern = (s.pattern + 1) % FrankensteinAudioProcessor::patternCount;
                 s.name = "PAT " + juce::String(s.pattern).paddedLeft('0', 2);
@@ -1127,6 +1446,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         {
             if (auto ex = l->getSequenceSlot(slotIdx))
             {
+                engine.pushUndoSnapshot();
                 static constexpr double bars[5] = { 4.0, 8.0, 16.0, 32.0, 64.0 };
                 SequenceSlot s = *ex;
                 s.lengthBeats = bars[static_cast<size_t>(r - 10)];
@@ -1137,6 +1457,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         {
             if (auto ex = l->getSequenceSlot(slotIdx))
             {
+                engine.pushUndoSnapshot();
                 SequenceSlot s = *ex;
                 s.syncToTempo = !s.syncToTempo;
                 engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
@@ -1146,18 +1467,23 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         {
             if (auto ex = l->getSequenceSlot(slotIdx))
             {
+                engine.pushUndoSnapshot();
                 SequenceSlot s = *ex;
                 s.reverse = !s.reverse;
                 engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
             }
         }
-        else if (r == 30 && slotIdx + 1 < numSequenceSlots)
+        else if (r == 30 && slotIdx + 1 < engine.getNumScenes())
         {
             if (auto ex = l->getSequenceSlot(slotIdx))
+            {
+                engine.pushUndoSnapshot();
                 engine.setSequenceSlot(laneIdx, slotIdx + 1, *ex);
+            }
         }
         else if (r == 40)
         {
+            engine.pushUndoSnapshot();
             engine.clearSequenceSlot(laneIdx, slotIdx);
         }
         if (editorPanel != nullptr)

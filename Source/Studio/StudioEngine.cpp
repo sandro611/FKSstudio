@@ -59,7 +59,7 @@ void Lane::setClips(ClipList list)
 
 std::shared_ptr<const SequenceSlot> Lane::getSequenceSlot(int slotIndex) const
 {
-    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+    if (slotIndex < 0 || slotIndex >= maxSequenceSlots)
         return {};
     const juce::SpinLock::ScopedLockType scoped(seqLock);
     return seqSlots[static_cast<size_t>(slotIndex)];
@@ -67,7 +67,7 @@ std::shared_ptr<const SequenceSlot> Lane::getSequenceSlot(int slotIndex) const
 
 void Lane::setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> slot)
 {
-    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+    if (slotIndex < 0 || slotIndex >= maxSequenceSlots)
         return;
     const juce::SpinLock::ScopedLockType scoped(seqLock);
     seqSlots[static_cast<size_t>(slotIndex)] = std::move(slot);
@@ -75,10 +75,15 @@ void Lane::setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> sl
 
 void Lane::clearSequenceSlot(int slotIndex)
 {
-    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+    if (slotIndex < 0 || slotIndex >= maxSequenceSlots)
         return;
     if (activeSeqSlot.load() == slotIndex)
         activeSeqSlot.store(-1);
+    if (pendingSeqSlot.load() == slotIndex)
+    {
+        pendingSeqSlot.store(-2);
+        seqSwitchBeat.store(-1.0);
+    }
     const juce::SpinLock::ScopedLockType scoped(seqLock);
     seqSlots[static_cast<size_t>(slotIndex)].reset();
 }
@@ -633,7 +638,7 @@ void StudioEngine::setSequenceSlot(int laneIndex, int slotIndex, SequenceSlot sl
 {
     if (auto* lane = getLane(laneIndex))
     {
-        if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+        if (slotIndex < 0 || slotIndex >= maxSequenceSlots)
             return;
         slot.lengthBeats = juce::jmax(1.0, slot.lengthBeats);
         lane->setSequenceSlot(slotIndex, std::make_shared<SequenceSlot>(std::move(slot)));
@@ -653,7 +658,7 @@ void StudioEngine::clearSequenceSlot(int laneIndex, int slotIndex)
 bool StudioEngine::loadSequenceAudio(int laneIndex, int slotIndex, const juce::File& file)
 {
     auto* lane = getLane(laneIndex);
-    if (lane == nullptr || slotIndex < 0 || slotIndex >= numSequenceSlots || !file.existsAsFile())
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= maxSequenceSlots || !file.existsAsFile())
         return false;
 
     std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(file));
@@ -682,48 +687,119 @@ bool StudioEngine::loadSequenceAudio(int laneIndex, int slotIndex, const juce::F
     return true;
 }
 
+void StudioEngine::addScene()
+{
+    const int current = numScenes.load();
+    if (current >= maxSequenceSlots)
+        return;
+    pushUndoSnapshot();
+    numScenes.store(current + 1);
+    dirty.store(true);
+}
+
+void StudioEngine::removeScene(int slotIndex)
+{
+    const int current = numScenes.load();
+    if (current <= 1 || slotIndex < 0 || slotIndex >= current)
+        return;
+    pushUndoSnapshot();
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        for (auto& lane : lanes)
+        {
+            if (lane == nullptr)
+                continue;
+            const int active = lane->activeSeqSlot.load();
+            if (active == slotIndex)
+                lane->activeSeqSlot.store(-1);
+            else if (active > slotIndex)
+                lane->activeSeqSlot.store(active - 1);
+
+            const int pend = lane->pendingSeqSlot.load();
+            if (pend == slotIndex)
+            {
+                lane->pendingSeqSlot.store(-2);
+                lane->seqSwitchBeat.store(-1.0);
+            }
+            else if (pend > slotIndex)
+            {
+                lane->pendingSeqSlot.store(pend - 1);
+            }
+
+            for (int s = slotIndex; s + 1 < current; ++s)
+                lane->setSequenceSlot(s, lane->getSequenceSlot(s + 1));
+            lane->clearSequenceSlot(current - 1);
+        }
+    }
+    numScenes.store(current - 1);
+    dirty.store(true);
+}
+
+void StudioEngine::setSequenceQuantizeBeats(double beats)
+{
+    seqQuantizeBeats.store(beats <= 0.0 ? 0.0 : juce::jlimit(0.25, 32.0, beats));
+    dirty.store(true);
+}
+
+static void queueLaneSequenceSwitch(Lane& lane, int targetSlot, bool isPlaying, double currentBeat, double qBeats)
+{
+    if (!isPlaying || qBeats <= 0.0)
+    {
+        lane.pendingSeqSlot.store(-2);
+        lane.seqSwitchBeat.store(-1.0);
+        lane.activeSeqSlot.store(targetSlot);
+        return;
+    }
+    const double nextBoundary = std::ceil((juce::jmax(0.0, currentBeat) + 1.0e-6) / qBeats) * qBeats;
+    lane.pendingSeqSlot.store(targetSlot);
+    lane.seqSwitchBeat.store(nextBoundary);
+}
+
 void StudioEngine::triggerSequence(int laneIndex, int slotIndex)
 {
     auto* lane = getLane(laneIndex);
-    if (lane == nullptr || slotIndex < 0 || slotIndex >= numSequenceSlots)
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= numScenes.load())
         return;
     if (lane->getSequenceSlot(slotIndex) == nullptr)
         return;
-    if (lane->activeSeqSlot.load() == slotIndex)
-        lane->activeSeqSlot.store(-1);
-    else
-        lane->activeSeqSlot.store(slotIndex);
+    const int target = (lane->activeSeqSlot.load() == slotIndex) ? -1 : slotIndex;
+    queueLaneSequenceSwitch(*lane, target, playing.load(), position.load(), seqQuantizeBeats.load());
 }
 
 void StudioEngine::stopLaneSequence(int laneIndex)
 {
     if (auto* lane = getLane(laneIndex))
-        lane->activeSeqSlot.store(-1);
+        queueLaneSequenceSwitch(*lane, -1, playing.load(), position.load(), seqQuantizeBeats.load());
 }
 
 void StudioEngine::triggerScene(int slotIndex)
 {
-    if (slotIndex < 0 || slotIndex >= numSequenceSlots)
+    if (slotIndex < 0 || slotIndex >= numScenes.load())
         return;
+    const bool isPlay = playing.load();
+    const double pos = position.load();
+    const double q = seqQuantizeBeats.load();
     const int count = getNumLanes();
     for (int i = 0; i < count; ++i)
     {
         if (auto* lane = getLane(i))
         {
-            if (auto slot = lane->getSequenceSlot(slotIndex); slot != nullptr && slot->hasContent)
-                lane->activeSeqSlot.store(slotIndex);
-            else
-                lane->activeSeqSlot.store(-1);
+            const auto slot = lane->getSequenceSlot(slotIndex);
+            const int target = (slot != nullptr && slot->hasContent) ? slotIndex : -1;
+            queueLaneSequenceSwitch(*lane, target, isPlay, pos, q);
         }
     }
 }
 
 void StudioEngine::stopAllSequences()
 {
+    const bool isPlay = playing.load();
+    const double pos = position.load();
+    const double q = seqQuantizeBeats.load();
     const int count = getNumLanes();
     for (int i = 0; i < count; ++i)
         if (auto* lane = getLane(i))
-            lane->activeSeqSlot.store(-1);
+            queueLaneSequenceSwitch(*lane, -1, isPlay, pos, q);
 }
 
 int StudioEngine::getActiveSequenceSlot(int laneIndex) const
@@ -731,6 +807,20 @@ int StudioEngine::getActiveSequenceSlot(int laneIndex) const
     if (auto* lane = getLane(laneIndex))
         return lane->activeSeqSlot.load();
     return -1;
+}
+
+int StudioEngine::getPendingSequenceSlot(int laneIndex) const
+{
+    if (auto* lane = getLane(laneIndex))
+        return lane->pendingSeqSlot.load();
+    return -2;
+}
+
+double StudioEngine::getSequenceSwitchBeat(int laneIndex) const
+{
+    if (auto* lane = getLane(laneIndex))
+        return lane->seqSwitchBeat.load();
+    return -1.0;
 }
 
 void StudioEngine::removeLane(int index)
@@ -754,6 +844,7 @@ StudioEngine::UndoSnapshot StudioEngine::captureSnapshot() const
     UndoSnapshot snap;
     snap.tempo = getTempo();
     snap.masterGain = masterGain.load();
+    snap.numScenes = numScenes.load();
     const juce::ScopedLock scoped(lanesLock);
     snap.lanes.reserve(lanes.size());
     for (const auto& lane : lanes)
@@ -767,6 +858,8 @@ StudioEngine::UndoSnapshot StudioEngine::captureSnapshot() const
         ls.pan = lane->pan.load();
         ls.nextClipId = lane->nextClipId;
         ls.clips = *lane->getClips();
+        for (int s = 0; s < maxSequenceSlots; ++s)
+            ls.seqSlots[static_cast<size_t>(s)] = lane->getSequenceSlot(s);
         snap.lanes.push_back(std::move(ls));
     }
     return snap;
@@ -777,6 +870,7 @@ void StudioEngine::restoreSnapshot(const UndoSnapshot& snap)
     restoringUndo = true;
     setTempo(snap.tempo);
     setMasterGain(snap.masterGain);
+    numScenes.store(juce::jlimit(1, maxSequenceSlots, snap.numScenes));
 
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -803,6 +897,10 @@ void StudioEngine::restoreSnapshot(const UndoSnapshot& snap)
             lane.pan.store(ls.pan);
             lane.nextClipId = ls.nextClipId;
             lane.setClips(ls.clips);
+            for (int s = 0; s < maxSequenceSlots; ++s)
+                lane.setSequenceSlot(s, ls.seqSlots[static_cast<size_t>(s)]);
+            if (lane.activeSeqSlot.load() >= snap.numScenes)
+                lane.activeSeqSlot.store(-1);
         }
     }
 
@@ -934,6 +1032,21 @@ void StudioEngine::stop()
         pendingMidiTransport.store(3);
     const double stopBeat = position.load();
     playing.store(false);
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        for (auto& lane : lanes)
+        {
+            if (lane == nullptr)
+                continue;
+            const int pend = lane->pendingSeqSlot.load();
+            if (pend != -2)
+            {
+                lane->activeSeqSlot.store(pend);
+                lane->pendingSeqSlot.store(-2);
+                lane->seqSwitchBeat.store(-1.0);
+            }
+        }
+    }
     if (recording.load())
     {
         recording.store(false);
@@ -1317,6 +1430,25 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
     while (done < numSamples)
     {
         const auto count = juce::jmin(maxChunk, numSamples - done);
+        if (isPlaying)
+        {
+            for (auto& lane : lanes)
+            {
+                if (lane == nullptr)
+                    continue;
+                const int pend = lane->pendingSeqSlot.load();
+                if (pend != -2)
+                {
+                    const double sw = lane->seqSwitchBeat.load();
+                    if (sw < 0.0 || beat >= sw - 1.0e-6)
+                    {
+                        lane->activeSeqSlot.store(pend);
+                        lane->pendingSeqSlot.store(-2);
+                        lane->seqSwitchBeat.store(-1.0);
+                    }
+                }
+            }
+        }
         renderChunk(out, numOut, done, count, beat, bpm, isPlaying);
         if (isPlaying)
         {
@@ -1933,6 +2065,8 @@ bool StudioEngine::saveProject(const juce::File& file)
     root.setAttribute("loopEnabled", loopEnabled.load());
     root.setAttribute("loopStart", loopStartBeat.load());
     root.setAttribute("loopEnd", loopEndBeat.load());
+    root.setAttribute("numScenes", numScenes.load());
+    root.setAttribute("seqQuantize", seqQuantizeBeats.load());
 
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -1985,7 +2119,7 @@ bool StudioEngine::saveProject(const juce::File& file)
 
             {
                 juce::XmlElement* seqRoot = nullptr;
-                for (int si = 0; si < numSequenceSlots; ++si)
+                for (int si = 0; si < maxSequenceSlots; ++si)
                 {
                     const auto slot = lane->getSequenceSlot(si);
                     if (slot == nullptr || !slot->hasContent)
@@ -2076,6 +2210,8 @@ void StudioEngine::newProject()
         onAutomationChanged();
     setPositionBeats(0.0);
     setMasterGain(1.0f);
+    numScenes.store(defaultSequenceScenes);
+    setSequenceQuantizeBeats(4.0);
     addLane();
     dirty.store(false);
     if (onLanesChanged)
@@ -2100,6 +2236,8 @@ bool StudioEngine::loadProject(const juce::File& file)
     setMasterMono(xml->getBoolAttribute("masterMono", false));
     setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));
     setLoopRange(xml->getDoubleAttribute("loopStart", 0.0), xml->getDoubleAttribute("loopEnd", 16.0));
+    numScenes.store(juce::jlimit(1, maxSequenceSlots, xml->getIntAttribute("numScenes", defaultSequenceScenes)));
+    setSequenceQuantizeBeats(xml->getDoubleAttribute("seqQuantize", 4.0));
     setPositionBeats(0.0);
 
     for (auto* element : xml->getChildWithTagNameIterator("LANE"))
@@ -2187,7 +2325,7 @@ bool StudioEngine::loadProject(const juce::File& file)
             for (auto* se : seqRoot->getChildWithTagNameIterator("SLOT"))
             {
                 const int si = se->getIntAttribute("index", -1);
-                if (si < 0 || si >= numSequenceSlots)
+                if (si < 0 || si >= maxSequenceSlots)
                     continue;
                 SequenceSlot slot;
                 slot.hasContent = true;
