@@ -516,6 +516,37 @@ Lane* StudioEngine::addLane(LaneType type)
         const char* prefix = type == LaneType::audio ? "AUDIO " : (type == LaneType::midi ? "MIDI " : (type == LaneType::vst ? "VST " : "LANE "));
         lane->name = juce::String(prefix) + juce::String(lanes.size() + 1);
         prepareLane(*lane);
+        if (lane->processor != nullptr)
+        {
+            Lane* selfLane = lane.get();
+            lane->processor->onQueryMidiTargets = [this, selfLane]()
+            {
+                std::vector<FrankensteinAudioProcessor::MidiTargetInfo> out;
+                const juce::ScopedLock sl(lanesLock);
+                for (int t = 0; t < static_cast<int>(lanes.size()); ++t)
+                {
+                    auto* tl = lanes[static_cast<size_t>(t)].get();
+                    if (tl == nullptr || tl == selfLane)
+                        continue;
+                    if (tl->type != LaneType::midi && tl->type != LaneType::vst)
+                        continue;
+                    const juce::String prefix = (tl->type == LaneType::vst) ? "VST: " : "MIDI: ";
+                    out.push_back({ t, prefix + tl->name });
+                }
+                return out;
+            };
+            lane->processor->onQueryMidiTargetLane = [selfLane]()
+            {
+                return selfLane->midiTargetLane.load();
+            };
+            lane->processor->onMidiTargetSelected = [this, selfLane](int targetLaneIndex)
+            {
+                selfLane->midiTargetLane.store(targetLaneIndex);
+                dirty.store(true);
+                if (onLanesChanged)
+                    onLanesChanged();
+            };
+        }
         added = lane.get();
         lanes.push_back(std::move(lane));
     }
