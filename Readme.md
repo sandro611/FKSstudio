@@ -161,11 +161,11 @@ Click **+ ADD LANE** on the Arrange page to add up to 8 total lanes:
 Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizontal sequence grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
 
 - **Dynamic scenes (8–99)**: Starts with 8 scenes and lets you add or remove scenes up to **99 scenes** using **`+ SCENE`** / **`- SCENE`** or right-clicking any scene header. Lane headers stay pinned on the left while scene columns scroll smoothly horizontally via scrollbar or mouse wheel.
-- **Per-lane clip cells**: Launch individual clips (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
+- **Per-lane sequence cells**: Launch individual sequeces (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
 - **Quantized start / stop (`QUANT`)**: Choose `OFF`, `1 Beat`, `1/2 Bar`, `1 Bar`, `2 Bars`, or `4 Bars` (default `1 Bar`). While playing, launches and stops queue cleanly to the next beat/bar boundary with blinking amber **`Q>`** / **`Q[]`** indicators.
 - **Inline sequence editor**: Docked below the grid — toggle notes on a 16-step MIDI grid (`OCT-`/`OCT+`), load/sync/reverse/gain-adjust audio samples, or pick tracker patterns (`PAT 00–15`).
 - **Undo / Redo & keyboard shortcuts**: Dedicated **`UNDO`** / **`REDO`** buttons on the `SEQ` toolbar (plus `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), and **`Delete` / `Backspace`** clears the selected sequence slot.
-- **Project persistence**: Scenes, clip contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
+- **Project persistence**: Scenes, sequence contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
 
 ### Loop selection markers
 
