@@ -4,6 +4,7 @@
 #include <functional>
 #include <set>
 #include <vector>
+#include "../Shared.h"
 #include "StudioEngine.h"
 
 namespace studio
