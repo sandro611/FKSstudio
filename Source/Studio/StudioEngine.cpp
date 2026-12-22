@@ -2255,26 +2255,46 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             lane->processor->processBlock(part, lane->midi);
             if (!lane->midi.isEmpty())
             {
-                if (lane->midiOut != nullptr)
-                    lane->midiOut->sendBlockOfMessages(lane->midi,
-                                                        juce::Time::getMillisecondCounterHiRes(),
-                                                        sampleRate);
+                const int routeCh = lane->midiRouteChannel.load(); // 0 = ALL, 1..16 = specific channel
+                const int targetIdx = lane->midiTargetLane.load(); // -1 = none (external only)
 
-                for (auto& targetPtr : lanes)
+                juce::MidiBuffer filteredMidi;
+                const juce::MidiBuffer* toSend = &lane->midi;
+                if (routeCh >= 1 && routeCh <= 16)
                 {
-                    if (targetPtr == nullptr || targetPtr.get() == lane.get())
-                        continue;
-                    if (targetPtr->type != LaneType::midi && targetPtr->type != LaneType::vst)
-                        continue;
-                    const int targetInCh = targetPtr->midiInChannel.load();
-                    const juce::SpinLock::ScopedTryLockType tLock(targetPtr->midiInLock);
-                    if (!tLock.isLocked())
-                        continue;
                     for (const auto meta : lane->midi)
                     {
                         const auto msg = meta.getMessage();
-                        if (targetInCh == 0 || !msg.isNoteOnOrOff() || msg.getChannel() == targetInCh)
-                            targetPtr->liveMidiIn.addEvent(msg, meta.samplePosition);
+                        if (!msg.isNoteOnOrOff() && !msg.isController())
+                            filteredMidi.addEvent(msg, meta.samplePosition);
+                        else if (msg.getChannel() == routeCh)
+                            filteredMidi.addEvent(msg, meta.samplePosition);
+                    }
+                    toSend = &filteredMidi;
+                }
+
+                if (!toSend->isEmpty() && lane->midiOut != nullptr)
+                    lane->midiOut->sendBlockOfMessages(*toSend,
+                                                        juce::Time::getMillisecondCounterHiRes(),
+                                                        sampleRate);
+
+                if (!toSend->isEmpty() && targetIdx >= 0 && targetIdx < static_cast<int>(lanes.size()))
+                {
+                    auto& targetPtr = lanes[static_cast<size_t>(targetIdx)];
+                    if (targetPtr != nullptr && targetPtr.get() != lane.get()
+                        && (targetPtr->type == LaneType::midi || targetPtr->type == LaneType::vst))
+                    {
+                        const int targetInCh = targetPtr->midiInChannel.load();
+                        const juce::SpinLock::ScopedTryLockType tLock(targetPtr->midiInLock);
+                        if (tLock.isLocked())
+                        {
+                            for (const auto meta : *toSend)
+                            {
+                                const auto msg = meta.getMessage();
+                                if (targetInCh == 0 || !msg.isNoteOnOrOff() || msg.getChannel() == targetInCh)
+                                    targetPtr->liveMidiIn.addEvent(msg, meta.samplePosition);
+                            }
+                        }
                     }
                 }
             }
@@ -2361,6 +2381,8 @@ bool StudioEngine::saveProject(const juce::File& file)
                 element->setAttribute("midiOut", lane->midiOutId);
             element->setAttribute("midiInCh", lane->midiInChannel.load());
             element->setAttribute("midiOutCh", lane->midiOutChannel.load());
+            element->setAttribute("midiTargetLane", lane->midiTargetLane.load());
+            element->setAttribute("midiRouteCh", lane->midiRouteChannel.load());
             element->setAttribute("audioInCh", lane->audioInputChannel.load());
             element->setAttribute("audioInStereo", lane->audioInputStereo.load());
             element->setAttribute("monitor", lane->inputMonitor.load());
@@ -2551,6 +2573,8 @@ bool StudioEngine::loadProject(const juce::File& file)
         setLaneMidiOutput(laneIdx, element->getStringAttribute("midiOut"));
         setLaneMidiInputChannel(laneIdx, element->getIntAttribute("midiInCh", 0));
         setLaneMidiOutputChannel(laneIdx, element->getIntAttribute("midiOutCh", 1));
+        setLaneMidiTarget(laneIdx, element->getIntAttribute("midiTargetLane", -1));
+        setLaneMidiRouteChannel(laneIdx, element->getIntAttribute("midiRouteCh", 0));
         setLaneAudioInput(laneIdx, element->getIntAttribute("audioInCh", -1), element->getBoolAttribute("audioInStereo", false));
         setLaneInputMonitor(laneIdx, element->getBoolAttribute("monitor", false));
 
@@ -3127,6 +3151,17 @@ void StudioEngine::clearAutomationLanePoints(int autoId)
         onAutomationChanged();
 }
 
+void StudioEngine::clearAllAutomationLanes()
+{
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        automationLanes = std::make_shared<const AutomationLaneList>();
+    }
+    dirty.store(true);
+    if (onAutomationChanged)
+        onAutomationChanged();
+}
+
 void StudioEngine::setAutomationLaneEnabled(int autoId, bool enabled)
 {
     {
@@ -3422,6 +3457,24 @@ void StudioEngine::setLaneMidiOutputChannel(int laneIndex, int channel)
     if (auto* lane = getLane(laneIndex))
     {
         lane->midiOutChannel.store(juce::jlimit(1, 16, channel));
+        dirty.store(true);
+    }
+}
+
+void StudioEngine::setLaneMidiTarget(int laneIndex, int targetLaneIndex)
+{
+    if (auto* lane = getLane(laneIndex))
+    {
+        lane->midiTargetLane.store(targetLaneIndex);
+        dirty.store(true);
+    }
+}
+
+void StudioEngine::setLaneMidiRouteChannel(int laneIndex, int channel)
+{
+    if (auto* lane = getLane(laneIndex))
+    {
+        lane->midiRouteChannel.store(juce::jlimit(0, 16, channel));
         dirty.store(true);
     }
 }

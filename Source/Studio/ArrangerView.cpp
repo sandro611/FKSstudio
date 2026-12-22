@@ -1553,27 +1553,77 @@ void LaneHeaders::rebuild()
             const auto outs = juce::MidiOutput::getAvailableDevices();
             header->midiOutIds.clear();
             header->midiOutBox.clear(juce::dontSendNotification);
-            header->midiOutBox.addItem("MIDI Out: Off", 1);
+            header->midiOutBox.addItem("MIDI: Off", 1);
+
             int selOut = 1;
+            int nextId = 2;
+            const int curTarget = lane->midiTargetLane.load();
+
+            for (int t = 0; t < engine.getNumLanes(); ++t)
+            {
+                if (t == i) continue;
+                auto* tl = engine.getLane(t);
+                if (tl == nullptr || (tl->type != LaneType::midi && tl->type != LaneType::vst))
+                    continue;
+                const juce::String prefix = (tl->type == LaneType::vst) ? "VST: " : "MIDI: ";
+                header->midiOutIds.add("LANE:" + juce::String(t));
+                header->midiOutBox.addItem(prefix + tl->name, nextId);
+                if (curTarget == t)
+                    selOut = nextId;
+                ++nextId;
+            }
             for (int k = 0; k < outs.size(); ++k)
             {
-                header->midiOutIds.add(outs[k].identifier);
-                header->midiOutBox.addItem("OUT: " + outs[k].name, k + 2);
-                if (outs[k].identifier == lane->midiOutId)
-                    selOut = k + 2;
+                header->midiOutIds.add("DEV:" + outs[k].identifier);
+                header->midiOutBox.addItem("OUT: " + outs[k].name, nextId);
+                if (curTarget < 0 && outs[k].identifier == lane->midiOutId)
+                    selOut = nextId;
+                ++nextId;
             }
+
             header->midiOutBox.setSelectedId(selOut, juce::dontSendNotification);
-            header->midiOutBox.setTooltip("MIDI Out device");
+            header->midiOutBox.setTooltip("MIDI target (VST/MIDI lane or device)");
             header->midiOutBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
             header->midiOutBox.setColour(juce::ComboBox::textColourId, textColour);
             header->midiOutBox.setColour(juce::ComboBox::outlineColourId, lineColour);
             header->midiOutBox.onChange = [this, i, h = header.get()]
             {
                 const int idx = h->midiOutBox.getSelectedId() - 2;
-                const auto id = (idx >= 0 && idx < h->midiOutIds.size()) ? h->midiOutIds[idx] : juce::String();
-                engine.setLaneMidiOutput(i, id);
+                if (idx < 0 || idx >= h->midiOutIds.size())
+                {
+                    engine.setLaneMidiTarget(i, -1);
+                    engine.setLaneMidiOutput(i, {});
+                    return;
+                }
+                const auto entry = h->midiOutIds[idx];
+                if (entry.startsWith("LANE:"))
+                {
+                    engine.setLaneMidiOutput(i, {});
+                    engine.setLaneMidiTarget(i, entry.substring(5).getIntValue());
+                }
+                else if (entry.startsWith("DEV:"))
+                {
+                    engine.setLaneMidiTarget(i, -1);
+                    engine.setLaneMidiOutput(i, entry.substring(4));
+                }
             };
             addAndMakeVisible(header->midiOutBox);
+
+            header->midiOutChBox.clear(juce::dontSendNotification);
+            header->midiOutChBox.addItem("ALL", 1);
+            for (int ch = 1; ch <= 16; ++ch)
+                header->midiOutChBox.addItem(juce::String(ch), ch + 1);
+            header->midiOutChBox.setSelectedId(juce::jlimit(0, 16, lane->midiRouteChannel.load()) + 1,
+                                               juce::dontSendNotification);
+            header->midiOutChBox.setTooltip("MIDI channel filter");
+            header->midiOutChBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            header->midiOutChBox.setColour(juce::ComboBox::textColourId, textColour);
+            header->midiOutChBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+            header->midiOutChBox.onChange = [this, i, h = header.get()]
+            {
+                engine.setLaneMidiRouteChannel(i, juce::jlimit(0, 16, h->midiOutChBox.getSelectedId() - 1));
+            };
+            addAndMakeVisible(header->midiOutChBox);
         }
 
         headers.push_back(std::move(header));
@@ -1640,7 +1690,8 @@ void LaneHeaders::resized()
         }
         else if (h.type == LaneType::tracker)
         {
-            h.midiOutBox.setBounds(8, y + 53, getWidth() - 18, 20);
+            h.midiOutBox.setBounds(8, y + 53, getWidth() - 62, 20);
+            h.midiOutChBox.setBounds(getWidth() - 52, y + 53, 42, 20);
         }
     }
 

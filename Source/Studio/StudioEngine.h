@@ -226,6 +226,8 @@ public:
     juce::String midiOutId;
     std::atomic<int> midiInChannel { 0 };  // 0 = ALL, 1..16 = specific input channel
     std::atomic<int> midiOutChannel { 1 }; // 1..16 = output channel
+    std::atomic<int> midiTargetLane { -1 }; // -1 = none, 0..N-1 = specific MIDI/VST target lane (tracker routing)
+    std::atomic<int> midiRouteChannel { 0 }; // 0 = ALL, 1..16 = channel filter for tracker MIDI output
     std::unique_ptr<juce::MidiInput> midiIn;
     std::unique_ptr<juce::MidiOutput> midiOut;
     std::unique_ptr<juce::MidiInputCallback> midiInCallback;
@@ -319,6 +321,8 @@ public:
     void setLaneMidiOutput(int laneIndex, const juce::String& deviceIdentifier);
     void setLaneMidiInputChannel(int laneIndex, int channel);
     void setLaneMidiOutputChannel(int laneIndex, int channel);
+    void setLaneMidiTarget(int laneIndex, int targetLaneIndex);
+    void setLaneMidiRouteChannel(int laneIndex, int channel);
     void setLaneAudioInput(int laneIndex, int startChannel, bool stereo);
     void setLaneInputMonitor(int laneIndex, bool shouldMonitor);
     int getAvailableAudioInputChannels() const;
@@ -394,6 +398,7 @@ public:
     int addAutomationLane(const AutomationParamDesc& target);
     void removeAutomationLane(int autoId);
     void clearAutomationLanePoints(int autoId);
+    void clearAllAutomationLanes();
     void setAutomationLaneEnabled(int autoId, bool enabled);
     void setAutomationLaneArmed(int autoId, bool armed);
     void setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase);

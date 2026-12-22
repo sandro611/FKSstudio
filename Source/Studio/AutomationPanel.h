@@ -57,6 +57,7 @@ private:
     juce::TextButton recOnlyBtn { "REC AUTO ONLY" };
     juce::TextButton enableBtn { "ON" };
     juce::TextButton clearBtn { "CLEAR" };
+    juce::TextButton clearAllBtn { "CLEAR ALL" };
     juce::TextButton deleteBtn { "DEL" };
     juce::TextButton closeBtn { "X" };
 

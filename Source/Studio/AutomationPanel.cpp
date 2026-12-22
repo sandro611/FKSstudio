@@ -504,6 +504,16 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(clearBtn);
 
+    styleAutoButton(clearAllBtn, false);
+    clearAllBtn.setTooltip("Remove all automation lanes");
+    clearAllBtn.onClick = [this]
+    {
+        engine.clearAllAutomationLanes();
+        selectedAutoId = -1;
+        refreshLaneList();
+    };
+    addAndMakeVisible(clearAllBtn);
+
     styleAutoButton(deleteBtn, false);
     deleteBtn.setTooltip("Remove the selected automation lane");
     deleteBtn.onClick = [this]
@@ -707,6 +717,7 @@ void AutomationPanel::syncToolbarButtons()
     armBtn.setEnabled(hasLane);
     enableBtn.setEnabled(hasLane);
     clearBtn.setEnabled(hasLane);
+    clearAllBtn.setEnabled(!laneIds.empty());
     deleteBtn.setEnabled(hasLane);
     armBtn.setToggleState(hasLane && lane->armed, juce::dontSendNotification);
     enableBtn.setToggleState(hasLane && lane->enabled, juce::dontSendNotification);
@@ -784,9 +795,11 @@ void AutomationPanel::resized()
     top.removeFromLeft(6);
     enableBtn.setBounds(top.removeFromLeft(44));
     top.removeFromLeft(4);
-    clearBtn.setBounds(top.removeFromLeft(56));
+    clearBtn.setBounds(top.removeFromLeft(54));
     top.removeFromLeft(4);
-    deleteBtn.setBounds(top.removeFromLeft(44));
+    clearAllBtn.setBounds(top.removeFromLeft(74));
+    top.removeFromLeft(4);
+    deleteBtn.setBounds(top.removeFromLeft(42));
 
     closeBtn.setBounds(top.removeFromRight(28));
     top.removeFromRight(8);
