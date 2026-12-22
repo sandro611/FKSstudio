@@ -1476,10 +1476,15 @@ void PianoRollView::refreshHeader()
                            juce::dontSendNotification);
     }
     if (lane->fxRack.getNumSlots() > 0)
+    {
         instBtn.setButtonText("INST: " + lane->fxRack.getPluginName(0));
         vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
+    }
     else
+    {
         instBtn.setButtonText("INST: SELECT VST...");
+        vstUiBtn.setToggleState(false, juce::dontSendNotification);
+    }
 }
 
 void PianoRollView::showInstrumentMenu()
