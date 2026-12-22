@@ -6,8 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    timeout-minutes: 45
     #  Ubuntu 22.04 on purpose: a plugin built against an older glibc also runs on newer systems,
     #  but not the other way round.
     runs-on: ubuntu-22.04

@@ -6,8 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    timeout-minutes: 45
     #  Pinned on purpose: windows-latest no longer installs Visual Studio 2022,
     #  and this project is built against it locally. Pinning keeps CI and the
     #  desktop on the same compiler.
