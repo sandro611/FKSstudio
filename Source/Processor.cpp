@@ -865,6 +865,13 @@ void FrankensteinAudioProcessor::initialiseEmptyPatterns()
         trackPlaybackEnabled[static_cast<size_t>(ch)].store(true);
         trackPlaybackQueued[static_cast<size_t>(ch)].store(false);
         trackMidiChannel[static_cast<size_t>(ch)].store(ch + 1, std::memory_order_relaxed);
+        trackMidiOctave[static_cast<size_t>(ch)].store(0, std::memory_order_relaxed);
+        trackMidiVelocity[static_cast<size_t>(ch)].store(100, std::memory_order_relaxed);
+        trackMidiAttack[static_cast<size_t>(ch)].store(0, std::memory_order_relaxed);
+        trackMidiDecay[static_cast<size_t>(ch)].store(64, std::memory_order_relaxed);
+        trackMidiSustain[static_cast<size_t>(ch)].store(100, std::memory_order_relaxed);
+        trackMidiRelease[static_cast<size_t>(ch)].store(32, std::memory_order_relaxed);
+        trackMidiAdsrDirty[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
         trackAudioInputChannel[static_cast<size_t>(ch)].store(0, std::memory_order_relaxed);
     }
     for (auto& pattern : patternBank)
@@ -2010,15 +2017,26 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
 
         const int activePat = getCurrentPattern();
         const bool isMidiTrk = isTrackMidi(activePat, channel);
+        if (isMidiTrk && trackMidiAdsrDirty[trackIndex].exchange(false, std::memory_order_relaxed))
+        {
+            const int midiCh = getTrackMidiChannel(channel);
+            const auto ccOffset = juce::jlimit(0, juce::jmax(0, blockFrames - 1), sampleOffset);
+            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 73, getTrackMidiAttack(channel)), ccOffset);
+            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 75, getTrackMidiDecay(channel)), ccOffset);
+            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 79, getTrackMidiSustain(channel)), ccOffset);
+            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 72, getTrackMidiRelease(channel)), ccOffset);
+        }
         if (playsNote && isMidiTrk)
         {
             const auto delayTicks = command == CmdDelay ? juce::jlimit(0, ft::kTicksPerLine - 1, x) : 0;
             const auto midiOffset = juce::jlimit(0, juce::jmax(0, blockFrames - 1),
                                                  sampleOffset + juce::roundToInt(delayTicks * framesPerTick));
             const int midiCh = getTrackMidiChannel(channel);
-            outputMidi.addEvent(juce::MidiMessage::noteOn(midiCh, cell.note,
-                                                          static_cast<juce::uint8>(cell.velocity)), midiOffset);
-            activeMidiNotes[trackIndex] = cell.note;
+            const int shiftedNote = juce::jlimit(0, 127, cell.note + getTrackMidiOctave(channel) * 12);
+            const int scaledVel = juce::jlimit(1, 127, juce::roundToInt(cell.velocity * (getTrackMidiVelocity(channel) * 0.01f)));
+            outputMidi.addEvent(juce::MidiMessage::noteOn(midiCh, shiftedNote,
+                                                          static_cast<juce::uint8>(scaledVel)), midiOffset);
+            activeMidiNotes[trackIndex] = shiftedNote;
         }
 
         auto& engine = engines[trackIndex];
@@ -2625,6 +2643,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
 
     juce::ValueTree routing("ClipTrackTypes");
     juce::String clipTypeStr, trackTypeStr, midiChStr, audioInStr;
+    juce::String midiOctStr, midiVelStr, midiAtkStr, midiDecStr, midiSusStr, midiRelStr;
     for (int p = 0; p < patternCount; ++p)
     {
         clipTypeStr << (p > 0 ? "," : "") << static_cast<int>(getPatternClipType(p));
@@ -2635,11 +2654,23 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
     {
         midiChStr  << (ch > 0 ? "," : "") << getTrackMidiChannel(ch);
         audioInStr << (ch > 0 ? "," : "") << getTrackAudioInputChannel(ch);
+        midiOctStr << (ch > 0 ? "," : "") << getTrackMidiOctave(ch);
+        midiVelStr << (ch > 0 ? "," : "") << getTrackMidiVelocity(ch);
+        midiAtkStr << (ch > 0 ? "," : "") << getTrackMidiAttack(ch);
+        midiDecStr << (ch > 0 ? "," : "") << getTrackMidiDecay(ch);
+        midiSusStr << (ch > 0 ? "," : "") << getTrackMidiSustain(ch);
+        midiRelStr << (ch > 0 ? "," : "") << getTrackMidiRelease(ch);
     }
     routing.setProperty("clipTypes", clipTypeStr, nullptr);
     routing.setProperty("trackTypes", trackTypeStr, nullptr);
     routing.setProperty("midiCh", midiChStr, nullptr);
     routing.setProperty("audioIn", audioInStr, nullptr);
+    routing.setProperty("midiOct", midiOctStr, nullptr);
+    routing.setProperty("midiVel", midiVelStr, nullptr);
+    routing.setProperty("midiAtk", midiAtkStr, nullptr);
+    routing.setProperty("midiDec", midiDecStr, nullptr);
+    routing.setProperty("midiSus", midiSusStr, nullptr);
+    routing.setProperty("midiRel", midiRelStr, nullptr);
     for (auto old = state.getChildWithName("ClipTrackTypes"); old.isValid(); old = state.getChildWithName("ClipTrackTypes"))
         state.removeChild(old, nullptr);
     state.addChild(routing, -1, nullptr);
@@ -2843,6 +2874,24 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         const auto ai = juce::StringArray::fromTokens(routing.getProperty("audioIn").toString(), ",", "");
         for (int ch = 0; ch < juce::jmin(channelCount, ai.size()); ++ch)
             setTrackAudioInputChannel(ch, ai[ch].getIntValue());
+        const auto mo = juce::StringArray::fromTokens(routing.getProperty("midiOct").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, mo.size()); ++ch)
+            setTrackMidiOctave(ch, mo[ch].getIntValue());
+        const auto mv = juce::StringArray::fromTokens(routing.getProperty("midiVel").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, mv.size()); ++ch)
+            setTrackMidiVelocity(ch, mv[ch].getIntValue());
+        const auto ma = juce::StringArray::fromTokens(routing.getProperty("midiAtk").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, ma.size()); ++ch)
+            setTrackMidiAttack(ch, ma[ch].getIntValue());
+        const auto md = juce::StringArray::fromTokens(routing.getProperty("midiDec").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, md.size()); ++ch)
+            setTrackMidiDecay(ch, md[ch].getIntValue());
+        const auto ms = juce::StringArray::fromTokens(routing.getProperty("midiSus").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, ms.size()); ++ch)
+            setTrackMidiSustain(ch, ms[ch].getIntValue());
+        const auto mr = juce::StringArray::fromTokens(routing.getProperty("midiRel").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, mr.size()); ++ch)
+            setTrackMidiRelease(ch, mr[ch].getIntValue());
     }
 
     auto tracker = state.getChildWithName("TrackerData");
@@ -3197,6 +3246,82 @@ void FrankensteinAudioProcessor::setTrackAudioInputChannel(int track, int inputC
     if (track < 0 || track >= channelCount)
         return;
     trackAudioInputChannel[static_cast<size_t>(track)].store(juce::jlimit(0, 6, inputChoice), std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiOctave(int track) const
+{
+    if (track < 0 || track >= channelCount) return 0;
+    return juce::jlimit(-4, 4, trackMidiOctave[static_cast<size_t>(track)].load(std::memory_order_relaxed));
+}
+
+void FrankensteinAudioProcessor::setTrackMidiOctave(int track, int octave)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiOctave[static_cast<size_t>(track)].store(juce::jlimit(-4, 4, octave), std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiVelocity(int track) const
+{
+    if (track < 0 || track >= channelCount) return 100;
+    return juce::jlimit(0, 200, trackMidiVelocity[static_cast<size_t>(track)].load(std::memory_order_relaxed));
+}
+
+void FrankensteinAudioProcessor::setTrackMidiVelocity(int track, int velocityPct)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiVelocity[static_cast<size_t>(track)].store(juce::jlimit(0, 200, velocityPct), std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiAttack(int track) const
+{
+    if (track < 0 || track >= channelCount) return 0;
+    return juce::jlimit(0, 127, trackMidiAttack[static_cast<size_t>(track)].load(std::memory_order_relaxed));
+}
+
+void FrankensteinAudioProcessor::setTrackMidiAttack(int track, int val)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiAttack[static_cast<size_t>(track)].store(juce::jlimit(0, 127, val), std::memory_order_relaxed);
+    trackMidiAdsrDirty[static_cast<size_t>(track)].store(true, std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiDecay(int track) const
+{
+    if (track < 0 || track >= channelCount) return 64;
+    return juce::jlimit(0, 127, trackMidiDecay[static_cast<size_t>(track)].load(std::memory_order_relaxed));
+}
+
+void FrankensteinAudioProcessor::setTrackMidiDecay(int track, int val)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiDecay[static_cast<size_t>(track)].store(juce::jlimit(0, 127, val), std::memory_order_relaxed);
+    trackMidiAdsrDirty[static_cast<size_t>(track)].store(true, std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiSustain(int track) const
+{
+    if (track < 0 || track >= channelCount) return 100;
+    return juce::jlimit(0, 127, trackMidiSustain[static_cast<size_t>(track)].load(std::memory_order_relaxed));
+}
+
+void FrankensteinAudioProcessor::setTrackMidiSustain(int track, int val)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiSustain[static_cast<size_t>(track)].store(juce::jlimit(0, 127, val), std::memory_order_relaxed);
+    trackMidiAdsrDirty[static_cast<size_t>(track)].store(true, std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiRelease(int track) const
+{
+    if (track < 0 || track >= channelCount) return 32;
+    return juce::jlimit(0, 127, trackMidiRelease[static_cast<size_t>(track)].load(std::memory_order_relaxed));
+}
+
+void FrankensteinAudioProcessor::setTrackMidiRelease(int track, int val)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiRelease[static_cast<size_t>(track)].store(juce::jlimit(0, 127, val), std::memory_order_relaxed);
+    trackMidiAdsrDirty[static_cast<size_t>(track)].store(true, std::memory_order_relaxed);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

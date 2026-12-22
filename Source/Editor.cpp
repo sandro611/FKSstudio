@@ -1194,6 +1194,21 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     addAndMakeVisible(audioInLabel);
     addAndMakeVisible(audioInBox);
 
+    auto initMidiSlider = [this](juce::Slider& s, double minV, double maxV, double stepV, double defV, const juce::String& tip)
+    {
+        styleSlider(s);
+        s.setRange(minV, maxV, stepV);
+        s.setValue(defV, juce::dontSendNotification);
+        s.setTooltip(tip);
+        addChildComponent(s); // shown only for MIDI tracks
+    };
+    initMidiSlider(midiAttackSlider,   0, 127, 1,   0, "MIDI attack (CC 73)");
+    initMidiSlider(midiDecaySlider,    0, 127, 1,  64, "MIDI decay (CC 75)");
+    initMidiSlider(midiSustainSlider,  0, 127, 1, 100, "MIDI sustain (CC 79)");
+    initMidiSlider(midiReleaseSlider,  0, 127, 1,  32, "MIDI release (CC 72)");
+    initMidiSlider(midiVelocitySlider, 0, 200, 1, 100, "MIDI velocity scale (%)");
+    initMidiSlider(midiOctaveSlider,  -4,   4, 1,   0, "MIDI octave shift");
+
     for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
     {
         auto& clip = clipButtons[static_cast<size_t>(pattern)];
@@ -1471,6 +1486,42 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     {
         if (updatingFromModel) return;
         processor.setTrackAudioInputChannel(grid.getSelectedTrack(), juce::jmax(0, audioInBox.getSelectedId() - 1));
+    };
+    midiAttackSlider.onValueChange = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiAttack(grid.getSelectedTrack(), static_cast<int>(midiAttackSlider.getValue()));
+        refreshSampleEditLabels();
+    };
+    midiDecaySlider.onValueChange = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiDecay(grid.getSelectedTrack(), static_cast<int>(midiDecaySlider.getValue()));
+        refreshSampleEditLabels();
+    };
+    midiSustainSlider.onValueChange = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiSustain(grid.getSelectedTrack(), static_cast<int>(midiSustainSlider.getValue()));
+        refreshSampleEditLabels();
+    };
+    midiReleaseSlider.onValueChange = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiRelease(grid.getSelectedTrack(), static_cast<int>(midiReleaseSlider.getValue()));
+        refreshSampleEditLabels();
+    };
+    midiVelocitySlider.onValueChange = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiVelocity(grid.getSelectedTrack(), static_cast<int>(midiVelocitySlider.getValue()));
+        refreshSampleEditLabels();
+    };
+    midiOctaveSlider.onValueChange = [this]
+    {
+        if (updatingFromModel) return;
+        processor.setTrackMidiOctave(grid.getSelectedTrack(), static_cast<int>(midiOctaveSlider.getValue()));
+        refreshSampleEditLabels();
     };
     lengthAttachment = std::make_unique<ComboAttachment>(processor.parameters, "length", lengthBox);
     runAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "run", runButton);
@@ -2101,13 +2152,60 @@ void FrankensteinAudioProcessorEditor::refreshSampleEditLabels()
     stretchAlgoBox.setEnabled(!isMidiTrk);
     midiChBox.setEnabled(isMidiTrk);
     audioInBox.setEnabled(isMidiTrk);
+
+    const int mAtk = processor.getTrackMidiAttack(activeTrk);
+    const int mDec = processor.getTrackMidiDecay(activeTrk);
+    const int mSus = processor.getTrackMidiSustain(activeTrk);
+    const int mRel = processor.getTrackMidiRelease(activeTrk);
+    const int mVel = processor.getTrackMidiVelocity(activeTrk);
+    const int mOct = processor.getTrackMidiOctave(activeTrk);
+    midiAttackSlider.setValue(mAtk, juce::dontSendNotification);
+    midiDecaySlider.setValue(mDec, juce::dontSendNotification);
+    midiSustainSlider.setValue(mSus, juce::dontSendNotification);
+    midiReleaseSlider.setValue(mRel, juce::dontSendNotification);
+    midiVelocitySlider.setValue(mVel, juce::dontSendNotification);
+    midiOctaveSlider.setValue(mOct, juce::dontSendNotification);
+
+    trimStartSlider.setVisible(!isMidiTrk);
+    trimEndSlider.setVisible(!isMidiTrk);
+    fadeInSlider.setVisible(!isMidiTrk);
+    fadeOutSlider.setVisible(!isMidiTrk);
+    gainSlider.setVisible(!isMidiTrk);
+    tuneSemiSlider.setVisible(!isMidiTrk);
+    tuneCentsSlider.setVisible(!isMidiTrk);
+    clearTrimButton.setVisible(!isMidiTrk);
+    normalizeButton.setVisible(!isMidiTrk);
+    reverseSampleButton.setVisible(!isMidiTrk);
+    loopButton.setVisible(!isMidiTrk);
+
+    midiAttackSlider.setVisible(isMidiTrk);
+    midiDecaySlider.setVisible(isMidiTrk);
+    midiSustainSlider.setVisible(isMidiTrk);
+    midiReleaseSlider.setVisible(isMidiTrk);
+    midiVelocitySlider.setVisible(isMidiTrk);
+    midiOctaveSlider.setVisible(isMidiTrk);
+
     updatingFromModel = false;
-    trimStartLabel.setText("TRIM IN  " + formatSeconds(settings.startFrame, sample.sampleRate), juce::dontSendNotification);
-    trimEndLabel.setText("TRIM OUT  " + formatSeconds(endFrame, sample.sampleRate), juce::dontSendNotification);
-    fadeInLabel.setText("FADE IN  " + formatSeconds(juce::roundToInt(settings.fadeInFrames), sample.sampleRate), juce::dontSendNotification);
-    fadeOutLabel.setText("FADE OUT  " + formatSeconds(juce::roundToInt(settings.fadeOutFrames), sample.sampleRate), juce::dontSendNotification);
-    gainLabel.setText("GAIN  " + juce::String(settings.gain, 2) + " x", juce::dontSendNotification);
-    tuneLabel.setText("TUNE  " + juce::String(settings.tuneSemitones) + " st  " + juce::String(settings.tuneCents) + " c", juce::dontSendNotification);
+    if (isMidiTrk)
+    {
+        editSectionLabel.setText("MIDI EDIT  -  OCTAVE, VELOCITY & ADSR (CC 73 / 75 / 79 / 72)", juce::dontSendNotification);
+        trimStartLabel.setText("ATTACK  " + juce::String(mAtk), juce::dontSendNotification);
+        trimEndLabel.setText("DECAY  " + juce::String(mDec), juce::dontSendNotification);
+        fadeInLabel.setText("SUSTAIN  " + juce::String(mSus), juce::dontSendNotification);
+        fadeOutLabel.setText("RELEASE  " + juce::String(mRel), juce::dontSendNotification);
+        gainLabel.setText("VELOCITY  " + juce::String(mVel) + "%", juce::dontSendNotification);
+        tuneLabel.setText("OCTAVE  " + juce::String(mOct >= 0 ? "+" : "") + juce::String(mOct), juce::dontSendNotification);
+    }
+    else
+    {
+        editSectionLabel.setText("SAMPLE EDIT  -  DRAG ORANGE HANDLES TO TRIM, GREEN LINES TO SLICE", juce::dontSendNotification);
+        trimStartLabel.setText("TRIM IN  " + formatSeconds(settings.startFrame, sample.sampleRate), juce::dontSendNotification);
+        trimEndLabel.setText("TRIM OUT  " + formatSeconds(endFrame, sample.sampleRate), juce::dontSendNotification);
+        fadeInLabel.setText("FADE IN  " + formatSeconds(juce::roundToInt(settings.fadeInFrames), sample.sampleRate), juce::dontSendNotification);
+        fadeOutLabel.setText("FADE OUT  " + formatSeconds(juce::roundToInt(settings.fadeOutFrames), sample.sampleRate), juce::dontSendNotification);
+        gainLabel.setText("GAIN  " + juce::String(settings.gain, 2) + " x", juce::dontSendNotification);
+        tuneLabel.setText("TUNE  " + juce::String(settings.tuneSemitones) + " st  " + juce::String(settings.tuneCents) + " c", juce::dontSendNotification);
+    }
 }
 
 void FrankensteinAudioProcessorEditor::timerCallback()
@@ -2619,6 +2717,12 @@ void FrankensteinAudioProcessorEditor::resized()
     tuneLabel.setBounds(218, 458, 220, 13);
     tuneSemiSlider.setBounds(218, 472, 180, 22);
     tuneCentsSlider.setBounds(410, 472, 168, 22);
+    midiAttackSlider.setBounds(26, 432, 190, 22);
+    midiDecaySlider.setBounds(226, 432, 190, 22);
+    midiSustainSlider.setBounds(426, 432, 190, 22);
+    midiReleaseSlider.setBounds(626, 432, 190, 22);
+    midiVelocitySlider.setBounds(26, 472, 180, 22);
+    midiOctaveSlider.setBounds(218, 472, 360, 22);
     normalizeButton.setBounds(594, 470, 120, 24);
     reverseSampleButton.setBounds(722, 470, 104, 24);
     loopButton.setBounds(834, 470, 124, 24);

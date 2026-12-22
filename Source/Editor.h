@@ -462,6 +462,8 @@ private:
     juce::Label timeModeLabel, fitLinesLabel, sampleBpmLabel;
     juce::Label clipTypeLabel, trackTypeLabel, midiChLabel, audioInLabel;
     juce::ComboBox clipTypeBox, trackTypeBox, midiChBox, audioInBox;
+    juce::Slider midiAttackSlider, midiDecaySlider, midiSustainSlider, midiReleaseSlider;
+    juce::Slider midiVelocitySlider, midiOctaveSlider;
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;

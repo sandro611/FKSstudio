@@ -194,6 +194,18 @@ public:
     void setTrackMidiChannel(int track, int midiChannel);
     int getTrackAudioInputChannel(int track) const;
     void setTrackAudioInputChannel(int track, int inputChoice);
+    int getTrackMidiOctave(int track) const;
+    void setTrackMidiOctave(int track, int octave);
+    int getTrackMidiVelocity(int track) const;
+    void setTrackMidiVelocity(int track, int velocityPct);
+    int getTrackMidiAttack(int track) const;
+    void setTrackMidiAttack(int track, int val);
+    int getTrackMidiDecay(int track) const;
+    void setTrackMidiDecay(int track, int val);
+    int getTrackMidiSustain(int track) const;
+    void setTrackMidiSustain(int track, int val);
+    int getTrackMidiRelease(int track) const;
+    void setTrackMidiRelease(int track, int val);
 
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage);
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage, bool resetSettings);
@@ -304,6 +316,13 @@ private:
     std::array<std::array<std::atomic<int>, channelCount>, patternCount> patternTrackType {};
     std::array<std::atomic<int>, channelCount> trackMidiChannel {};
     std::array<std::atomic<int>, channelCount> trackAudioInputChannel {};
+    std::array<std::atomic<int>, channelCount> trackMidiOctave {};
+    std::array<std::atomic<int>, channelCount> trackMidiVelocity {};
+    std::array<std::atomic<int>, channelCount> trackMidiAttack {};
+    std::array<std::atomic<int>, channelCount> trackMidiDecay {};
+    std::array<std::atomic<int>, channelCount> trackMidiSustain {};
+    std::array<std::atomic<int>, channelCount> trackMidiRelease {};
+    std::array<std::atomic<bool>, channelCount> trackMidiAdsrDirty {};
     juce::AudioBuffer<float> inputSnapshot;
     std::array<std::atomic<bool>, channelCount> trackPlaybackQueued {};
 
