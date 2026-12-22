@@ -20,13 +20,15 @@ struct ColourTheme
     float panelTint;           // how strongly the dark panels pick up the accent's hue (1 = as the base palette)
 };
 
-inline const std::array<ColourTheme, 6> colourThemes { {
+inline const std::array<ColourTheme, 8> colourThemes { {
     { "Yellow", 0xFFFCBA00, 1.00f },     // #FCBA00
     { "Blue",   0xFF0024F0, 0.95f },     // #0024F0
     { "Red",    0xFFD12600, 1.05f },     // #D12600
     { "Green",  0xFF72D600, 0.85f },     // #72D600
     { "Orange", 0xFFFF5900, 1.00f },     // #FF5900
-    { "White",  0xFFD4FFFB, 0.06f }      // #D4FFFB
+    { "White",  0xFFF1F2ED, 0.06f },     // #F1F2ED
+    { "Pink",   0xFFFCBAFF, 0.85f },     // #FCBAFF
+    { "Gum",    0xFFFFBFBF, 0.80f }      // #FFBFBF
 } };
 
 inline constexpr int baseColourTheme = 4;   // Orange
