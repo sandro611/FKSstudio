@@ -601,129 +601,6 @@ private:
     float smoothed = 0.0f;
 };
 
-class TransportSymbolButton final : public juce::Button
-{
-public:
-    enum class Symbol { playStop, rec, recAuto, loop };
-
-    TransportSymbolButton(const juce::String& name, Symbol sym)
-        : juce::Button(name), symbol(sym)
-    {
-        setClickingTogglesState(true);
-    }
-
-    void setColours(juce::Colour bg, juce::Colour bgOn, juce::Colour fg, juce::Colour fgOn)
-    {
-        colBg = bg;
-        colBgOn = bgOn;
-        colFg = fg;
-        colFgOn = fgOn;
-        repaint();
-    }
-
-    void setActiveRecording(bool isRec)
-    {
-        if (activeRecording != isRec)
-        {
-            activeRecording = isRec;
-            repaint();
-        }
-    }
-
-    void paintButton(juce::Graphics& g, bool highlighted, bool down) override
-    {
-        const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
-        const bool on = getToggleState();
-        juce::Colour bg = on ? colBgOn : colBg;
-        if (down)
-            bg = bg.darker(0.18f);
-        else if (highlighted)
-            bg = bg.brighter(0.10f);
-
-        g.setColour(bg);
-        g.fillRoundedRectangle(bounds, 4.0f);
-        g.setColour(on ? colFgOn.withAlpha(0.65f) : lineColour);
-        g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
-
-        const juce::Colour fg = on ? colFgOn : colFg;
-        const auto cx = bounds.getCentreX();
-        const auto cy = bounds.getCentreY();
-        g.setColour(fg);
-
-        switch (symbol)
-        {
-            case Symbol::playStop:
-            {
-                if (on)
-                {
-                    // Stop square
-                    g.fillRoundedRectangle(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f, 1.2f);
-                }
-                else
-                {
-                    // Play triangle
-                    juce::Path p;
-                    p.addTriangle(cx - 4.5f, cy - 6.0f, cx - 4.5f, cy + 6.0f, cx + 6.0f, cy);
-                    g.fillPath(p);
-                }
-                break;
-            }
-            case Symbol::rec:
-            {
-                const float r = activeRecording ? 6.0f : 5.2f;
-                g.setColour(on ? juce::Colours::white : juce::Colour(0xffe04848));
-                g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-                if (on && !activeRecording)
-                {
-                    g.setColour(juce::Colours::white.withAlpha(0.85f));
-                    g.drawEllipse(cx - 7.8f, cy - 7.8f, 15.6f, 15.6f, 1.2f);
-                }
-                break;
-            }
-            case Symbol::recAuto:
-            {
-                // Small red rec dot + automation curve underneath
-                const juce::Colour dotCol = on ? juce::Colours::white : juce::Colour(0xffe04848);
-                g.setColour(dotCol);
-                g.fillEllipse(cx - 3.6f, cy - 6.8f, 7.2f, 7.2f);
-                juce::Path curve;
-                curve.startNewSubPath(cx - 7.5f, cy + 5.8f);
-                curve.lineTo(cx - 2.0f, cy + 2.5f);
-                curve.lineTo(cx + 3.0f, cy + 6.0f);
-                curve.lineTo(cx + 7.5f, cy + 1.8f);
-                g.setColour(on ? juce::Colours::white : fg);
-                g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                g.fillEllipse(cx - 3.6f, cy + 1.0f, 3.2f, 3.2f);
-                g.fillEllipse(cx + 1.4f, cy + 4.4f, 3.2f, 3.2f);
-                break;
-            }
-            case Symbol::loop:
-            {
-                juce::Path arc;
-                arc.addRoundedRectangle(cx - 7.0f, cy - 4.8f, 14.0f, 9.6f, 3.8f);
-                g.strokePath(arc, juce::PathStrokeType(1.6f));
-                // Right arrow head on top edge
-                juce::Path a1;
-                a1.addTriangle(cx + 1.5f, cy - 7.3f, cx + 1.5f, cy - 2.3f, cx + 5.2f, cy - 4.8f);
-                g.fillPath(a1);
-                // Left arrow head on bottom edge
-                juce::Path a2;
-                a2.addTriangle(cx - 1.5f, cy + 2.3f, cx - 1.5f, cy + 7.3f, cx - 5.2f, cy + 4.8f);
-                g.fillPath(a2);
-                break;
-            }
-        }
-    }
-
-private:
-    Symbol symbol;
-    bool activeRecording = false;
-    juce::Colour colBg   { 0xff222832 };
-    juce::Colour colBgOn { 0xff3b5250 };
-    juce::Colour colFg   { 0xffe6e9ef };
-    juce::Colour colFgOn { 0xff4ecdc4 };
-};
-
 class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
@@ -739,22 +616,21 @@ public:
         engine.onLanesChanged = [this] { refreshLanes(); automationPanel.refreshParameterList(); };
         engine.onAutomationChanged = [this] { automationPanel.refreshLaneList(); };
 
-        arrangerBtn.setClickingTogglesState(true);
-        seqBtn.setClickingTogglesState(true);
-        trackerBtn.setClickingTogglesState(true);
-        bakeBtn.setClickingTogglesState(true);
+        trackerBtn.setTooltip("Tracker view (8 tracks, 16 clips per lane)");
+        arrangerBtn.setTooltip("Arranger timeline");
+        seqBtn.setTooltip("Live Sequences (Bitwig-style horizontal clip grid linked to every lane's instrument and FX)");
+        mixerBtn.setTooltip("Show or hide the Mixer");
+        bakeBtn.setTooltip("Bake (offline export & loudness)");
         arrangerBtn.setRadioGroupId(1);
         seqBtn.setRadioGroupId(1);
         trackerBtn.setRadioGroupId(1);
         bakeBtn.setRadioGroupId(1);
         trackerBtn.setToggleState(true, juce::dontSendNotification);
-        seqBtn.setTooltip("Live Sequences (Bitwig-style horizontal clip grid linked to every lane's instrument and FX)");
         arrangerBtn.onClick = [this] { showPage(ActivePage::arranger); };
         seqBtn.onClick      = [this] { showPage(ActivePage::sequences); };
         trackerBtn.onClick  = [this] { showPage(ActivePage::tracker); };
         bakeBtn.onClick     = [this] { showPage(ActivePage::bake); };
 
-        mixerBtn.setClickingTogglesState(true);
         mixerBtn.setToggleState(showingMixer, juce::dontSendNotification);
         mixerBtn.onClick = [this]
         {
@@ -773,7 +649,6 @@ public:
             resized();
         };
 
-        autoBtn.setClickingTogglesState(true);
         autoBtn.setTooltip("Show or hide the Automation Lanes panel");
         autoBtn.onClick = [this]
         {
@@ -825,6 +700,12 @@ public:
                 engine.play();
         };
 
+        rewindBtn.setTooltip("Jump playhead to 001:1 (Numpad .)");
+        newBtn.setTooltip("New project");
+        openBtn.setTooltip("Open project");
+        saveBtn.setTooltip("Save project (Ctrl+S)");
+        saveAsBtn.setTooltip("Save project as (Ctrl+Shift+S)");
+        audioBtn.setTooltip("Preferences (Audio, MIDI, VST3, OpenGL GPU UI, Manual)");
         rewindBtn.onClick = [this] { engine.setPositionBeats(0.0); };
 
         tempoSlider.setRange(20.0, 300.0, 0.1);
@@ -850,7 +731,6 @@ public:
         saveAsBtn.onClick = [this] { saveProjectAs(); };
         audioBtn.onClick = [this] { openAudioSettings(); };
 
-        onTopBtn.setClickingTogglesState(true);
         onTopBtn.setToggleState(false, juce::dontSendNotification);
         onTopBtn.setTooltip("ON: DAW stays always on top. OFF: VST plugin windows stay on top and DAW sits in the background");
         onTopBtn.onClick = [this]
@@ -1005,28 +885,28 @@ public:
     void resized() override
     {
         auto top = getLocalBounds().removeFromTop(44).reduced(10, 8);
-        trackerBtn.setBounds(top.removeFromLeft(78));
-        top.removeFromLeft(4);
-        arrangerBtn.setBounds(top.removeFromLeft(84));
-        top.removeFromLeft(4);
-        seqBtn.setBounds(top.removeFromLeft(46));
-        top.removeFromLeft(4);
-        mixerBtn.setBounds(top.removeFromLeft(58));
-        top.removeFromLeft(4);
-        bakeBtn.setBounds(top.removeFromLeft(58));
-        top.removeFromLeft(4);
-        autoBtn.setBounds(top.removeFromLeft(56));
-        top.removeFromLeft(6);
-        scaleBox.setBounds(top.removeFromLeft(70));
-        top.removeFromLeft(6);
-        undoBtn.setBounds(top.removeFromLeft(48));
+        trackerBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
-        redoBtn.setBounds(top.removeFromLeft(48));
+        arrangerBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        seqBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        mixerBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        bakeBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        autoBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(8);
-        laneBox.setBounds(top.removeFromLeft(110));
+        scaleBox.setBounds(top.removeFromLeft(68));
+        top.removeFromLeft(6);
+        undoBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        redoBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(8);
+        laneBox.setBounds(top.removeFromLeft(120));
         top.removeFromLeft(14);
 
-        rewindBtn.setBounds(top.removeFromLeft(36));
+        rewindBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(4);
         playBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
@@ -1042,17 +922,17 @@ public:
 
         themeBox.setBounds(top.removeFromRight(94));
         top.removeFromRight(6);
-        onTopBtn.setBounds(top.removeFromRight(62));
-        top.removeFromRight(4);
-        audioBtn.setBounds(top.removeFromRight(92));
+        onTopBtn.setBounds(top.removeFromRight(34));
+        top.removeFromRight(3);
+        audioBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(8);
-        saveAsBtn.setBounds(top.removeFromRight(68));
-        top.removeFromRight(4);
-        saveBtn.setBounds(top.removeFromRight(54));
-        top.removeFromRight(4);
-        openBtn.setBounds(top.removeFromRight(54));
-        top.removeFromRight(4);
-        newBtn.setBounds(top.removeFromRight(50));
+        saveAsBtn.setBounds(top.removeFromRight(34));
+        top.removeFromRight(3);
+        saveBtn.setBounds(top.removeFromRight(34));
+        top.removeFromRight(3);
+        openBtn.setBounds(top.removeFromRight(34));
+        top.removeFromRight(3);
+        newBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(8);
         cpuMeter.setBounds(top.removeFromRight(72));
 
@@ -1413,18 +1293,15 @@ private:
 
     void applyTopBarColours()
     {
-        for (auto* b : std::initializer_list<juce::TextButton*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &undoBtn, &redoBtn, &rewindBtn, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
+        for (auto* b : std::initializer_list<SymbolButton*> {
+                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &autoBtn,
+                 &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn,
+                 &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn })
         {
-            b->setColour(juce::TextButton::buttonColourId, panelRaised);
-            b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
-            b->setColour(juce::TextButton::textColourOffId, textColour);
-            b->setColour(juce::TextButton::textColourOnId, accent);
+            b->setColours(panelRaised, accent.darker(0.45f), textColour, accent);
         }
-        playBtn.setColours(panelRaised, accent.darker(0.45f), textColour, accent);
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
-        loopBtn.setColours(panelRaised, accent.darker(0.45f), textColour, accent);
         posLabel.setColour(juce::Label::textColourId, accent);
         scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         scaleBox.setColour(juce::ComboBox::textColourId, textColour);
@@ -1460,28 +1337,28 @@ private:
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    juce::TextButton arrangerBtn { "ARRANGER" };
-    juce::TextButton seqBtn      { "SEQ" };
-    juce::TextButton trackerBtn  { "TRACKER" };
-    juce::TextButton bakeBtn     { "BAKE" };
-    juce::TextButton mixerBtn    { "MIXER" };
-    juce::TextButton autoBtn     { "AUTO" };
+    SymbolButton arrangerBtn { "ARRANGER", SymbolButton::Symbol::arranger, true };
+    SymbolButton seqBtn      { "SEQ", SymbolButton::Symbol::seq, true };
+    SymbolButton trackerBtn  { "TRACKER", SymbolButton::Symbol::tracker, true };
+    SymbolButton bakeBtn     { "BAKE", SymbolButton::Symbol::bake, true };
+    SymbolButton mixerBtn    { "MIXER", SymbolButton::Symbol::mixer, true };
+    SymbolButton autoBtn     { "AUTO", SymbolButton::Symbol::autoCurve, true };
     juce::ComboBox laneBox;
     juce::ComboBox scaleBox;
-    juce::TextButton rewindBtn   { "|<" };
-    TransportSymbolButton playBtn    { "PLAY", TransportSymbolButton::Symbol::playStop };
-    TransportSymbolButton recBtn     { "REC", TransportSymbolButton::Symbol::rec };
-    TransportSymbolButton recAutoBtn { "REC AUTO", TransportSymbolButton::Symbol::recAuto };
-    TransportSymbolButton loopBtn    { "LOOP", TransportSymbolButton::Symbol::loop };
+    SymbolButton rewindBtn   { "REWIND", SymbolButton::Symbol::rewind };
+    SymbolButton playBtn     { "PLAY", SymbolButton::Symbol::playStop, true };
+    SymbolButton recBtn      { "REC", SymbolButton::Symbol::rec, true };
+    SymbolButton recAutoBtn  { "REC AUTO", SymbolButton::Symbol::recAuto, true };
+    SymbolButton loopBtn     { "LOOP", SymbolButton::Symbol::loop, true };
     juce::Label posLabel;
     juce::Slider tempoSlider;
-    juce::TextButton undoBtn     { "UNDO" };
-    juce::TextButton redoBtn     { "REDO" };
+    SymbolButton undoBtn     { "UNDO", SymbolButton::Symbol::undo };
+    SymbolButton redoBtn     { "REDO", SymbolButton::Symbol::redo };
     CpuMeter cpuMeter;
-    juce::TextButton newBtn      { "NEW" };
-    juce::TextButton openBtn     { "OPEN" };
-    juce::TextButton saveBtn     { "SAVE" };
-    juce::TextButton saveAsBtn   { "SAVE AS" };
+    SymbolButton newBtn      { "NEW", SymbolButton::Symbol::newFile };
+    SymbolButton openBtn     { "OPEN", SymbolButton::Symbol::openFile };
+    SymbolButton saveBtn     { "SAVE", SymbolButton::Symbol::saveFile };
+    SymbolButton saveAsBtn   { "SAVE AS", SymbolButton::Symbol::saveAsFile };
     juce::File currentProjectFile;
     juce::OpenGLContext openGLContext;
     bool gpuUiEnabled = false;
@@ -1526,8 +1403,8 @@ private:
                 setGpuUiEnabled(true);
         }
     }
-    juce::TextButton audioBtn    { "PREFERENCES" };
-    juce::TextButton onTopBtn    { "ON TOP" };
+    SymbolButton audioBtn    { "PREFERENCES", SymbolButton::Symbol::prefs };
+    SymbolButton onTopBtn    { "ON TOP", SymbolButton::Symbol::pin, true };
     juce::ComboBox themeBox;
 
     int currentLane = 0;
