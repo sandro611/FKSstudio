@@ -1267,7 +1267,7 @@ void LaneHeaders::rebuild()
         addAndMakeVisible(header->name);
 
         header->mute.setButtonText("M");
-        header->mute.setTooltip("Mute this lane");
+        header->mute.setTooltip("Mute");
         header->mute.setColour(juce::ToggleButton::textColourId, dimText);
         header->mute.setColour(juce::ToggleButton::tickColourId, accent);
         header->mute.setToggleState(lane->mute.load(), juce::dontSendNotification);
@@ -1279,7 +1279,7 @@ void LaneHeaders::rebuild()
         addAndMakeVisible(header->mute);
 
         header->solo.setButtonText("S");
-        header->solo.setTooltip("Solo this lane");
+        header->solo.setTooltip("Solo");
         header->solo.setColour(juce::ToggleButton::textColourId, dimText);
         header->solo.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffe8c547));
         header->solo.setToggleState(lane->solo.load(), juce::dontSendNotification);
@@ -1293,7 +1293,7 @@ void LaneHeaders::rebuild()
         if (lane->type == LaneType::audio)
         {
             header->edit.setButtonText("LOAD");
-            header->edit.setTooltip("Load an audio file onto this lane");
+            header->edit.setTooltip("Load audio");
             header->edit.onClick = [this, i]
             {
                 audioChooser = std::make_unique<juce::FileChooser>("Load Audio Clip", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
@@ -1311,7 +1311,7 @@ void LaneHeaders::rebuild()
         else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
         {
             header->edit.setButtonText("ROLL");
-            header->edit.setTooltip("Open Piano Roll for this MIDI / VST lane");
+            header->edit.setTooltip("Piano Roll");
             header->edit.onClick = [this, i]
             {
                 auto* l = engine.getLane(i);
@@ -1340,14 +1340,14 @@ void LaneHeaders::rebuild()
         else
         {
             header->edit.setButtonText("EDIT");
-            header->edit.setTooltip("Open this lane in the tracker");
+            header->edit.setTooltip("Open Tracker");
             header->edit.onClick = [this, i] { if (onEditLane) onEditLane(i); };
         }
         header->edit.setColour(juce::TextButton::buttonColourId, panelRaised);
         header->edit.setColour(juce::TextButton::textColourOffId, textColour);
         addAndMakeVisible(header->edit);
 
-        header->remove.setTooltip("Remove this lane");
+        header->remove.setTooltip("Remove lane");
         header->remove.setColour(juce::TextButton::buttonColourId, panelRaised);
         header->remove.setColour(juce::TextButton::textColourOffId, dimText);
         header->remove.onClick = [this, i]
@@ -1383,7 +1383,7 @@ void LaneHeaders::rebuild()
         if (lane->type == LaneType::midi || lane->type == LaneType::vst)
         {
             styleIoBox(header->midiInBox);
-            header->midiInBox.setTooltip("External MIDI input device for this lane");
+            header->midiInBox.setTooltip("MIDI In device");
             header->midiInBox.addItem("IN: Off", 1);
             header->midiInIds.clear();
             int selIn = 1;
@@ -1405,7 +1405,7 @@ void LaneHeaders::rebuild()
             addAndMakeVisible(header->midiInBox);
 
             styleIoBox(header->midiOutBox);
-            header->midiOutBox.setTooltip("External MIDI output device for this lane");
+            header->midiOutBox.setTooltip("MIDI Out device");
             header->midiOutBox.addItem("OUT: Off", 1);
             header->midiOutIds.clear();
             int selOut = 1;
@@ -1427,7 +1427,7 @@ void LaneHeaders::rebuild()
             addAndMakeVisible(header->midiOutBox);
 
             styleIoBox(header->midiInChBox);
-            header->midiInChBox.setTooltip("MIDI input channel filter (ALL or 1-16)");
+            header->midiInChBox.setTooltip("MIDI In channel");
             header->midiInChBox.addItem("ALL", 1);
             for (int ch = 1; ch <= 16; ++ch)
                 header->midiInChBox.addItem("I:" + juce::String(ch), ch + 1);
@@ -1439,7 +1439,7 @@ void LaneHeaders::rebuild()
             addAndMakeVisible(header->midiInChBox);
 
             styleIoBox(header->midiOutChBox);
-            header->midiOutChBox.setTooltip("MIDI output channel (1-16)");
+            header->midiOutChBox.setTooltip("MIDI Out channel");
             for (int ch = 1; ch <= 16; ++ch)
                 header->midiOutChBox.addItem("O:" + juce::String(ch), ch);
             header->midiOutChBox.setSelectedId(juce::jlimit(1, 16, lane->midiOutChannel.load()), juce::dontSendNotification);
@@ -1451,7 +1451,7 @@ void LaneHeaders::rebuild()
 
             header->monitorBtn.setClickingTogglesState(true);
             header->monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
-            header->monitorBtn.setTooltip("Input monitoring: hear live MIDI input through this lane's instrument and FX");
+            header->monitorBtn.setTooltip("Monitor MIDI");
             header->monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
             header->monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
             header->monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
@@ -1465,7 +1465,7 @@ void LaneHeaders::rebuild()
         else if (lane->type == LaneType::audio)
         {
             styleIoBox(header->audioInBox);
-            header->audioInBox.setTooltip("Audio interface input channel for this lane");
+            header->audioInBox.setTooltip("Audio input");
             header->audioInBox.addItem("IN: Off", 1);
             const int numIn = juce::jlimit(2, 32, engine.getAvailableAudioInputChannels());
             for (int ch = 0; ch < numIn; ++ch)
@@ -1493,7 +1493,7 @@ void LaneHeaders::rebuild()
 
             header->monitorBtn.setClickingTogglesState(true);
             header->monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
-            header->monitorBtn.setTooltip("Input monitoring: hear live audio from the selected interface input through this lane");
+            header->monitorBtn.setTooltip("Monitor audio");
             header->monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
             header->monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
             header->monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
@@ -1577,7 +1577,7 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
 {
     addAndMakeVisible(headers);
 
-    pinnedAddButton.setTooltip("Add a new Tracker, Audio, MIDI, or VST lane (up to 99 lanes)");
+    pinnedAddButton.setTooltip("Add lane (max 99)");
     pinnedAddButton.onClick = [this]
     {
         juce::PopupMenu menu;

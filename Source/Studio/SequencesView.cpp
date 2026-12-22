@@ -67,20 +67,20 @@ public:
         lengthBox.onChange = [this] { applyLengthChange(); };
         addAndMakeVisible(lengthBox);
 
-        patternBox.setTooltip("Tracker pattern triggered by this sequence slot");
+        patternBox.setTooltip("Tracker pattern");
         for (int p = 0; p < FrankensteinAudioProcessor::patternCount; ++p)
             patternBox.addItem("PAT " + juce::String(p).paddedLeft('0', 2), p + 1);
         patternBox.onChange = [this] { applyPatternChange(); };
         addChildComponent(patternBox);
 
-        octDownBtn.setTooltip("Shift inline step grid down 1 octave");
-        octUpBtn.setTooltip("Shift inline step grid up 1 octave");
+        octDownBtn.setTooltip("Octave down");
+        octUpBtn.setTooltip("Octave up");
         octDownBtn.onClick = [this] { baseNote = juce::jmax(12, baseNote - 12); repaint(); };
         octUpBtn.onClick = [this] { baseNote = juce::jmin(96, baseNote + 12); repaint(); };
         addChildComponent(octDownBtn);
         addChildComponent(octUpBtn);
 
-        fullRollBtn.setTooltip("Open full Piano Roll with multi-select, marquee, velocity lane, bend/mod, split/join/quant, and random generator");
+        fullRollBtn.setTooltip("Full Piano Roll");
         fullRollBtn.onClick = [this]
         {
             if (owner.hasSelection)
@@ -120,7 +120,7 @@ public:
         };
         addAndMakeVisible(playSlotBtn);
 
-        recSlotBtn.setTooltip("Quick record audio/MIDI directly into this sequence slot (starts playback automatically)");
+        recSlotBtn.setTooltip("Record sequence");
         recSlotBtn.onClick = [this]
         {
             if (owner.hasSelection)
@@ -132,7 +132,7 @@ public:
         };
         addAndMakeVisible(recSlotBtn);
 
-        clearSlotBtn.setTooltip("Clear the selected sequence slot (Delete / Backspace)");
+        clearSlotBtn.setTooltip("Clear sequence (Del)");
         clearSlotBtn.onClick = [this] { owner.clearSelectedSlot(); };
         addAndMakeVisible(clearSlotBtn);
     }
@@ -595,7 +595,7 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     hintLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
     addAndMakeVisible(hintLabel);
 
-    addSceneBtn.setTooltip("Add a new scene column (up to 99 scenes)");
+    addSceneBtn.setTooltip("Add scene");
     addSceneBtn.onClick = [this]
     {
         engine.addScene();
@@ -610,7 +610,7 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     };
     addAndMakeVisible(addSceneBtn);
 
-    removeSceneBtn.setTooltip("Remove the selected scene (or the last scene)");
+    removeSceneBtn.setTooltip("Remove scene");
     removeSceneBtn.onClick = [this]
     {
         const int n = engine.getNumScenes();
@@ -627,11 +627,11 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     };
     addAndMakeVisible(removeSceneBtn);
 
-    seqUndoBtn.setTooltip("Undo last sequence edit (Ctrl+Z)");
+    seqUndoBtn.setTooltip("Undo (Ctrl+Z)");
     seqUndoBtn.onClick = [this] { performUndo(); };
     addAndMakeVisible(seqUndoBtn);
 
-    seqRedoBtn.setTooltip("Redo sequence edit (Ctrl+Y / Ctrl+Shift+Z)");
+    seqRedoBtn.setTooltip("Redo (Ctrl+Y)");
     seqRedoBtn.onClick = [this] { performRedo(); };
     addAndMakeVisible(seqRedoBtn);
 
@@ -640,7 +640,7 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     quantLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(quantLabel);
 
-    quantBox.setTooltip("Launch/stop quantization: wait until the next beat or bar boundary while playing");
+    quantBox.setTooltip("Sequence quantize");
     quantBox.addItem("OFF", 1);
     quantBox.addItem("1 Beat", 2);
     quantBox.addItem("1/2 Bar", 3);
@@ -654,7 +654,7 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     };
     addAndMakeVisible(quantBox);
 
-    stopAllBtn.setTooltip("Stop all live sequence slots (quantized while playing)");
+    stopAllBtn.setTooltip("Stop all sequences");
     stopAllBtn.onClick = [this]
     {
         engine.stopAllSequences();

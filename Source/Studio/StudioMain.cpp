@@ -52,7 +52,7 @@ public:
 
         setDefaultBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         setDefaultBtn.setColour(juce::TextButton::textColourOffId, accent);
-        setDefaultBtn.setTooltip("Save the current audio device, sample rate, and buffer size as the startup default");
+        setDefaultBtn.setTooltip("Save as default");
         setDefaultBtn.onClick = [this]
         {
             if (engine.saveAudioSettingsAsDefault())
@@ -77,7 +77,7 @@ public:
         gpuToggle.setToggleState(gpuEnabled, juce::dontSendNotification);
         gpuToggle.setColour(juce::ToggleButton::textColourId, textColour);
         gpuToggle.setColour(juce::ToggleButton::tickColourId, accent);
-        gpuToggle.setTooltip("Offloads timeline, waveform, piano roll, and meter drawing to the GPU to leave more CPU headroom for audio and VST3 plugins");
+        gpuToggle.setTooltip("Use GPU OpenGL UI");
         gpuToggle.onClick = [this, onGpuToggled = std::move(onGpuToggled)]
         {
             if (onGpuToggled)
@@ -436,7 +436,7 @@ private:
             "                              (AUTO / 65%-150%), CPU meter, and Theme selector.\n"
             "\n"
             "LIVE SEQUENCES (SEQ PAGE)\n"
-            "  Bitwig-style horizontal clip grid linked to every lane's instrument and FX.\n"
+            "  Horizontal sequence grid linked to every lane's instrument and FX.\n"
             "  Scenes                      Starts with 8 scenes; expand up to 99 with + SCENE /\n"
             "                              - SCENE or right-click a scene header. Horizontal\n"
             "                              scrollbar and mouse wheel scroll scenes with pinned lanes.\n"
@@ -664,11 +664,11 @@ public:
         engine.onLanesChanged = [this] { refreshLanes(); automationPanel.refreshParameterList(); };
         engine.onAutomationChanged = [this] { automationPanel.refreshLaneList(); };
 
-        trackerBtn.setTooltip("Tracker view (8 tracks, 16 clips per lane)");
-        arrangerBtn.setTooltip("Arranger timeline");
-        seqBtn.setTooltip("Live Sequences (Bitwig-style horizontal clip grid linked to every lane's instrument and FX)");
-        mixerBtn.setTooltip("Show or hide the Mixer");
-        bakeBtn.setTooltip("Bake (offline export & loudness)");
+        trackerBtn.setTooltip("Tracker");
+        arrangerBtn.setTooltip("Arranger");
+        seqBtn.setTooltip("Sequences (SEQ)");
+        mixerBtn.setTooltip("Mixer");
+        bakeBtn.setTooltip("Bake / Export");
         arrangerBtn.setRadioGroupId(1);
         seqBtn.setRadioGroupId(1);
         trackerBtn.setRadioGroupId(1);
@@ -697,7 +697,7 @@ public:
             resized();
         };
 
-        autoBtn.setTooltip("Show or hide the Automation Lanes panel");
+        autoBtn.setTooltip("Automation");
         autoBtn.onClick = [this]
         {
             showingAutomation = autoBtn.getToggleState();
@@ -719,20 +719,20 @@ public:
             resized();
         };
 
-        recBtn.setTooltip("Arm recording: press Play to record audio inputs on audio lanes and MIDI notes on MIDI/VST lanes");
+        recBtn.setTooltip("Arm record");
         recBtn.onClick = [this]
         {
             engine.setRecordArmed(recBtn.getToggleState());
         };
 
-        recAutoBtn.setTooltip("Record ONLY automation while playing (does not overwrite MIDI or audio clips)");
+        recAutoBtn.setTooltip("Record automation");
         recAutoBtn.onClick = [this]
         {
             engine.setAutoRecordOnly(recAutoBtn.getToggleState());
             automationPanel.syncRecordOnlyButton();
         };
 
-        loopBtn.setTooltip("Toggle loop playback between the two ruler loop markers (double-click loop bar on ruler)");
+        loopBtn.setTooltip("Loop");
         loopBtn.onClick = [this]
         {
             engine.setLoopEnabled(loopBtn.getToggleState());
@@ -748,12 +748,12 @@ public:
                 engine.play();
         };
 
-        rewindBtn.setTooltip("Jump playhead to 001:1 (Numpad .)");
+        rewindBtn.setTooltip("Rewind (Numpad .)");
         newBtn.setTooltip("New project");
         openBtn.setTooltip("Open project");
         saveBtn.setTooltip("Save project (Ctrl+S)");
         saveAsBtn.setTooltip("Save project as (Ctrl+Shift+S)");
-        audioBtn.setTooltip("Preferences (Audio, MIDI, VST3, OpenGL GPU UI, Manual)");
+        audioBtn.setTooltip("Preferences");
         rewindBtn.onClick = [this] { engine.setPositionBeats(0.0); };
 
         tempoSlider.setRange(20.0, 300.0, 0.1);
@@ -772,7 +772,7 @@ public:
                 openLane(idx, -1);
         };
 
-        cpuMeter.setTooltip("Audio engine CPU utilization");
+        cpuMeter.setTooltip("CPU usage");
         newBtn.onClick    = [this] { currentProjectFile = juce::File(); engine.newProject(); updateWindowTitle(); };
         openBtn.onClick   = [this] { openProject(); };
         saveBtn.onClick   = [this] { saveProject(); };
@@ -780,7 +780,7 @@ public:
         audioBtn.onClick = [this] { openAudioSettings(); };
 
         onTopBtn.setToggleState(false, juce::dontSendNotification);
-        onTopBtn.setTooltip("ON: DAW stays always on top. OFF: VST plugin windows stay on top and DAW sits in the background");
+        onTopBtn.setTooltip("Keep window on top");
         onTopBtn.onClick = [this]
         {
             const bool dawOnTop = onTopBtn.getToggleState();
@@ -799,7 +799,7 @@ public:
         };
 
         modeBtn.setToggleState(lightMode, juce::dontSendNotification);
-        modeBtn.setTooltip("Switch between Dark mode and Light mode (light gray with theme undertone)");
+        modeBtn.setTooltip("Dark / Light mode");
         modeBtn.onClick = [this]
         {
             setLightMode(modeBtn.getToggleState());
@@ -812,7 +812,7 @@ public:
         bgSlider.setRange(-50.0, 50.0, 1.0);
         bgSlider.setDoubleClickReturnValue(true, 0.0);
         bgSlider.setValue(juce::roundToInt(getCurrentBgBrightness() * 100.0f), juce::dontSendNotification);
-        bgSlider.setTooltip("Background brightness for the active mode (Dark / Light). Double-click to reset.");
+        bgSlider.setTooltip("Background brightness");
         bgSlider.onValueChange = [this]
         {
             setCurrentBgBrightness(static_cast<float>(bgSlider.getValue()) / 100.0f);
@@ -827,12 +827,12 @@ public:
         scaleBox.addItem("115%", 6);
         scaleBox.addItem("125%", 7);
         scaleBox.addItem("150%", 8);
-        scaleBox.setTooltip("UI scale (AUTO adjusts automatically for small screens)");
+        scaleBox.setTooltip("UI scale");
         scaleBox.setSelectedId(1, juce::dontSendNotification);
         scaleBox.onChange = [this] { applyStudioScale(scaleBox.getSelectedId()); };
         addAndMakeVisible(scaleBox);
-        undoBtn.setTooltip("Undo last arranger action (Ctrl+Z)");
-        redoBtn.setTooltip("Redo arranger action (Ctrl+Y / Ctrl+Shift+Z)");
+        undoBtn.setTooltip("Undo (Ctrl+Z)");
+        redoBtn.setTooltip("Redo (Ctrl+Y)");
         undoBtn.onClick = [this] { performUndo(); };
         redoBtn.onClick = [this] { performRedo(); };
         addAndMakeVisible(undoBtn);
@@ -1495,7 +1495,7 @@ private:
     bool showingPianoRoll = false;
     bool showingAudioControls = false;
     bool showingAutomation = false;
-    juce::TooltipWindow tooltipWindow { this, 300 };
+    juce::TooltipWindow tooltipWindow { this, 2000 };
 };
 
 class MainWindow final : public juce::DocumentWindow

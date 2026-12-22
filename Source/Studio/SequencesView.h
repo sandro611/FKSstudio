@@ -9,7 +9,7 @@
 
 namespace studio
 {
-//  Bitwig-style horizontal live sequence / clip launcher grid.
+//  Horizontal live sequence launcher grid.
 //  Every row maps directly to a lane in StudioEngine and shares its instrument, FX rack,
 //  mono mode, gain, pan, mute, solo, and peak meters.
 class SequencesView final : public juce::Component,

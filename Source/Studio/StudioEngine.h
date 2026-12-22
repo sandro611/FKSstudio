@@ -119,7 +119,7 @@ struct Clip
 
 using ClipList = std::vector<Clip>;
 
-//  A live sequence clip (Bitwig-style slot) tied directly to a lane's instrument and FX chain.
+//  A live sequence slot tied directly to a lane's instrument and FX chain.
 struct SequenceSlot
 {
     juce::String name;
@@ -286,7 +286,7 @@ public:
     bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
 
-    //  ---- Live Sequences (Bitwig-style horizontal clip grid) --------------------------------
+    //  ---- Live Sequences (horizontal sequence grid) -----------------------------------------
     int getNumScenes() const { return numScenes.load(); }
     void addScene();
     void removeScene(int slotIndex);

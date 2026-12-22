@@ -1080,7 +1080,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     titleLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(titleLabel);
 
-    instBtn.setTooltip("Select, open, or remove VST3 instrument for this lane");
+    instBtn.setTooltip("VST3 instrument");
     instBtn.onClick = [this] { showInstrumentMenu(); };
     addAndMakeVisible(instBtn);
 
@@ -1145,23 +1145,23 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     };
     addAndMakeVisible(velSlider);
 
-    splitBtn.setTooltip("Split selected note in half (S or Shift+Click)");
+    splitBtn.setTooltip("Split note (S)");
     splitBtn.onClick = [this] { grid.splitNote(grid.selectedNoteId, -1.0); };
     addAndMakeVisible(splitBtn);
 
-    extendBtn.setTooltip("Extend selected note by snap step (+ or Right)");
+    extendBtn.setTooltip("Extend note (+)");
     extendBtn.onClick = [this] { grid.resizeSelectedNoteBy(grid.snapBeats > 0.0 ? grid.snapBeats : 0.25); };
     addAndMakeVisible(extendBtn);
 
-    shortenBtn.setTooltip("Shorten selected note by snap step (- or Left)");
+    shortenBtn.setTooltip("Shorten note (-)");
     shortenBtn.onClick = [this] { grid.resizeSelectedNoteBy(-(grid.snapBeats > 0.0 ? grid.snapBeats : 0.25)); };
     addAndMakeVisible(shortenBtn);
 
-    cutBtn.setTooltip("Cut selected note (Ctrl+X)");
+    cutBtn.setTooltip("Cut note (Ctrl+X)");
     cutBtn.onClick = [this] { grid.cutSelectedNote(); };
     addAndMakeVisible(cutBtn);
 
-    clearBtn.setTooltip("Clear all notes in this clip");
+    clearBtn.setTooltip("Clear notes");
     clearBtn.onClick = [this]
     {
         engine.pushUndoSnapshot();
@@ -1171,7 +1171,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     };
     addAndMakeVisible(clearBtn);
 
-    closeBtn.setTooltip("Close Piano Roll");
+    closeBtn.setTooltip("Close");
     closeBtn.onClick = [this]
     {
         if (onClose)
@@ -1184,8 +1184,8 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     sideToolsLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     addAndMakeVisible(sideToolsLabel);
 
-    drawToolBtn.setTooltip("Draw tool: click to place, drag to move or resize notes");
-    brushToolBtn.setTooltip("Brush tool: drag across the grid to paint notes");
+    drawToolBtn.setTooltip("Draw tool");
+    brushToolBtn.setTooltip("Brush tool");
     drawToolBtn.setRadioGroupId(42);
     brushToolBtn.setRadioGroupId(42);
     drawToolBtn.setToggleState(true, juce::dontSendNotification);
@@ -1194,15 +1194,15 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     addAndMakeVisible(drawToolBtn);
     addAndMakeVisible(brushToolBtn);
 
-    joinBtn.setTooltip("Join selected note with next adjacent same-pitch note (J)");
+    joinBtn.setTooltip("Join notes (J)");
     joinBtn.onClick = [this] { grid.joinSelectedNote(); };
     addAndMakeVisible(joinBtn);
 
-    muteBtn.setTooltip("Mute / unmute selected note without deleting (M)");
+    muteBtn.setTooltip("Mute note (M)");
     muteBtn.onClick = [this] { grid.toggleMuteSelectedNote(); };
     addAndMakeVisible(muteBtn);
 
-    quantBtn.setTooltip("Quantize selected note (or all notes) to current snap (Q)");
+    quantBtn.setTooltip("Quantize (Q)");
     quantBtn.onClick = [this] { grid.quantizeNotes(); };
     addAndMakeVisible(quantBtn);
 
@@ -1289,7 +1289,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     densitySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
     addAndMakeVisible(densitySlider);
 
-    genRandomBtn.setTooltip("Generate random notes using the selected scale, root, octave, and density");
+    genRandomBtn.setTooltip("Random notes");
     genRandomBtn.onClick = [this]
     {
         int oMin = 2, oMax = 4;
