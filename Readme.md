@@ -125,7 +125,7 @@ Above the tracker grid next to each loaded sample name are individual **PLAY (`>
 
 ## Sample library, oscilloscope, themes & undo
 
-Includes a built-in sample folder browser, live waveform oscilloscope, selectable color themes synced across the Tracker, Mixer, Arranger, and Piano Roll, and multi-step undo/redo.
+Includes a built-in sample folder browser, live waveform oscilloscope, **8 selectable color themes** (Yellow, Blue, Red, Green, Orange, White `#F1F2ED`, Pink `#FCBAFF`, and Gum `#FFBFBF`) with **Dark / Light mode** (light-gray surfaces carrying the active theme's undertone), an independent **per-mode background brightness slider** (`-50%` to `+50%`), and multi-step undo/redo.
 
 ## FKStracker Studio
 
@@ -133,7 +133,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, selectabl
 
 ### Navigation, transport & recording
 
-- **Startup & top bar**: Ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`AUTO`** — the app always opens on the **Tracker** page.
+- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (`juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
 - **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 - **Arm-first recording (`REC` then `PLAY`)**:
   - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
@@ -149,23 +149,23 @@ Includes a built-in sample folder browser, live waveform oscilloscope, selectabl
 
 ### Lane types & external I/O
 
-Click **+ ADD LANE** on the Arrange page to add up to 8 total lanes:
+Click **+ ADD LANE** on the Arrange page to add up to **99 total lanes** (left double-click empty space on Tracker, MIDI, or VST lanes to create a clip; scroll vertically with the mouse wheel or scrollbar, `Alt + Wheel` horizontally, `Ctrl/Cmd + Wheel` to zoom):
 
-- **Tracker Lane** – A full 8-track, 16-clip FKStracker instance (up to 64 tracker tracks total).
+- **Tracker Lane** – A full 8-track, 16-clip FKStracker instance.
 - **Audio Lane** – Waveform audio clips on the timeline, with OS **drag-and-drop** audio file placement (`.wav`, `.aiff`, `.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `.wma`; bar snap, `Alt` for 1-beat snap), **audio interface input** selector, and **`MON`** live input monitoring toggle.
-- **MIDI Lane** – MIDI clips edited in the docked Piano Roll, with per-lane **external MIDI In / Out** selectors (echo-protected when input and output match).
-- **VST Lane** – Dedicated VST3 instrument lane with docked Piano Roll, mixer routing, and per-lane **external MIDI In / Out**.
+- **MIDI Lane** – MIDI clips edited in the docked Piano Roll, with per-lane **external MIDI In / Out** device & channel selectors (`ALL` or `1-16`, echo-protected when input and output match) and **`MON`** live monitoring.
+- **VST Lane** – Dedicated VST3 instrument lane with docked Piano Roll, mixer routing, per-lane **external MIDI In / Out** device & channel selectors, and **`MON`** live monitoring.
 
 ### Live Sequences (`SEQ`)
 
-Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizontal sequence grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
+Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a Bitwig-style horizontal clip launcher grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
 
 - **Dynamic scenes (8–99)**: Starts with 8 scenes and lets you add or remove scenes up to **99 scenes** using **`+ SCENE`** / **`- SCENE`** or right-clicking any scene header. Lane headers stay pinned on the left while scene columns scroll smoothly horizontally via scrollbar or mouse wheel.
-- **Per-lane sequence cells**: Launch individual sequeces (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
+- **Per-lane clip cells**: Launch individual clips (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
 - **Quantized start / stop (`QUANT`)**: Choose `OFF`, `1 Beat`, `1/2 Bar`, `1 Bar`, `2 Bars`, or `4 Bars` (default `1 Bar`). While playing, launches and stops queue cleanly to the next beat/bar boundary with blinking amber **`Q>`** / **`Q[]`** indicators.
-- **Inline sequence editor**: Docked below the grid — toggle notes on a 16-step MIDI grid (`OCT-`/`OCT+`), load/sync/reverse/gain-adjust audio samples, or pick tracker patterns (`PAT 00–15`).
+- **Quick record (`R`) & embedded Piano Roll**: Every Audio, MIDI, and VST cell has a red **`R`** button (plus **`REC SLOT`** in the inline editor) to record directly into that slot (24-bit WAV for audio, loop-wrapped MIDI notes). Selecting a MIDI/VST slot opens the full **Piano Roll** with velocity, expression, and random generator.
 - **Undo / Redo & keyboard shortcuts**: Dedicated **`UNDO`** / **`REDO`** buttons on the `SEQ` toolbar (plus `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), and **`Delete` / `Backspace`** clears the selected sequence slot.
-- **Project persistence**: Scenes, sequence contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
+- **Project persistence**: Scenes, clip contents, and quantization setting save inside the project XML (`numScenes`, `seqQuantize`, and `<SEQUENCES>` per `<LANE>`).
 
 ### Loop selection markers
 
@@ -183,7 +183,8 @@ Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizonta
   - **`Delete`/`Backspace`** deletes all selected notes (works whether focus is on the grid or Piano Roll panel).
   - Hovering over a note's right edge switches the pointer to a **horizontal resize cursor** (`LeftRightResizeCursor`) to extend or shrink the note.
 - **Velocity Lane**: Synced `58 px` bar lane below the grid — click or drag bars to edit note velocities (`1..127`), synced with the Velocity slider and **`Alt + Wheel`** (`+/-5` velocity).
-- **Top bar & docked side panel**: `SPLIT`, `EXT`, `SHR`, `CUT`, expanded snap menu, `DRAW`/`BRUSH`, `JOIN`/`MUTE`/`QUANT`, per-note `BEND`/`MOD`, and a **Random Notes Generator** (root, scale, octave range, density).
+- **Always-visible playhead**: A 2 px playhead line and column highlight show position both while playing and when paused (synced across the grid and velocity lane in both Arranger and `SEQ`).
+- **Symbol buttons & tooltips**: Unified vector symbol buttons (`SPLIT`, `EXT`, `SHR`, `CUT`, `CLEAR`, `CLOSE` in the top bar; `DRAW`, `BRUSH`, `JOIN`, `MUTE`, `QUANT`, `RANDOM` in the side panel) with hover tooltips, expanded snap menu, per-note `BEND`/`MOD`, and a **Random Notes Generator** (root, scale, octave range, density).
 - MIDI and VST clips render miniature note previews on the Arranger timeline and persist inside project XML.
 
 ### Audio lane editing
