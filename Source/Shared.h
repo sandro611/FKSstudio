@@ -43,6 +43,15 @@ inline const juce::Colour baseAccent        = juce::Colour::fromRGB(236, 146, 62
 inline const juce::Colour baseWarnColour    = juce::Colour::fromRGB(240, 190, 90);   // amber, for trim handles
 inline const juce::Colour baseCommandColour = juce::Colour::fromRGB(224, 122, 96);   // warmer red-orange
 
+//  Light mode base palette: soft light gray with subtle warm undertone so retint()
+//  gives every colour theme the same undertone in light mode as in dark mode.
+inline const juce::Colour lightBaseBackground  = juce::Colour::fromRGB(228, 224, 220);
+inline const juce::Colour lightBasePanel       = juce::Colour::fromRGB(238, 235, 232);
+inline const juce::Colour lightBasePanelRaised = juce::Colour::fromRGB(246, 244, 242);
+inline const juce::Colour lightBaseLineColour  = juce::Colour::fromRGB(196, 190, 184);
+inline const juce::Colour lightBaseTextColour  = juce::Colour::fromRGB(32, 29, 26);
+inline const juce::Colour lightBaseDimText     = juce::Colour::fromRGB(108, 102, 96);
+
 // Eight track colours, all close together, so the panel reads as one instrument
 // rather than a rainbow.
 inline const std::array<juce::Colour, 8> baseTrackColours {
@@ -65,6 +74,7 @@ inline juce::Colour commandColour = baseCommandColour;
 inline std::array<juce::Colour, 8> trackColours = baseTrackColours;
 
 inline int currentColourTheme = baseColourTheme;
+inline bool lightMode = false;
 
 //  Track (and lane) colours repeat after the eighth.
 inline juce::Colour trackColour(int index)
@@ -100,11 +110,13 @@ inline juce::Colour retint(juce::Colour base, int theme)
         //  saturation and brightness.
         s = juce::jlimit(0.0f, 1.0f, s * (baseS > 0.0f ? accentS / baseS : 1.0f));
         b = juce::jlimit(0.0f, 1.0f, b * (baseB > 0.0f ? accentB / baseB : 1.0f));
+        if (lightMode && b > 0.80f && s > 0.15f)
+            b = juce::jlimit(0.0f, 0.82f, b);
     }
     else
     {
-        //  The dark panels and the text only take the hue.
-        s = juce::jlimit(0.0f, 1.0f, s * t.panelTint);
+        //  Neutral surfaces and text pick up the theme's undertone.
+        s = juce::jlimit(0.0f, lightMode ? 0.14f : 1.0f, s * t.panelTint);
     }
     return juce::Colour::fromHSV(h, s, b, base.getFloatAlpha());
 }
@@ -113,18 +125,33 @@ inline void applyColourTheme(int theme)
 {
     currentColourTheme = juce::jlimit(0, static_cast<int>(colourThemes.size()) - 1, theme);
 
-    background    = retint(baseBackground, currentColourTheme);
-    panel         = retint(basePanel, currentColourTheme);
-    panelRaised   = retint(basePanelRaised, currentColourTheme);
-    lineColour    = retint(baseLineColour, currentColourTheme);
-    textColour    = retint(baseTextColour, currentColourTheme);
-    dimText       = retint(baseDimText, currentColourTheme);
-    accent        = retint(baseAccent, currentColourTheme);     // exactly the theme's colour
+    background    = retint(lightMode ? lightBaseBackground  : baseBackground,  currentColourTheme);
+    panel         = retint(lightMode ? lightBasePanel       : basePanel,       currentColourTheme);
+    panelRaised   = retint(lightMode ? lightBasePanelRaised : basePanelRaised, currentColourTheme);
+    lineColour    = retint(lightMode ? lightBaseLineColour  : baseLineColour,  currentColourTheme);
+    textColour    = retint(lightMode ? lightBaseTextColour  : baseTextColour,  currentColourTheme);
+    dimText       = retint(lightMode ? lightBaseDimText     : baseDimText,     currentColourTheme);
+    accent        = retint(baseAccent, currentColourTheme);
+    if (lightMode)
+    {
+        float ah = 0.0f, as = 0.0f, ab = 0.0f;
+        accent.getHSB(ah, as, ab);
+        if (as < 0.15f && ab > 0.78f)
+            accent = juce::Colour::fromHSV(ah, as, 0.36f, 1.0f);   // keep White readable on light gray
+        else if (ab > 0.86f)
+            accent = juce::Colour::fromHSV(ah, juce::jlimit(0.0f, 1.0f, as * 1.08f), 0.78f, 1.0f);
+    }
     warnColour    = retint(baseWarnColour, currentColourTheme);
     commandColour = retint(baseCommandColour, currentColourTheme);
 
     for (size_t i = 0; i < trackColours.size(); ++i)
         trackColours[i] = retint(baseTrackColours[i], currentColourTheme);
+}
+
+inline void setLightMode(bool enabled)
+{
+    lightMode = enabled;
+    applyColourTheme(currentColourTheme);
 }
 
 //  The chosen theme is a user preference, kept beside the library folder setting
@@ -136,16 +163,29 @@ inline juce::File colourThemeFile()
              .getChildFile("theme.txt");
 }
 
+inline juce::File colourModeFile()
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+             .getChildFile("FrankensteinTracker")
+             .getChildFile("theme_mode.txt");
+}
+
 inline void loadSavedColourTheme()
 {
-    const auto file = colourThemeFile();
-    if (!file.existsAsFile())
-        return;
+    const auto modeFile = colourModeFile();
+    if (modeFile.existsAsFile())
+        lightMode = modeFile.loadFileAsString().trim().equalsIgnoreCase("light");
 
-    const auto name = file.loadFileAsString().trim();
-    for (size_t i = 0; i < colourThemes.size(); ++i)
-        if (name.equalsIgnoreCase(colourThemes[i].name))
-            applyColourTheme(static_cast<int>(i));
+    const auto file = colourThemeFile();
+    if (file.existsAsFile())
+    {
+        const auto name = file.loadFileAsString().trim();
+        for (size_t i = 0; i < colourThemes.size(); ++i)
+            if (name.equalsIgnoreCase(colourThemes[i].name))
+                applyColourTheme(static_cast<int>(i));
+        return;
+    }
+    applyColourTheme(currentColourTheme);
 }
 
 inline void saveColourTheme()
@@ -153,6 +193,7 @@ inline void saveColourTheme()
     const auto file = colourThemeFile();
     file.getParentDirectory().createDirectory();
     file.replaceWithText(colourThemes[static_cast<size_t>(currentColourTheme)].name);
+    colourModeFile().replaceWithText(lightMode ? "light" : "dark");
 }
 
 inline juce::String hexByte(int value)
@@ -203,7 +244,8 @@ public:
         join,
         mute,
         quant,
-        random
+        random,
+        themeMode
     };
 
     SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
@@ -578,6 +620,30 @@ public:
                 g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
                 g.fillEllipse(cx - d - r, cy + d - r, r * 2.0f, r * 2.0f);
                 g.fillEllipse(cx + d - r, cy + d - r, r * 2.0f, r * 2.0f);
+                break;
+            }
+            case Symbol::themeMode:
+            {
+                if (on)
+                {
+                    // Sun icon (Light mode active)
+                    g.fillEllipse(cx - 3.2f, cy - 3.2f, 6.4f, 6.4f);
+                    for (int k = 0; k < 8; ++k)
+                    {
+                        const float a = static_cast<float>(k) * (juce::MathConstants<float>::twoPi / 8.0f);
+                        g.drawLine(cx + std::cos(a) * 4.5f, cy + std::sin(a) * 4.5f,
+                                   cx + std::cos(a) * 6.8f, cy + std::sin(a) * 6.8f, 1.4f);
+                    }
+                }
+                else
+                {
+                    // Crescent moon icon (Dark mode active)
+                    juce::Path moon;
+                    moon.addCentredArc(cx, cy, 5.4f, 5.4f, 0.0f, 0.45f, juce::MathConstants<float>::twoPi - 0.9f, true);
+                    moon.addCentredArc(cx + 2.4f, cy - 1.2f, 4.4f, 4.4f, 0.0f, juce::MathConstants<float>::twoPi - 1.15f, 0.25f, false);
+                    moon.closeSubPath();
+                    g.fillPath(moon);
+                }
                 break;
             }
         }
