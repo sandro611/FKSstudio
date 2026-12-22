@@ -129,20 +129,20 @@ private:
     juce::ComboBox snapBox;
     juce::Label velLabel;
     juce::Slider velSlider;
-    juce::TextButton splitBtn { "SPLIT" };
-    juce::TextButton extendBtn { "EXT" };
-    juce::TextButton shortenBtn { "SHR" };
-    juce::TextButton cutBtn { "CUT" };
-    juce::TextButton clearBtn { "CLEAR" };
-    juce::TextButton closeBtn { "X" };
+    SymbolButton splitBtn { "SPLIT", SymbolButton::Symbol::split };
+    SymbolButton extendBtn { "EXT", SymbolButton::Symbol::extend };
+    SymbolButton shortenBtn { "SHR", SymbolButton::Symbol::shorten };
+    SymbolButton cutBtn { "CUT", SymbolButton::Symbol::cut };
+    SymbolButton clearBtn { "CLEAR", SymbolButton::Symbol::clear };
+    SymbolButton closeBtn { "X", SymbolButton::Symbol::close };
 
     // Right-hand side panel (fills space beside the grid)
     juce::Label sideToolsLabel;
-    juce::TextButton drawToolBtn { "DRAW" };
-    juce::TextButton brushToolBtn { "BRUSH" };
-    juce::TextButton joinBtn { "JOIN" };
-    juce::TextButton muteBtn { "MUTE" };
-    juce::TextButton quantBtn { "QUANT" };
+    SymbolButton drawToolBtn { "DRAW", SymbolButton::Symbol::draw, true };
+    SymbolButton brushToolBtn { "BRUSH", SymbolButton::Symbol::brush, true };
+    SymbolButton joinBtn { "JOIN", SymbolButton::Symbol::join };
+    SymbolButton muteBtn { "MUTE", SymbolButton::Symbol::mute };
+    SymbolButton quantBtn { "QUANT", SymbolButton::Symbol::quant };
 
     juce::Label sideExprLabel;
     juce::Label bendLabel;
@@ -156,7 +156,7 @@ private:
     juce::ComboBox octBox;
     juce::Label densityLabel;
     juce::Slider densitySlider;
-    juce::TextButton genRandomBtn { "GEN RANDOM" };
+    SymbolButton genRandomBtn { "GEN RANDOM", SymbolButton::Symbol::random };
 
     class VelocityLane final : public juce::Component
     {

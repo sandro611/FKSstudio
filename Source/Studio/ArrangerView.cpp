@@ -616,7 +616,9 @@ void TimelineCanvas::modifyClips(int laneIndex, const std::function<void(ClipLis
 void TimelineCanvas::addClipAt(int laneIndex, int startBeat, int pattern)
 {
     auto* lane = engine.getLane(laneIndex);
-    if (lane == nullptr || lane->processor == nullptr)
+    if (lane == nullptr || lane->type == LaneType::audio)
+        return;
+    if (lane->type == LaneType::tracker && lane->processor == nullptr)
         return;
 
     startBeat = juce::jlimit(0, timelineBeats - 1, startBeat);
@@ -638,12 +640,16 @@ void TimelineCanvas::addClipAt(int laneIndex, int startBeat, int pattern)
     clip.id = lane->nextClipId++;
     clip.startBeat = startBeat;
     clip.lengthBeats = juce::jlimit(1, maxLength, juce::jmin(16, maxLength));
-    clip.pattern = (pattern >= 0 && pattern < FrankensteinAudioProcessor::patternCount)
-                       ? pattern
-                       : lane->processor->getCurrentPattern();
+    if (lane->type == LaneType::tracker && lane->processor != nullptr)
+        clip.pattern = (pattern >= 0 && pattern < FrankensteinAudioProcessor::patternCount)
+                           ? pattern
+                           : lane->processor->getCurrentPattern();
+    else
+        clip.pattern = 0;
 
     if (overlaps(list, clip, -1))
         return;
+    engine.pushUndoSnapshot();
     list.push_back(clip);
     lane->setClips(std::move(list));
 

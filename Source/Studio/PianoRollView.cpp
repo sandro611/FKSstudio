@@ -1161,6 +1161,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     cutBtn.onClick = [this] { grid.cutSelectedNote(); };
     addAndMakeVisible(cutBtn);
 
+    clearBtn.setTooltip("Clear all notes in this clip");
     clearBtn.onClick = [this]
     {
         engine.pushUndoSnapshot();
@@ -1170,6 +1171,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     };
     addAndMakeVisible(clearBtn);
 
+    closeBtn.setTooltip("Close Piano Roll");
     closeBtn.onClick = [this]
     {
         if (onClose)
@@ -1182,8 +1184,8 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     sideToolsLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     addAndMakeVisible(sideToolsLabel);
 
-    drawToolBtn.setClickingTogglesState(true);
-    brushToolBtn.setClickingTogglesState(true);
+    drawToolBtn.setTooltip("Draw tool: click to place, drag to move or resize notes");
+    brushToolBtn.setTooltip("Brush tool: drag across the grid to paint notes");
     drawToolBtn.setRadioGroupId(42);
     brushToolBtn.setRadioGroupId(42);
     drawToolBtn.setToggleState(true, juce::dontSendNotification);
@@ -1287,6 +1289,7 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     densitySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
     addAndMakeVisible(densitySlider);
 
+    genRandomBtn.setTooltip("Generate random notes using the selected scale, root, octave, and density");
     genRandomBtn.onClick = [this]
     {
         int oMin = 2, oMax = 4;
@@ -1393,14 +1396,14 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
         sl->setColour(juce::Slider::textBoxBackgroundColourId, raisedColour);
         sl->setColour(juce::Slider::textBoxOutlineColourId, lineColour);
     }
-    for (auto* b : { &instBtn, &splitBtn, &extendBtn, &shortenBtn, &cutBtn, &clearBtn, &closeBtn,
-                     &drawToolBtn, &brushToolBtn, &joinBtn, &muteBtn, &quantBtn, &genRandomBtn })
-    {
-        b->setColour(juce::TextButton::buttonColourId, raisedColour);
-        b->setColour(juce::TextButton::textColourOffId, textColour);
-    }
-
+    instBtn.setColour(juce::TextButton::buttonColourId, raisedColour);
     instBtn.setColour(juce::TextButton::textColourOffId, accentColour);
+    for (auto* b : std::initializer_list<SymbolButton*> {
+             &splitBtn, &extendBtn, &shortenBtn, &cutBtn, &clearBtn, &closeBtn,
+             &drawToolBtn, &brushToolBtn, &joinBtn, &muteBtn, &quantBtn, &genRandomBtn })
+    {
+        b->setColours(raisedColour, accentColour.withAlpha(0.28f), textColour, accentColour);
+    }
     repaint();
     grid.repaint();
 }
@@ -1666,17 +1669,17 @@ void PianoRollView::paint(juce::Graphics& g)
 void PianoRollView::resized()
 {
     auto bar = getLocalBounds().removeFromTop(30).reduced(8, 4);
-    closeBtn.setBounds(bar.removeFromRight(26));
+    closeBtn.setBounds(bar.removeFromRight(28));
     bar.removeFromRight(6);
-    clearBtn.setBounds(bar.removeFromRight(54));
+    clearBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    cutBtn.setBounds(bar.removeFromRight(40));
+    cutBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    shortenBtn.setBounds(bar.removeFromRight(40));
+    shortenBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    extendBtn.setBounds(bar.removeFromRight(40));
+    extendBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    splitBtn.setBounds(bar.removeFromRight(48));
+    splitBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(10);
     velSlider.setBounds(bar.removeFromRight(120));
     bar.removeFromRight(4);
