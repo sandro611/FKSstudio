@@ -2349,7 +2349,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 // Route each tracker track independently to its own selected target lane (falling back to lane-level targetIdx).
                 for (int trk = 0; trk < FrankensteinAudioProcessor::channelCount; ++trk)
                 {
-                    const auto& tBuf = lane->processor->trackMidiOut[static_cast<size_t>(trk)];
+                    const auto& tBuf = lane->processor->getTrackMidiOut(trk);
                     if (tBuf.isEmpty())
                         continue;
                     int trkTarget = lane->processor->getTrackMidiTargetLane(trk);
