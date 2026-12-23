@@ -347,6 +347,8 @@ public:
         updateCmd,
         clearTrim,
         refresh,
+        plus,
+        minus,
         themeMode
     };
 
@@ -488,6 +490,17 @@ public:
                 g.drawLine(cx - 2.0f, cy + 2.5f, cx - 4.4f, cy, 1.25f);
                 g.drawLine(cx + 2.0f, cy - 2.5f, cx + 4.4f, cy, 1.25f);
                 g.drawLine(cx + 2.0f, cy + 2.5f, cx + 4.4f, cy, 1.25f);
+                break;
+            }
+            case Symbol::plus:
+            {
+                g.drawLine(cx - 5.0f, cy, cx + 5.0f, cy, 1.8f);
+                g.drawLine(cx, cy - 5.0f, cx, cy + 5.0f, 1.8f);
+                break;
+            }
+            case Symbol::minus:
+            {
+                g.drawLine(cx - 5.0f, cy, cx + 5.0f, cy, 1.8f);
                 break;
             }
             case Symbol::refresh:
