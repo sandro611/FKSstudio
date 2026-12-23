@@ -1525,7 +1525,6 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     patternAttachment = std::make_unique<ComboAttachment>(processor.parameters, "pattern", patternBox);
     clipModeAttachment = std::make_unique<ComboAttachment>(processor.parameters, "clipMode", clipModeBox);
-    stretchAlgoBox.onChange = [this] { if (!updatingFromModel) commitSampleSettings(); };
     clipTypeBox.onChange = [this]
     {
         if (updatingFromModel) return;
@@ -1790,6 +1789,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         commitSampleSettings();
     };
     timeModeBox.onChange = commitTime;
+    stretchAlgoBox.onChange = commitTime;
     fitLinesSlider.onValueChange = commitTime;
     sampleBpmSlider.onValueChange = commitTime;
 
