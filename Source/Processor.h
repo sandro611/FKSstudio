@@ -212,6 +212,7 @@ public:
     void setTrackMidiRecv(int track, bool enabled);
     int getTrackMidiTargetLane(int track) const;
     void setTrackMidiTargetLane(int track, int laneIndex);
+    const juce::MidiBuffer& getTrackMidiOut(int track) const { return trackMidiOut[static_cast<size_t>(juce::jlimit(0, channelCount - 1, track))]; }
 
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage);
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage, bool resetSettings);
