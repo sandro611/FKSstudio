@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 #include "TrackerEngine.h"
+#include "Shared.h"
 #include "TrackFx.h"
 
 class FrankensteinAudioProcessor final : public juce::AudioProcessor,
