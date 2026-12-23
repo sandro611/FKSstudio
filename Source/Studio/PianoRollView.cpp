@@ -1459,7 +1459,7 @@ void PianoRollView::refreshHeader()
     Clip clip;
     if (lane == nullptr || findClipCopy(clip) == nullptr)
     {
-        titleLabel.setText("PIANO ROLL  |  No clip selected", juce::dontSendNotification);
+        titleLabel.setText("PIANO ROLL  |  No cell selected", juce::dontSendNotification);
         return;
     }
 

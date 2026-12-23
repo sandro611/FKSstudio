@@ -56,7 +56,7 @@ BakeView::BakeView(StudioEngine& engineIn)
     addAndMakeVisible(rateBox);
 
     // Tail after last clip
-    tailLabel.setText("TAIL AFTER LAST CLIP", juce::dontSendNotification);
+    tailLabel.setText("TAIL AFTER LAST CELL", juce::dontSendNotification);
     tailLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     addAndMakeVisible(tailLabel);
 
@@ -221,7 +221,7 @@ void BakeView::refreshInfo()
 
     if (endBeat <= 0.0)
     {
-        summaryLabel.setText("Arrangement is empty - add clips on the Arranger page before exporting.",
+        summaryLabel.setText("Arrangement is empty - add cells on the Arranger page before exporting.",
                              juce::dontSendNotification);
     }
     else
@@ -240,7 +240,7 @@ void BakeView::startExport()
 {
     if (engine.getArrangementEndBeat() <= 0.0)
     {
-        statusLabel.setText("Nothing to export - arrangement has no clips.", juce::dontSendNotification);
+        statusLabel.setText("Nothing to export - arrangement has no cells.", juce::dontSendNotification);
         return;
     }
 

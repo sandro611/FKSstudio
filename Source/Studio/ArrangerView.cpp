@@ -187,7 +187,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
             juce::String title;
             if (laneObject->type == LaneType::audio)
             {
-                title = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : "AUDIO CLIP";
+                title = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : "AUDIO CELL";
                 if (c.reverse) title += " [REV]";
                 if (c.syncToTempo) title += " [SYNC]";
                 else if (std::abs(c.stretchRatio - 1.0f) > 0.01f) title += " [" + juce::String(c.stretchRatio, 2) + "x]";
@@ -195,13 +195,13 @@ void TimelineCanvas::paint(juce::Graphics& g)
             }
             else if (laneObject->type == LaneType::midi || laneObject->type == LaneType::vst)
             {
-                title = laneObject->type == LaneType::vst ? "VST CLIP" : "MIDI CLIP";
+                title = laneObject->type == LaneType::vst ? "VST CELL" : "MIDI CELL";
                 if (!c.midiNotes.empty())
                     title += " (" + juce::String(static_cast<int>(c.midiNotes.size())) + ")";
             }
             else
             {
-                title = "CLIP " + patternText(c.pattern);
+                title = "CELL " + patternText(c.pattern);
             }
             g.drawText(title, area.toNearestInt().reduced(7, 2), juce::Justification::topLeft, true);
 
@@ -672,7 +672,7 @@ void TimelineCanvas::deleteSelected()
 
 void TimelineCanvas::chooseAudioFileForLane(int laneIndex, int startBeat)
 {
-    audioChooser = std::make_unique<juce::FileChooser>("Load Audio Clip", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
+    audioChooser = std::make_unique<juce::FileChooser>("Load Audio Cell", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
     juce::Component::SafePointer<TimelineCanvas> safe(this);
     audioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [safe, laneIndex, startBeat](const juce::FileChooser& fc)
@@ -719,7 +719,7 @@ void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
     juce::PopupMenu menu;
     if (engine.hasClipClipboard())
     {
-        menu.addItem(51, "Paste Sequence / Clip");
+        menu.addItem(51, "Paste Cell (Ctrl+V)");
         if (lane->processor != nullptr)
             menu.addSeparator();
     }
@@ -731,11 +731,11 @@ void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
         {
             if (!patternHasContent(*lane->processor, pattern))
                 continue;
-            menu.addItem(100 + pattern, "Place Clip " + patternText(pattern));
+            menu.addItem(100 + pattern, "Place Cell " + patternText(pattern));
             ++addedCount;
         }
         if (addedCount == 0 && !engine.hasClipClipboard())
-            menu.addItem(1, "No clips with pattern info", false);
+            menu.addItem(1, "No cells with pattern info", false);
     }
     else if (!engine.hasClipClipboard())
     {
@@ -786,7 +786,7 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
     menu.addItem(1, "Sync to Tempo", true, currentClip.syncToTempo);
     menu.addItem(2, "Split (at playhead / center)");
     menu.addItem(3, "Copy (to the right)");
-    menu.addItem(50, "Copy Clip");
+    menu.addItem(50, "Copy Cell (Ctrl+C)");
     menu.addItem(4, "Reverse", true, currentClip.reverse);
     menu.addSubMenu("Gain", gainMenu);
     menu.addSubMenu("Stretch", stretchMenu);
@@ -885,12 +885,12 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
 
     juce::PopupMenu patterns;
     for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
-        patterns.addItem(100 + pattern, "Clip " + patternText(pattern), true, pattern == current);
+        patterns.addItem(100 + pattern, "Cell " + patternText(pattern), true, pattern == current);
 
     juce::PopupMenu menu;
-    menu.addSubMenu("Play clip", patterns);
+    menu.addSubMenu("Play cell", patterns);
     menu.addItem(1, "Duplicate (to the right)");
-    menu.addItem(50, "Copy Clip");
+    menu.addItem(50, "Copy Cell (Ctrl+C)");
     menu.addSeparator();
     menu.addItem(2, "Delete");
 
@@ -954,9 +954,9 @@ void TimelineCanvas::showIterationMenu(int laneIndex, int clipId, int iterIndex)
 
     juce::PopupMenu menu;
     menu.addItem(1, "Edit iteration " + juce::String(iterIndex + 1) + " in Tracker");
-    menu.addItem(2, "Edit main clip (" + patternText(mainPattern) + ") in Tracker");
+    menu.addItem(2, "Edit main cell (" + patternText(mainPattern) + ") in Tracker");
     menu.addSeparator();
-    menu.addItem(3, "Reset to follow main clip", custom);
+    menu.addItem(3, "Reset to follow main cell", custom);
 
     juce::Component::SafePointer<TimelineCanvas> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, iterIndex, mainPattern](int result)
@@ -1031,6 +1031,7 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
         return;
     }
 
+    grabKeyboardFocus();
     selectedLane = hit.lane;
     selectedClipId = hit.clipId;
 
@@ -1249,6 +1250,24 @@ void TimelineCanvas::mouseWheelMove(const juce::MouseEvent& event, const juce::M
 
 bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress('c', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (selectedLane >= 0 && selectedClipId >= 0)
+            return engine.copyArrangerClipToClipboard(selectedLane, selectedClipId);
+    }
+    if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (engine.hasClipClipboard())
+        {
+            const int targetLane = (selectedLane >= 0 && selectedLane < engine.getNumLanes()) ? selectedLane : 0;
+            const double pasteBeat = juce::jmax(0.0, engine.getPositionBeats());
+            if (engine.pasteClipboardToArranger(targetLane, pasteBeat))
+            {
+                repaint();
+                return true;
+            }
+        }
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         deleteSelected();
@@ -1326,7 +1345,7 @@ void LaneHeaders::rebuild()
             header->edit.setTooltip("Load audio");
             header->edit.onClick = [this, i]
             {
-                audioChooser = std::make_unique<juce::FileChooser>("Load Audio Clip", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
+                audioChooser = std::make_unique<juce::FileChooser>("Load Audio Cell", juce::File(), "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg");
                 juce::Component::SafePointer<LaneHeaders> safe(this);
                 audioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                           [safe, i](const juce::FileChooser& fc)
@@ -1430,7 +1449,7 @@ void LaneHeaders::rebuild()
             juce::AlertWindow::showAsync(juce::MessageBoxOptions()
                                              .withIconType(juce::MessageBoxIconType::WarningIcon)
                                              .withTitle("Remove lane")
-                                             .withMessage("Remove this lane with all its clips and its tracker? This cannot be undone.")
+                                             .withMessage("Remove this lane with all its cells and its tracker? This cannot be undone.")
                                              .withButton("Remove")
                                              .withButton("Cancel"),
                                          [safe, i](int result)
@@ -1739,7 +1758,7 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
     pinnedAddButton.onClick = [this]
     {
         juce::PopupMenu menu;
-        menu.addItem(1, "Tracker Lane (8 tracks, 16 clips)");
+        menu.addItem(1, "Tracker Lane (8 tracks, 16 cells)");
         menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
         menu.addItem(3, "MIDI Lane (Piano Roll + MIDI routing)");
         menu.addItem(4, "VST Lane (VST3 instrument + Piano Roll)");

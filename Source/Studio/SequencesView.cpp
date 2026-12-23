@@ -169,7 +169,7 @@ public:
 
         juce::String title = lane->name + "  /  SCENE " + juce::String(owner.selectedSlot + 1);
         if (hasSlot)
-            title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Clip"));
+            title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Cell"));
         else
             title += "  (Empty)";
         titleLabel.setText(title, juce::dontSendNotification);
@@ -1298,6 +1298,22 @@ bool SequencesView::keyPressed(const juce::KeyPress& key)
             return true;
         }
     }
+    if (key == juce::KeyPress('c', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (hasSelection && engine.copySequenceToClipboard(selectedLane, selectedSlot))
+            return true;
+    }
+    if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (hasSelection && engine.hasClipClipboard())
+        {
+            engine.pasteClipboardToSequence(selectedLane, selectedSlot);
+            if (editorPanel != nullptr)
+                editorPanel->refreshFromSelection();
+            repaint();
+            return true;
+        }
+    }
     if (key == juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
     {
         performUndo();
@@ -1578,7 +1594,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
     else if (lane->type == LaneType::tracker)
         menu.addItem(2, hasSlot ? "Cycle Pattern" : "Create Tracker Slot");
     else
-        menu.addItem(2, hasSlot ? "Edit Notes Below" : "Create MIDI Clip");
+        menu.addItem(2, hasSlot ? "Edit Notes Below" : "Create MIDI Cell");
 
     if (hasSlot)
     {
@@ -1596,11 +1612,11 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             menu.addItem(21, "Reverse", true, slot->reverse);
         }
         menu.addItem(30, "Duplicate Right", slotIdx + 1 < nScenes);
-        menu.addItem(50, "Copy Sequence");
+        menu.addItem(50, "Copy Cell (Ctrl+C)");
         menu.addSeparator();
         menu.addItem(40, "Clear Slot (Del)");
     }
-    menu.addItem(51, "Paste Sequence / Clip", engine.hasClipClipboard());
+    menu.addItem(51, "Paste Cell (Ctrl+V)", engine.hasClipClipboard());
 
     menu.showMenuAsync(juce::PopupMenu::Options(), [this, laneIdx, slotIdx](int r)
     {

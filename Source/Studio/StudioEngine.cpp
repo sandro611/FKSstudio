@@ -2932,7 +2932,7 @@ BakeResult StudioEngine::bakeArrangement(const BakeOptions& options, const juce:
     const double endBeat = getArrangementEndBeat();
     if (endBeat <= 0.0)
     {
-        result.error = "The arrangement has no clips to export.";
+        result.error = "The arrangement has no cells to export.";
         return result;
     }
 
@@ -3678,6 +3678,8 @@ bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
     clipClipboard.pattern = slot->pattern;
     clipClipboard.lengthBeats = slot->lengthBeats > 0.0 ? slot->lengthBeats : 4.0;
     clipClipboard.midiNotes = slot->midiNotes;
+    clipClipboard.audioFile = slot->audioFile;
+    clipClipboard.audioSampleRate = slot->audioSampleRate;
     clipClipboard.audioData = slot->audioData;
     clipClipboard.syncToTempo = slot->syncToTempo;
     clipClipboard.reverse = slot->reverse;
@@ -3705,6 +3707,12 @@ bool StudioEngine::pasteClipboardToSequence(int laneIndex, int slotIndex)
     s.pattern = data.pattern;
     s.lengthBeats = data.lengthBeats > 0.0 ? data.lengthBeats : 4.0;
     s.midiNotes = data.midiNotes;
+    int maxId = 0;
+    for (const auto& n : s.midiNotes)
+        if (n.id > maxId) maxId = n.id;
+    s.nextNoteId = maxId + 1;
+    s.audioFile = data.audioFile;
+    s.audioSampleRate = data.audioSampleRate;
     s.audioData = data.audioData;
     s.syncToTempo = data.syncToTempo;
     s.reverse = data.reverse;
@@ -3726,10 +3734,14 @@ bool StudioEngine::copyArrangerClipToClipboard(int laneIndex, int clipId)
             const juce::SpinLock::ScopedLockType scoped(clipboardLock);
             clipClipboard = {};
             clipClipboard.type = lane->type;
-            clipClipboard.name = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : (lane->name + " CLIP");
+            clipClipboard.name = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : (lane->name + " CELL");
             clipClipboard.pattern = c.pattern;
             clipClipboard.lengthBeats = c.lengthBeats > 0 ? static_cast<double>(c.lengthBeats) : 4.0;
             clipClipboard.midiNotes = c.midiNotes;
+            clipClipboard.audioFile = c.audioFile;
+            clipClipboard.audioOffsetSeconds = c.audioOffsetSeconds;
+            clipClipboard.audioSampleRate = c.audioSampleRate;
+            clipClipboard.stretchRatio = c.stretchRatio;
             clipClipboard.audioData = c.audioData;
             clipClipboard.syncToTempo = c.syncToTempo;
             clipClipboard.reverse = c.reverse;
@@ -3761,6 +3773,14 @@ bool StudioEngine::pasteClipboardToArranger(int laneIndex, double startBeat)
     c.lengthBeats = juce::jmax(1, static_cast<int>(std::round(data.lengthBeats)));
     c.pattern = data.pattern;
     c.midiNotes = data.midiNotes;
+    int maxId = 0;
+    for (const auto& n : c.midiNotes)
+        if (n.id > maxId) maxId = n.id;
+    c.nextNoteId = maxId + 1;
+    c.audioFile = data.audioFile;
+    c.audioOffsetSeconds = data.audioOffsetSeconds;
+    c.audioSampleRate = data.audioSampleRate;
+    c.stretchRatio = data.stretchRatio;
     c.audioData = data.audioData;
     c.syncToTempo = data.syncToTempo;
     c.reverse = data.reverse;
