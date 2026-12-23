@@ -314,7 +314,7 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
             juce::String lbl = juce::String(kNoteNames[note % 12]);
             if (lbl.length() == 1) lbl += "-";
             lbl += juce::String(oct);
-            g.setColour(isC ? owner.accentColour : owner.textColour);
+            g.setColour(isLiveHeld ? owner.bgColour : (isC ? owner.accentColour : owner.textColour));
             g.drawText(lbl, 4, y, keyWidth - 10, rowHeight, juce::Justification::centredRight, false);
         }
     }
@@ -1027,19 +1027,49 @@ bool PianoRollView::Grid::keyPressed(const juce::KeyPress& key)
     }
     if (key == juce::KeyPress('c', juce::ModifierKeys::commandModifier, 0))
     {
-        copySelectedNote();
-        return true;
+        if (selectedNoteId >= 0 || !selectedNoteIds.empty())
+        {
+            copySelectedNote();
+            return true;
+        }
+        if (owner.targetSeqSlot >= 0)
+            return owner.engine.copySequenceToClipboard(owner.targetLane, owner.targetSeqSlot);
+        if (owner.targetClipId >= 0)
+            return owner.engine.copyArrangerClipToClipboard(owner.targetLane, owner.targetClipId);
+        return false;
     }
     if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
     {
-        double pasteBeat = 0.0;
-        Clip clip;
-        if (owner.findClipCopy(clip) != nullptr && selectedNoteId >= 0)
-            for (const auto& mn : clip.midiNotes)
-                if (mn.id == selectedNoteId)
-                    pasteBeat = mn.startBeat + mn.lengthBeats;
-        pasteNoteAt(pasteBeat);
-        return true;
+        if (hasClipboardNote)
+        {
+            double pasteBeat = 0.0;
+            Clip clip;
+            if (owner.findClipCopy(clip) != nullptr && selectedNoteId >= 0)
+                for (const auto& mn : clip.midiNotes)
+                    if (mn.id == selectedNoteId)
+                        pasteBeat = mn.startBeat + mn.lengthBeats;
+            pasteNoteAt(pasteBeat);
+            return true;
+        }
+        if (owner.engine.hasClipClipboard())
+        {
+            if (owner.targetSeqSlot >= 0)
+            {
+                const bool ok = owner.engine.pasteClipboardToSequence(owner.targetLane, owner.targetSeqSlot);
+                if (ok && owner.onNotesChanged) owner.onNotesChanged();
+                owner.refreshHeader();
+                refreshSize();
+                repaint();
+                return ok;
+            }
+            if (owner.targetClipId >= 0)
+            {
+                const bool ok = owner.engine.pasteClipboardToArranger(owner.targetLane, owner.engine.getPositionBeats());
+                if (ok && owner.onNotesChanged) owner.onNotesChanged();
+                return ok;
+            }
+        }
+        return false;
     }
     if (!key.getModifiers().isAnyModifierKeyDown() && (ch == 's' || ch == 'S'))
     {
@@ -1459,7 +1489,7 @@ void PianoRollView::refreshHeader()
     Clip clip;
     if (lane == nullptr || findClipCopy(clip) == nullptr)
     {
-        titleLabel.setText("PIANO ROLL  |  No clip selected", juce::dontSendNotification);
+        titleLabel.setText("PIANO ROLL  |  No cell selected", juce::dontSendNotification);
         return;
     }
 

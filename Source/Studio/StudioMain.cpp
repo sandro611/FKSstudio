@@ -484,8 +484,8 @@ private:
             "                              with mouse wheel or the right-hand scrollbar).\n"
             "  Pinned + ADD LANE           Always stays visible at the top-left of the ruler.\n"
             "  Double-click empty space    Left double-click on empty space in Tracker, MIDI, or\n"
-            "                              VST lanes adds a new clip (4 bars, clamped to space).\n"
-            "  Double-click clip           MIDI/VST opens the Piano Roll; Audio opens Audio Clip\n"
+            "                              VST lanes adds a new cell (4 bars, clamped to space).\n"
+            "  Double-click cell           MIDI/VST opens the Piano Roll; Audio opens Audio Cell\n"
             "                              Controls; Tracker jumps to the pattern in Tracker view.\n"
             "  MIDI Channels & Monitor     MIDI and VST lanes on Arranger and Mixer include IN/OUT\n"
             "                              device, IN/OUT channel (ALL or 1-16), and MON (live\n"
@@ -504,7 +504,7 @@ private:
             "                              S&H, Rate/Depth/Phase) for real-time modulation,\n"
             "                              and use ARM REC + REC AUTO ONLY to record the LFO\n"
             "                              curve onto the lane without overwriting sequences.\n"
-            "  Tracker Sample / MIDI       Set CLIP TYPE and TRK TYPE to Sample or MIDI.\n"
+            "  Tracker Sample / MIDI       Set CELL TYPE and TRK TYPE to Sample or MIDI.\n"
             "                              Sample tracks expose 7 time-stretch algorithms;\n"
             "                              MIDI tracks swap edits to ADSR (CC 73/75/79/72),\n"
             "                              Velocity (%), and Octave (-4 to +4), with SEND/\n"
@@ -517,7 +517,7 @@ private:
             "    Wheel                     Scroll lanes vertically.\n"
             "    Alt + Wheel               Scroll the timeline horizontally.\n"
             "    Ctrl / Cmd + Wheel        Zoom timeline horizontally around the mouse cursor.\n"
-            "    Alt + Drag / Resize       Snap clip moves and edge resizes to 1 beat instead of 1 bar.\n"
+            "    Alt + Drag / Resize       Snap cell moves and edge resizes to 1 beat instead of 1 bar.\n"
             "\n"
             "  Tracker Grid:\n"
             "    Wheel                     Scroll the pattern grid vertically.\n"
@@ -538,18 +538,18 @@ private:
             "    Ctrl / Cmd + Y / Shift+Z  Redo action.\n"
             "\n"
             "  Arranger & SEQ:\n"
-            "    Delete / Backspace        Delete selected clip (Arranger) or slot (SEQ).\n"
+            "    Delete / Backspace        Delete selected cell (Arranger) or slot (SEQ).\n"
             "    Drag audio from PC        Drop .wav/.aiff/.flac/.ogg/.mp3/.m4a onto an audio\n"
             "                              lane (or below the last lane to create a new lane).\n"
-            "    Click iteration 1-4       Jump straight to that clip iteration in the Tracker.\n"
+            "    Click iteration 1-4       Jump straight to that cell iteration in the Tracker.\n"
             "\n"
             "  Tracker:\n"
             "    Delete / Backspace        Clear selected cell.\n"
             "    Ctrl / Cmd + C / V        Copy / Paste selected cell.\n"
             "    Enter                     Apply selected effect command to the current line.\n"
             "    Up / Down arrows          Step through the effect command list.\n"
-            "    Click iter square 1-4     Edit independent clip iteration (click again for main).\n"
-            "    Right-click iter 1-4      Menu to reset iteration back to the main clip.\n"
+            "    Click iter square 1-4     Edit independent cell iteration (click again for main).\n"
+            "    Right-click iter 1-4      Menu to reset iteration back to the main cell.\n"
             "\n"
             "  Piano Roll (MIDI & VST in Arranger and SEQ):\n"
             "    Always-visible playhead   2 px playhead line and column highlight show position\n"
@@ -585,8 +585,8 @@ private:
             "  L       Level               0-255 (255 = full).\n"
             "\n"
             "TRACKER MEMO BUTTONS\n"
-            "  SMO (Solo Memo)             Save/recall per-clip solo state.\n"
-            "  MMO (Mute Memo)             Save/recall per-clip mute state.\n"
+            "  SMO (Solo Memo)             Save/recall per-cell solo state.\n"
+            "  MMO (Mute Memo)             Save/recall per-cell mute state.\n"
             "\n"
             "THEMES, LIGHT/DARK MODE & BRIGHTNESS\n"
             "  8 colour themes apply across all pages, Mixer, SEQ, Piano Roll, and Audio panel:\n"
@@ -780,7 +780,6 @@ public:
             arranger.repaint();
         };
 
-        metronomeBtn.setClickingTogglesState(true);
         metronomeBtn.setToggleState(engine.isMetronomeEnabled(), juce::dontSendNotification);
         metronomeBtn.setTooltip("Metronome");
         metronomeBtn.onClick = [this]
@@ -1443,17 +1442,13 @@ private:
     {
         for (auto* b : std::initializer_list<SymbolButton*> {
                  &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &autoBtn,
-                 &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn,
+                 &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn, &metronomeBtn,
                  &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn })
         {
             b->setColours(panelRaised, panelRaised.interpolatedWith(accent, 0.24f), textColour, accent);
         }
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
-        metronomeBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-        metronomeBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.35f));
-        metronomeBtn.setColour(juce::TextButton::textColourOffId, textColour);
-        metronomeBtn.setColour(juce::TextButton::textColourOnId, accent.brighter(0.3f));
         posLabel.setColour(juce::Label::textColourId, accent);
         scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         scaleBox.setColour(juce::ComboBox::textColourId, textColour);
@@ -1505,7 +1500,7 @@ private:
     SymbolButton recBtn      { "REC", SymbolButton::Symbol::rec, true };
     SymbolButton recAutoBtn  { "REC AUTO", SymbolButton::Symbol::recAuto, true };
     SymbolButton loopBtn     { "LOOP", SymbolButton::Symbol::loop, true };
-    juce::TextButton metronomeBtn { "MET" };
+    SymbolButton metronomeBtn { "METRONOME", SymbolButton::Symbol::metronome, true };
     juce::ComboBox metronomeDivBox;
     juce::Label posLabel;
     juce::Slider tempoSlider;

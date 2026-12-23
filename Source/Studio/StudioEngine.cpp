@@ -13,6 +13,12 @@ public:
     {
         if (message.isActiveSense() || message.isMidiClock())
             return;
+        if (message.isNoteOn() && message.getVelocity() > 0)
+            lane.liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, message.getNoteNumber()))].store(true, std::memory_order_relaxed);
+        else if (message.isNoteOff() || (message.isNoteOn() && message.getVelocity() == 0))
+            lane.liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, message.getNoteNumber()))].store(false, std::memory_order_relaxed);
+        else if (message.isAllNotesOff() || message.isAllSoundOff())
+            for (auto& k : lane.liveKeysHeld) k.store(false, std::memory_order_relaxed);
         const juce::SpinLock::ScopedLockType scoped(lane.midiInLock);
         lane.liveMidiIn.addEvent(message, 0);
     }
@@ -2225,6 +2231,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             lane->playHead.info.setIsPlaying(isPlaying);
             lane->playHead.info.setPpqPosition(startBeat);
             lane->playHead.info.setTimeSignature(juce::AudioPlayHead::TimeSignature { beatsPerBar, 4 });
+            if (!lane->midi.isEmpty())
+            {
+                for (const auto meta : lane->midi)
+                {
+                    const auto msg = meta.getMessage();
+                    if (msg.isNoteOn() && msg.getVelocity() > 0)
+                        lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(true, std::memory_order_relaxed);
+                    else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+                        lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(false, std::memory_order_relaxed);
+                    else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+                        for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
+                }
+            }
             lane->fxRack.process(part, lane->midi);
 
             if (audible)
@@ -2932,7 +2951,7 @@ BakeResult StudioEngine::bakeArrangement(const BakeOptions& options, const juce:
     const double endBeat = getArrangementEndBeat();
     if (endBeat <= 0.0)
     {
-        result.error = "The arrangement has no clips to export.";
+        result.error = "The arrangement has no cells to export.";
         return result;
     }
 
@@ -3669,7 +3688,7 @@ bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
     auto* lane = getLane(laneIndex);
     if (lane == nullptr) return false;
     const auto slot = lane->getSequenceSlot(slotIndex);
-    if (slot == nullptr || !slot->hasContent) return false;
+    if (slot == nullptr || (!slot->hasContent && slot->midiNotes.empty() && slot->audioData == nullptr)) return false;
 
     const juce::SpinLock::ScopedLockType scoped(clipboardLock);
     clipClipboard = {};
@@ -3678,6 +3697,8 @@ bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
     clipClipboard.pattern = slot->pattern;
     clipClipboard.lengthBeats = slot->lengthBeats > 0.0 ? slot->lengthBeats : 4.0;
     clipClipboard.midiNotes = slot->midiNotes;
+    clipClipboard.audioFile = slot->audioFile;
+    clipClipboard.audioSampleRate = slot->audioSampleRate;
     clipClipboard.audioData = slot->audioData;
     clipClipboard.syncToTempo = slot->syncToTempo;
     clipClipboard.reverse = slot->reverse;
@@ -3701,10 +3722,16 @@ bool StudioEngine::pasteClipboardToSequence(int laneIndex, int slotIndex)
     pushUndoSnapshot();
     SequenceSlot s;
     s.hasContent = true;
-    s.name = data.name;
+    s.name = data.name.isNotEmpty() ? data.name : ("SEQ " + juce::String(slotIndex + 1));
     s.pattern = data.pattern;
     s.lengthBeats = data.lengthBeats > 0.0 ? data.lengthBeats : 4.0;
     s.midiNotes = data.midiNotes;
+    int maxId = 0;
+    for (const auto& n : s.midiNotes)
+        if (n.id > maxId) maxId = n.id;
+    s.nextNoteId = maxId + 1;
+    s.audioFile = data.audioFile;
+    s.audioSampleRate = data.audioSampleRate;
     s.audioData = data.audioData;
     s.syncToTempo = data.syncToTempo;
     s.reverse = data.reverse;
@@ -3726,10 +3753,14 @@ bool StudioEngine::copyArrangerClipToClipboard(int laneIndex, int clipId)
             const juce::SpinLock::ScopedLockType scoped(clipboardLock);
             clipClipboard = {};
             clipClipboard.type = lane->type;
-            clipClipboard.name = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : (lane->name + " CLIP");
+            clipClipboard.name = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : (lane->name + " CELL");
             clipClipboard.pattern = c.pattern;
             clipClipboard.lengthBeats = c.lengthBeats > 0 ? static_cast<double>(c.lengthBeats) : 4.0;
             clipClipboard.midiNotes = c.midiNotes;
+            clipClipboard.audioFile = c.audioFile;
+            clipClipboard.audioOffsetSeconds = c.audioOffsetSeconds;
+            clipClipboard.audioSampleRate = c.audioSampleRate;
+            clipClipboard.stretchRatio = c.stretchRatio;
             clipClipboard.audioData = c.audioData;
             clipClipboard.syncToTempo = c.syncToTempo;
             clipClipboard.reverse = c.reverse;
@@ -3761,6 +3792,14 @@ bool StudioEngine::pasteClipboardToArranger(int laneIndex, double startBeat)
     c.lengthBeats = juce::jmax(1, static_cast<int>(std::round(data.lengthBeats)));
     c.pattern = data.pattern;
     c.midiNotes = data.midiNotes;
+    int maxId = 0;
+    for (const auto& n : c.midiNotes)
+        if (n.id > maxId) maxId = n.id;
+    c.nextNoteId = maxId + 1;
+    c.audioFile = data.audioFile;
+    c.audioOffsetSeconds = data.audioOffsetSeconds;
+    c.audioSampleRate = data.audioSampleRate;
+    c.stretchRatio = data.stretchRatio;
     c.audioData = data.audioData;
     c.syncToTempo = data.syncToTempo;
     c.reverse = data.reverse;

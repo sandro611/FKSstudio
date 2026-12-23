@@ -14,7 +14,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     infoLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(infoLabel);
 
-    loadBtn.setTooltip("Load or replace the audio file for this clip");
+    loadBtn.setTooltip("Load or replace the audio file for this cell");
     loadBtn.onClick = [this]
     {
         auto* lane = engine.getLane(targetLane);
@@ -60,7 +60,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     };
     addAndMakeVisible(loadBtn);
 
-    splitBtn.setTooltip("Split this clip at the playhead (or center)");
+    splitBtn.setTooltip("Split this cell at the playhead (or center)");
     splitBtn.onClick = [this]
     {
         auto* lane = engine.getLane(targetLane);
@@ -99,7 +99,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     };
     addAndMakeVisible(splitBtn);
 
-    copyBtn.setTooltip("Duplicate this clip to the right");
+    copyBtn.setTooltip("Duplicate this cell to the right");
     copyBtn.onClick = [this]
     {
         auto* lane = engine.getLane(targetLane);
@@ -123,7 +123,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     };
     addAndMakeVisible(copyBtn);
 
-    consolidateBtn.setTooltip("Join / consolidate all clips on this audio lane");
+    consolidateBtn.setTooltip("Join / consolidate all cells on this audio lane");
     consolidateBtn.onClick = [this]
     {
         engine.pushUndoSnapshot();
@@ -141,7 +141,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     };
     addAndMakeVisible(consolidateBtn);
 
-    deleteBtn.setTooltip("Delete this audio clip");
+    deleteBtn.setTooltip("Delete this audio cell");
     deleteBtn.onClick = [this]
     {
         auto* lane = engine.getLane(targetLane);
@@ -332,8 +332,8 @@ void AudioClipPanel::refreshFromClip()
     Clip clip;
     if (lane == nullptr || findClipCopy(clip) == nullptr)
     {
-        titleLabel.setText("AUDIO CONTROLS  |  No clip selected", juce::dontSendNotification);
-        infoLabel.setText("Click LOAD to add an audio clip.", juce::dontSendNotification);
+        titleLabel.setText("AUDIO CONTROLS  |  No cell selected", juce::dontSendNotification);
+        infoLabel.setText("Click LOAD to add an audio cell.", juce::dontSendNotification);
         updating = false;
         repaint();
         return;
@@ -342,7 +342,7 @@ void AudioClipPanel::refreshFromClip()
     const int bar = (clip.startBeat / beatsPerBar) + 1;
     const juce::String fname = clip.audioFile.existsAsFile()
                                    ? clip.audioFile.getFileName()
-                                   : "Audio Clip";
+                                   : "Audio Cell";
     titleLabel.setText("AUDIO CONTROLS  |  " + lane->name + "  |  " + fname,
                        juce::dontSendNotification);
 

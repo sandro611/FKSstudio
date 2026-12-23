@@ -165,11 +165,11 @@ public:
         const auto slot = lane->getSequenceSlot(owner.selectedSlot);
         const bool isActive = (lane->activeSeqSlot.load() == owner.selectedSlot);
         const int pending = lane->pendingSeqSlot.load();
-        const bool hasSlot = (slot != nullptr && slot->hasContent);
+        const bool hasSlot = (slot != nullptr && (slot->hasContent || !slot->midiNotes.empty() || slot->audioData != nullptr));
 
         juce::String title = lane->name + "  /  SCENE " + juce::String(owner.selectedSlot + 1);
         if (hasSlot)
-            title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Clip"));
+            title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Cell"));
         else
             title += "  (Empty)";
         titleLabel.setText(title, juce::dontSendNotification);
@@ -1115,7 +1115,7 @@ void SequencesView::paint(juce::Graphics& g)
                 continue;
 
             const auto slot = lane->getSequenceSlot(s);
-            const bool hasSlot = (slot != nullptr && slot->hasContent);
+            const bool hasSlot = (slot != nullptr && (slot->hasContent || !slot->midiNotes.empty() || slot->audioData != nullptr));
             const bool isSelected = (hasSelection && selectedLane == i && selectedSlot == s);
             const bool isActive = (activeSlot == s);
             const bool isQueuedLaunch = (pendingSlot == s);
@@ -1295,6 +1295,22 @@ bool SequencesView::keyPressed(const juce::KeyPress& key)
         if (hasSelection)
         {
             clearSelectedSlot();
+            return true;
+        }
+    }
+    if (key == juce::KeyPress('c', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (hasSelection && engine.copySequenceToClipboard(selectedLane, selectedSlot))
+            return true;
+    }
+    if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (hasSelection && engine.hasClipClipboard())
+        {
+            engine.pasteClipboardToSequence(selectedLane, selectedSlot);
+            if (editorPanel != nullptr)
+                editorPanel->refreshFromSelection();
+            repaint();
             return true;
         }
     }
@@ -1566,7 +1582,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
     if (lane == nullptr)
         return;
     const auto slot = lane->getSequenceSlot(slotIdx);
-    const bool hasSlot = (slot != nullptr && slot->hasContent);
+    const bool hasSlot = (slot != nullptr && (slot->hasContent || !slot->midiNotes.empty() || slot->audioData != nullptr));
     const bool isActive = (lane->activeSeqSlot.load() == slotIdx);
     const int nScenes = engine.getNumScenes();
 
@@ -1578,7 +1594,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
     else if (lane->type == LaneType::tracker)
         menu.addItem(2, hasSlot ? "Cycle Pattern" : "Create Tracker Slot");
     else
-        menu.addItem(2, hasSlot ? "Edit Notes Below" : "Create MIDI Clip");
+        menu.addItem(2, hasSlot ? "Edit Notes Below" : "Create MIDI Cell");
 
     if (hasSlot)
     {
@@ -1596,11 +1612,11 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             menu.addItem(21, "Reverse", true, slot->reverse);
         }
         menu.addItem(30, "Duplicate Right", slotIdx + 1 < nScenes);
-        menu.addItem(50, "Copy Sequence");
+        menu.addItem(50, "Copy Cell (Ctrl+C)");
         menu.addSeparator();
         menu.addItem(40, "Clear Slot (Del)");
     }
-    menu.addItem(51, "Paste Sequence / Clip", engine.hasClipClipboard());
+    menu.addItem(51, "Paste Cell (Ctrl+V)", engine.hasClipClipboard());
 
     menu.showMenuAsync(juce::PopupMenu::Options(), [this, laneIdx, slotIdx](int r)
     {
@@ -1678,7 +1694,6 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         }
         else if (r == 51)
         {
-            engine.pushUndoSnapshot();
             engine.pasteClipboardToSequence(laneIdx, slotIdx);
         }
         if (editorPanel != nullptr)

@@ -473,7 +473,7 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     addAndMakeVisible(armBtn);
 
     styleAutoButton(recOnlyBtn, true, true);
-    recOnlyBtn.setTooltip("Record only automation while playing (leaves MIDI and audio clips untouched)");
+    recOnlyBtn.setTooltip("Record only automation while playing (leaves MIDI and audio cells untouched)");
     recOnlyBtn.onClick = [this]
     {
         if (!updatingUi)
