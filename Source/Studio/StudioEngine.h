@@ -154,7 +154,8 @@ enum class AutomationParamKind
     laneGain,
     lanePan,
     laneMute,
-    pluginParam
+    pluginParam,
+    trackerIteration
 };
 
 struct AutomationParamDesc
@@ -237,6 +238,8 @@ public:
     juce::MidiBuffer liveMidiIn;
     juce::MidiBuffer internalMidiIn; // tracker/internal routed MIDI (always passed to lane regardless of MON/REC)
     std::array<std::atomic<bool>, 128> liveKeysHeld {};
+    std::atomic<bool> hasAutomatedIteration { false };
+    std::atomic<int> automatedIteration { -1 };
     juce::MidiBuffer outgoingMidi;
 
     // Audio interface input routing (for audio lanes).

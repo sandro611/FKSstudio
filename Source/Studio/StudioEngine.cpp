@@ -1800,6 +1800,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 {
     const auto beatsPerSample = bpm / 60.0 / sampleRate;
 
+    for (auto& l : lanes)
+        if (l != nullptr)
+            l->hasAutomatedIteration.store(false, std::memory_order_relaxed);
+
     // Apply automation playback (skip armed lanes when record-only mode is active).
     if (isPlaying)
     {
@@ -1856,6 +1860,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                         else if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
                             if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
                                 l->fxRack.setPluginParamValueFromAudio(al.target.pluginSlot, al.target.pluginParamIndex, val);
+                        break;
+                    case AutomationParamKind::trackerIteration:
+                        if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
+                            if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
+                                if (l->processor != nullptr && !l->processor->isIterationAutoCycleEnabled())
+                                {
+                                    const int iter = juce::jlimit(-1, FrankensteinAudioProcessor::iterationCount - 1,
+                                                                  static_cast<int>(std::floor(val * 5.0f)) - 1);
+                                    l->automatedIteration.store(iter, std::memory_order_relaxed);
+                                    l->hasAutomatedIteration.store(true, std::memory_order_relaxed);
+                                }
                         break;
                 }
             }
@@ -2345,7 +2360,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             else
             {
                 lane->processor->setArrangerPattern(activePattern);
-                lane->processor->setArrangerIteration(activeIter);
+                const int finalIter = (!lane->processor->isIterationAutoCycleEnabled() && lane->hasAutomatedIteration.load(std::memory_order_relaxed))
+                                          ? lane->automatedIteration.load(std::memory_order_relaxed)
+                                          : activeIter;
+                lane->processor->setArrangerIteration(finalIter);
 
                 auto& info = lane->playHead.info;
                 const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
@@ -2873,7 +2891,7 @@ bool StudioEngine::loadProject(const juce::File& file)
                 AutomationLane al;
                 al.id = ae->getIntAttribute("id", maxId + 1);
                 maxId = juce::jmax(maxId, al.id);
-                al.target.kind = static_cast<AutomationParamKind>(juce::jlimit(0, 4, ae->getIntAttribute("kind", 0)));
+                al.target.kind = static_cast<AutomationParamKind>(juce::jlimit(0, 5, ae->getIntAttribute("kind", 0)));
                 al.target.laneIndex = ae->getIntAttribute("lane", -1);
                 al.target.pluginSlot = ae->getIntAttribute("slot", -1);
                 al.target.pluginParamIndex = ae->getIntAttribute("param", -1);
@@ -3225,6 +3243,15 @@ std::vector<AutomationParamDesc> StudioEngine::listAutomatableParameters() const
             out.push_back(std::move(desc));
         }
 
+        if (lane->type == LaneType::tracker && lane->processor != nullptr)
+        {
+            AutomationParamDesc desc;
+            desc.kind = AutomationParamKind::trackerIteration;
+            desc.laneIndex = i;
+            desc.label = lname + ": Cell Iteration";
+            out.push_back(std::move(desc));
+        }
+
         const int slots = lane->fxRack.getNumSlots();
         for (int s = 0; s < slots; ++s)
         {
@@ -3430,6 +3457,11 @@ float StudioEngine::readAutomationTargetValue(const AutomationParamDesc& target)
                 return masterRack.getPluginParamValue(target.pluginSlot, target.pluginParamIndex);
             if (auto* l = getLane(target.laneIndex))
                 return l->fxRack.getPluginParamValue(target.pluginSlot, target.pluginParamIndex);
+            return 0.0f;
+        case AutomationParamKind::trackerIteration:
+            if (auto* l = getLane(target.laneIndex))
+                if (l->processor != nullptr)
+                    return juce::jlimit(0.0f, 1.0f, static_cast<float>(l->processor->getPlayingIteration() + 1) / 4.0f);
             return 0.0f;
     }
     return 0.0f;
