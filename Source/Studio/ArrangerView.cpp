@@ -1261,7 +1261,7 @@ void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
     }
 
     const auto barLenSnap = engine.getBeatsPerBar();
-    const auto bar = static_cast<int>(std::floor(beatAtX(event.x) / barLenSnap)) * barLenSnap;
+    const int bar = static_cast<int>(std::round(std::floor(beatAtX(event.x) / barLenSnap) * barLenSnap));
     addClipAt(hit.lane, bar);
 }
 

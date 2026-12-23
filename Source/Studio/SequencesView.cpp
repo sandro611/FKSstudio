@@ -196,7 +196,7 @@ public:
 
         if (hasSlot)
         {
-            const int bars = juce::jlimit(1, 16, static_cast<int>(std::round(slot->lengthBeats / engine.getBeatsPerBar())));
+            const int bars = juce::jlimit(1, 16, static_cast<int>(std::round(slot->lengthBeats / owner.engine.getBeatsPerBar())));
             if (bars <= 1) lengthBox.setSelectedId(1, juce::dontSendNotification);
             else if (bars <= 2) lengthBox.setSelectedId(2, juce::dontSendNotification);
             else if (bars <= 4) lengthBox.setSelectedId(4, juce::dontSendNotification);

@@ -840,7 +840,7 @@ public:
         {
             const int idx = juce::jmax(0, timeSigBox.getSelectedId() - 1);
             engine.setTimeSignatureIndex(idx);
-            arranger.refresh();
+            arranger.lanesChanged();
             pianoRoll.repaint();
         };
 

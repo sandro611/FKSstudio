@@ -358,7 +358,6 @@ public:
     double getLoopEndBeat() const { return loopEndBeat.load(); }
     double getPositionBeats() const { return position.load(); }
     void setPositionBeats(double beats);
-    double getArrangementEndBeat() const;
     double getEffectiveTimelineBeats() const;
     static juce::String formatTimeHMSM(double beats, double bpm);
     double getTempo() const;                // the tempo in use (the external one while following a clock)

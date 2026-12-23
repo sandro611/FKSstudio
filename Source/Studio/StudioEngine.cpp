@@ -1496,24 +1496,6 @@ void StudioEngine::setPositionBeats(double beats)
         position.store(beats);
 }
 
-double StudioEngine::getArrangementEndBeat() const
-{
-    double maxBeat = 0.0;
-    const int n = getNumLanes();
-    for (int i = 0; i < n; ++i)
-    {
-        if (const auto* lane = getLane(i))
-        {
-            if (const auto clips = lane->getClips())
-            {
-                for (const auto& c : *clips)
-                    maxBeat = juce::jmax(maxBeat, static_cast<double>(c.endBeat()));
-            }
-        }
-    }
-    return maxBeat;
-}
-
 double StudioEngine::getEffectiveTimelineBeats() const
 {
     double maxBeat = juce::jmax(getArrangementEndBeat(), getPositionBeats());
