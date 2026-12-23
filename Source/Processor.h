@@ -158,6 +158,15 @@ public:
     }
     int getIterationCycleMode() const { return iterationCycleMode.load(std::memory_order_relaxed); }
     void setIterationCycleMode(int mode) { iterationCycleMode.store(juce::jlimit(0, 2, mode), std::memory_order_relaxed); }
+
+    int getTimeSignatureIndex() const { return timeSigIndex.load(std::memory_order_relaxed); }
+    void setTimeSignatureIndex(int idx)
+    {
+        timeSigIndex.store(juce::jlimit(0, static_cast<int>(commonTimeSignatures.size()) - 1, idx), std::memory_order_relaxed);
+    }
+    int getTimeSigNumerator() const { return commonTimeSignatures[static_cast<size_t>(getTimeSignatureIndex())].numerator; }
+    int getTimeSigDenominator() const { return commonTimeSignatures[static_cast<size_t>(getTimeSignatureIndex())].denominator; }
+    double getBeatsPerBar() const { return quarterNotesPerBar(getTimeSigNumerator(), getTimeSigDenominator()); }
     void setArrangerIteration(int iter) { arrangerIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
 
     // MuteMemo & SamplMemo: per-clip memorized track mutes and sample settings.
@@ -329,6 +338,7 @@ private:
     std::atomic<int> playingIteration { -1 };
     std::atomic<bool> iterationAutoCycle { true };
     std::atomic<int> iterationCycleMode { 0 }; // 0: M->1->2->3->4, 1: M->1->M->2->M->3->M->4, 2: Random
+    std::atomic<int> timeSigIndex { defaultTimeSignatureIndex };
     int cycleStepCount = 0;
     int lastCycleWrapAbsLine = -1;
     int lastCycleLoopIndex = -1;

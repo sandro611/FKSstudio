@@ -2800,6 +2800,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
     juce::ValueTree itersTree("ClipIterations");
     itersTree.setProperty("autoCycle", iterationAutoCycle.load(std::memory_order_relaxed), nullptr);
     itersTree.setProperty("cycleMode", iterationCycleMode.load(std::memory_order_relaxed), nullptr);
+    tracker.setProperty("timeSigIndex", timeSigIndex.load(std::memory_order_relaxed), nullptr);
     {
         const juce::SpinLock::ScopedLockType lock(patternLock);
         for (int p = 0; p < patternCount; ++p)
@@ -2969,10 +2970,15 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
                 for (auto& p : row)
                     p.reset();
         }
+        timeSigIndex.store(juce::jlimit(0, static_cast<int>(commonTimeSignatures.size()) - 1,
+                                        static_cast<int>(tracker.getProperty("timeSigIndex", defaultTimeSignatureIndex))),
+                           std::memory_order_relaxed);
         const auto itersTree = tracker.getChildWithName("ClipIterations");
         if (itersTree.isValid())
+        {
             iterationAutoCycle.store(static_cast<bool>(itersTree.getProperty("autoCycle", true)), std::memory_order_relaxed);
             iterationCycleMode.store(juce::jlimit(0, 2, static_cast<int>(itersTree.getProperty("cycleMode", 0))), std::memory_order_relaxed);
+        }
         if (itersTree.isValid())
         {
             for (int i = 0; i < itersTree.getNumChildren(); ++i)

@@ -31,6 +31,36 @@ inline const std::array<ColourTheme, 8> colourThemes { {
     { "Gum",    0xFFFFBFBF, 0.80f }      // #FFBFBF
 } };
 
+struct TimeSignaturePreset
+{
+    int numerator;
+    int denominator;
+    const char* label;
+};
+
+inline constexpr std::array<TimeSignaturePreset, 13> commonTimeSignatures { {
+    { 2, 4,  "2/4"  },
+    { 3, 4,  "3/4"  },
+    { 4, 4,  "4/4"  },
+    { 5, 4,  "5/4"  },
+    { 6, 4,  "6/4"  },
+    { 7, 4,  "7/4"  },
+    { 3, 8,  "3/8"  },
+    { 5, 8,  "5/8"  },
+    { 6, 8,  "6/8"  },
+    { 7, 8,  "7/8"  },
+    { 9, 8,  "9/8"  },
+    { 12, 8, "12/8" },
+    { 2, 2,  "2/2"  }
+} };
+
+inline constexpr int defaultTimeSignatureIndex = 2;   // 4/4
+
+inline double quarterNotesPerBar(int numerator, int denominator)
+{
+    return static_cast<double>(juce::jmax(1, numerator)) * (4.0 / static_cast<double>(juce::jmax(1, denominator)));
+}
+
 inline constexpr int baseColourTheme = 4;   // Orange
 
 inline const juce::Colour baseBackground    = juce::Colour::fromRGB(12, 10, 9);

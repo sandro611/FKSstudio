@@ -1178,6 +1178,18 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     stretchAlgoBox.setTooltip("Per-track time-stretching algorithm used by the S command and the TIME modes");
     stretchAlgoBox.setSelectedId(1, juce::dontSendNotification);
     addAndMakeVisible(stretchAlgoBox);
+
+    for (size_t i = 0; i < commonTimeSignatures.size(); ++i)
+        timeSigBox.addItem(commonTimeSignatures[i].label, static_cast<int>(i) + 1);
+    styleCombo(timeSigBox);
+    timeSigBox.setTooltip("Time signature");
+    timeSigBox.setSelectedId(processor.getTimeSignatureIndex() + 1, juce::dontSendNotification);
+    timeSigBox.onChange = [this]
+    {
+        if (!updatingFromModel)
+            processor.setTimeSignatureIndex(juce::jmax(0, timeSigBox.getSelectedId() - 1));
+    };
+    addAndMakeVisible(timeSigBox);
     addAndMakeVisible(stretchAlgoLabel);
 
     setupLabel(clipTypeLabel, "CELL TYPE");
@@ -2077,6 +2089,10 @@ void FrankensteinAudioProcessorEditor::remapColours()
     cellectionModeBox.setColour(juce::ComboBox::textColourId, textColour);
     cellectionModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
     cellectionModeBox.setColour(juce::ComboBox::arrowColourId, themeAccent);
+    timeSigBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    timeSigBox.setColour(juce::ComboBox::textColourId, textColour);
+    timeSigBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    timeSigBox.setColour(juce::ComboBox::arrowColourId, themeAccent);
     themeBox.setSelectedId(currentColourTheme + 1, juce::dontSendNotification);
     grid.repaint(); waveform.repaint(); logoImage.repaint(); repaint();
 }
@@ -2096,6 +2112,8 @@ void FrankensteinAudioProcessorEditor::refreshEverythingFromProcessor()
     cellectionButton.setToggleState(cellOn, juce::dontSendNotification);
     cellectionModeBox.setSelectedId(processor.getIterationCycleMode() + 1, juce::dontSendNotification);
     cellectionModeBox.setEnabled(cellOn);
+    if (!timeSigBox.isPopupActive())
+        timeSigBox.setSelectedId(processor.getTimeSignatureIndex() + 1, juce::dontSendNotification);
     previousClipForMemo = processor.getCurrentPattern();
 
     const auto track = juce::jlimit(0, FrankensteinAudioProcessor::channelCount - 1, selectedTrackBox.getSelectedId() - 1);
@@ -2873,15 +2891,17 @@ void FrankensteinAudioProcessorEditor::resized()
     redoButton.setBounds(getWidth() - 436, 10, 34, 24);
     clipModeLabel.setBounds(250, 10, 78, 24);
     clipModeBox.setBounds(330, 10, 176, 24);
+    timeSigBox.setBounds(514, 10, 66, 24);
 
-    //  Stretch algorithm selector: centred in the free gap between CLIP CHANGE and UNDO.
+    //  Stretch algorithm selector: centred in the free gap between TIME SIG and UNDO.
     {
         constexpr int labelW = 56;
         constexpr int gapW = 6;
-        const int available = (getWidth() - 490) - (330 + 176 + 14);
-        const int comboW = juce::jlimit(110, 190, available - labelW - gapW);
+        constexpr int leftEdge = 514 + 66 + 14;
+        const int available = (getWidth() - 490) - leftEdge;
+        const int comboW = juce::jlimit(100, 190, available - labelW - gapW);
         const int total = labelW + gapW + comboW;
-        const int x = (330 + 176 + 14) + (available - total) / 2;
+        const int x = leftEdge + (available - total) / 2;
         const bool showLabel = available >= total;
         stretchAlgoLabel.setBounds(x, 10, labelW, 24);
         stretchAlgoBox.setBounds(x + (showLabel ? labelW + gapW : 0), 10, comboW, 24);

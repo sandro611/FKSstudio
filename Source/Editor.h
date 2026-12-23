@@ -427,6 +427,7 @@ private:
     //  Stretch algorithm selector, centred in the header gap.
     juce::Label stretchAlgoLabel;
     juce::ComboBox stretchAlgoBox;
+    juce::ComboBox timeSigBox;
     juce::ComboBox copyFromBox;
     juce::ComboBox copyToBox;
     SymbolButton copyPatternButton { "COPY", SymbolButton::Symbol::copy };
