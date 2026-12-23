@@ -363,10 +363,11 @@ private:
     {
         if (onStatus == nullptr)
             return;
-        const double barLen = engine.getBeatsPerBar();
-        const int bar = static_cast<int>(std::floor(beat / barLen)) + 1;
-        const double beatUnit = 4.0 / static_cast<double>(engine.getTimeSigDenominator());
-        const double beatInBar = std::fmod(beat, barLen) / beatUnit + 1.0;
+        const double safeBeat = juce::jmax(0.0, beat);
+        const double barLen = juce::jmax(0.25, engine.getBeatsPerBar());
+        const int bar = static_cast<int>(std::floor(safeBeat / barLen)) + 1;
+        const double beatUnit = 4.0 / static_cast<double>(juce::jmax(1, engine.getTimeSigDenominator()));
+        const double beatInBar = std::fmod(safeBeat, barLen) / beatUnit + 1.0;
         onStatus("Bar " + juce::String(bar) + "." + juce::String(beatInBar, 1)
                  + "  |  " + juce::String(val * 100.0f, 1) + "%");
     }

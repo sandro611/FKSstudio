@@ -456,10 +456,16 @@ private:
             "  Views                       ARRANGER, SEQ (Live Sequences), TRACKER, BAKE (export).\n"
             "  Docks                       MIXER (toggle bottom mixer), AUTO (automation lanes).\n"
             "  Transport                   Rewind (Numpad .), Play/Stop (Space), REC (arm-first),\n"
-            "                              REC AUTO (record automation only), LOOP (toggle loop).\n"
+            "                              REC AUTO (record automation only), LOOP (toggle loop),\n"
+            "                              METRONOME icon + click division (1/1, 1/4, 1/8, 1/16).\n"
+            "  Time & Meter                Time signature menu (2/4..7/4, 3/8..12/8, 2/2) synced\n"
+            "                              across Studio, Standalone, VST3, and Tracker lanes.\n"
+            "                              Bar:Beat readout plus hh:mm:ss.mmm playhead / total\n"
+            "                              arrangement duration readout.\n"
             "  Editing                     UNDO / REDO (40-step stack, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z).\n"
             "  Files & App                 NEW, OPEN, SAVE (Ctrl+S), SAVE AS (Ctrl+Shift+S),\n"
-            "                              PREFERENCES (gear), and ON TOP (pin window).\n"
+            "                              PREFERENCES (gear: Audio, REC DELAY -200..+200 ms,\n"
+            "                              Plugins, Manual), and ON TOP (pin window).\n"
             "  Controls                    BPM slider (20.0-300.0), Lane selector, Scale\n"
             "                              (AUTO / 65%-150%), CPU meter, and Theme selector.\n"
             "\n"
@@ -476,10 +482,17 @@ private:
             "                              notes wrap modulo the slot length.\n"
             "  Undo / Redo & Delete        Toolbar UNDO / REDO buttons include scene count and\n"
             "                              slot edits. Delete / Backspace clears the selected slot.\n"
+            "  Copy / Paste Cells          Ctrl+C / Ctrl+V copies full cells (all MIDI notes,\n"
+            "                              audio, or tracker pattern) between SEQ cells, Arranger\n"
+            "                              lanes, and the Piano Roll.\n"
             "  Embedded Piano Roll         Select any MIDI or VST slot to edit with the full\n"
-            "                              Piano Roll (velocity, expression, random generator).\n"
+            "                              Piano Roll (vertical scroll, velocity, expression,\n"
+            "                              random generator, and live pressed-key highlight).\n"
             "\n"
             "ARRANGER & MIXER\n"
+            "  Infinite Timeline           Expands dynamically right as you scroll, zoom, drag,\n"
+            "                              paste cells, or advance playback. Playhead displays a\n"
+            "                              live hh:mm:ss.mmm badge in the ruler.\n"
             "  Up to 99 Lanes              Tracker, Audio, MIDI, and VST lanes (scroll vertically\n"
             "                              with mouse wheel or the right-hand scrollbar).\n"
             "  Pinned + ADD LANE           Always stays visible at the top-left of the ruler.\n"
@@ -501,9 +514,10 @@ private:
             "                              bar) to reopen or close its plugin editor window.\n"
             "  Automation, LFO & REC AUTO  Toggle AUTO to draw curves or click CLEAR ALL to\n"
             "                              remove all lanes. Enable LFO (Sine/Tri/Saw/Square/\n"
-            "                              S&H, Rate/Depth/Phase) for real-time modulation,\n"
-            "                              and use ARM REC + REC AUTO ONLY to record the LFO\n"
-            "                              curve onto the lane without overwriting sequences.\n"
+            "                              S&H, Rate/Depth/Phase) with SYNC on/off (beat-synced\n"
+            "                              cycles/beat vs. free-running Hz) for real-time\n"
+            "                              modulation, and use ARM REC + REC AUTO ONLY to record\n"
+            "                              the LFO curve without overwriting sequences.\n"
             "  Tracker Sample / MIDI       Set CELL TYPE and TRK TYPE to Sample or MIDI.\n"
             "                              Sample tracks expose 7 time-stretch algorithms;\n"
             "                              MIDI tracks swap edits to ADSR (CC 73/75/79/72),\n"
@@ -550,6 +564,14 @@ private:
             "    Up / Down arrows          Step through the effect command list.\n"
             "    Click iter square 1-4     Edit independent cell iteration (click again for main).\n"
             "    Right-click iter 1-4      Menu to reset iteration back to the main cell.\n"
+            "    Cellection (on/off)       Cycles cell iterations automatically (Main->1->2->3->4,\n"
+            "                              Main->1->Main->2->Main->3->Main->4, or Random) and\n"
+            "                              highlights the active playing square. Turn OFF to\n"
+            "                              automate Cell Iteration from the Arranger.\n"
+            "    Tracker icon buttons      COPY, NORMALIZE, REVERSE, PATTERN FOLDER, SAVE/LOAD/\n"
+            "                              CLEAR PATTERN, LOAD/CLEAR SAMPLE, EVEN SLICES, WRITE/\n"
+            "                              UPDATE COMMAND, CLEAR TRIM, and MIDI rescan are compact\n"
+            "                              symbol buttons (hover for tooltips).\n"
             "\n"
             "  Piano Roll (MIDI & VST in Arranger and SEQ):\n"
             "    Always-visible playhead   2 px playhead line and column highlight show position\n"
@@ -1193,19 +1215,22 @@ private:
             metronomeBtn.setToggleState(metOn, juce::dontSendNotification);
         engine.recordAutomationTick();
 
-        const double totalBeats = engine.getPositionBeats();
-        const double barLen = engine.getBeatsPerBar();
+        const double totalBeats = juce::jmax(0.0, engine.getPositionBeats());
+        const double barLen = juce::jmax(0.25, engine.getBeatsPerBar());
         const int bar = static_cast<int>(std::floor(totalBeats / barLen)) + 1;
-        const double beatUnit = 4.0 / static_cast<double>(engine.getTimeSigDenominator());
+        const double beatUnit = 4.0 / static_cast<double>(juce::jmax(1, engine.getTimeSigDenominator()));
         const int beat = static_cast<int>(std::floor(std::fmod(totalBeats, barLen) / beatUnit)) + 1;
         if (!timeSigBox.isPopupActive() && timeSigBox.getSelectedId() != engine.getTimeSignatureIndex() + 1)
             timeSigBox.setSelectedId(engine.getTimeSignatureIndex() + 1, juce::dontSendNotification);
-        posLabel.setText(juce::String(bar).paddedLeft('0', 3) + ":" + juce::String(beat), juce::dontSendNotification);
+        const auto posStr = juce::String(bar).paddedLeft('0', 3) + ":" + juce::String(beat);
+        if (posLabel.getText() != posStr)
+            posLabel.setText(posStr, juce::dontSendNotification);
         const double bpmNow = engine.getTempo();
-        timeLabel.setText(studio::StudioEngine::formatTimeHMSM(totalBeats, bpmNow)
-                          + " / "
-                          + studio::StudioEngine::formatTimeHMSM(engine.getArrangementEndBeat(), bpmNow),
-                          juce::dontSendNotification);
+        const auto timeStr = studio::StudioEngine::formatTimeHMSM(totalBeats, bpmNow)
+                           + " / "
+                           + studio::StudioEngine::formatTimeHMSM(engine.getArrangementEndBeat(), bpmNow);
+        if (timeLabel.getText() != timeStr)
+            timeLabel.setText(timeStr, juce::dontSendNotification);
 
         undoBtn.setEnabled(engine.canUndo());
         redoBtn.setEnabled(engine.canRedo());

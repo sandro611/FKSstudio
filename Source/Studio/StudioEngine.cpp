@@ -217,7 +217,7 @@ namespace
 {
 // Launches a hidden child copy of this executable to probe one VST3 file in isolation.
 // If the plugin crashes, aborts, hits __fastfail, corrupts memory, or hangs on a dialog,
-// only the child process dies — FKStracker Studio stays alive.
+// only the child process dies - FKStracker Studio stays alive.
 bool probeVst3OutOfProcess(const juce::String& vst3Path,
                            juce::OwnedArray<juce::PluginDescription>& outResults,
                            bool& outTimedOut,
