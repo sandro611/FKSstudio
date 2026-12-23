@@ -945,6 +945,14 @@ public:
                  &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
+        sequencesView.onPianoRollToggled = [this](bool isOpen)
+        {
+            if (sequencesView.isVisible())
+            {
+                mixer.setVisible(!isOpen);
+                resized();
+            }
+        };
         addAndMakeVisible(arranger);
         addAndMakeVisible(mixer);
         pianoRoll.onClose = [this]
@@ -1133,7 +1141,13 @@ public:
             mixer.setBounds(mixerArea);
         }
         arranger.setBounds(arrangerBody);
-        sequencesView.setBounds(fullBody);
+        auto seqBody = fullBody;
+        if (sequencesView.isVisible() && !sequencesView.isShowingFullPianoRoll())
+        {
+            const int seqMixerH = juce::jlimit(220, 320, seqBody.getHeight() / 3);
+            mixer.setBounds(seqBody.removeFromBottom(seqMixerH));
+        }
+        sequencesView.setBounds(seqBody);
         trackerViewport.setBounds(fullBody);
         bakeView.setBounds(fullBody);
         if (trackerEditor != nullptr)
@@ -1264,7 +1278,8 @@ private:
         pianoRoll.setVisible(isArranger && showingPianoRoll);
         audioClipPanel.setVisible(isArranger && showingAudioControls);
         automationPanel.setVisible(isArranger && showingAutomation && !showingPianoRoll && !showingAudioControls);
-        mixer.setVisible(isArranger && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation);
+        const bool showSeqMixer = isSequences && !sequencesView.isShowingFullPianoRoll();
+        mixer.setVisible(showSeqMixer || (isArranger && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation));
         trackerViewport.setVisible(isTracker);
         bakeView.setVisible(isBake);
 

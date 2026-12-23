@@ -696,17 +696,16 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     addAndMakeVisible(hScrollBar);
 
     editorPanel = std::make_unique<InlineEditor>(*this);
-    addAndMakeVisible(*editorPanel);
+    addChildComponent(*editorPanel);
 
     seqPianoRoll.onClose = [this]
     {
         showingFullPianoRoll = false;
         seqPianoRoll.setVisible(false);
         if (editorPanel != nullptr)
-        {
-            editorPanel->setVisible(true);
-            editorPanel->refreshFromSelection();
-        }
+            editorPanel->setVisible(false);
+        if (onPianoRollToggled)
+            onPianoRollToggled(false);
         resized();
         repaint();
     };
@@ -752,7 +751,8 @@ void SequencesView::lanesChanged()
             showingFullPianoRoll = false;
             seqPianoRoll.setVisible(false);
             if (editorPanel != nullptr)
-                editorPanel->setVisible(true);
+                editorPanel->setVisible(false);
+            if (onPianoRollToggled) onPianoRollToggled(false);
             resized();
         }
         else
@@ -866,7 +866,7 @@ int SequencesView::getActiveEditorHeight() const
 {
     if (showingFullPianoRoll)
         return juce::jlimit(260, 420, getHeight() / 2);
-    return editorHeight;
+    return 0;
 }
 
 void SequencesView::openFullPianoRoll(int laneIdx, int slotIdx)
@@ -884,6 +884,8 @@ void SequencesView::openFullPianoRoll(int laneIdx, int slotIdx)
         editorPanel->setVisible(false);
     seqPianoRoll.setTargetSequenceSlot(laneIdx, slotIdx);
     seqPianoRoll.setVisible(true);
+    if (onPianoRollToggled)
+        onPianoRollToggled(true);
     resized();
     repaint();
 }
@@ -1503,7 +1505,8 @@ void SequencesView::selectSlot(int laneIdx, int slotIdx)
             showingFullPianoRoll = false;
             seqPianoRoll.setVisible(false);
             if (editorPanel != nullptr)
-                editorPanel->setVisible(true);
+                editorPanel->setVisible(false);
+            if (onPianoRollToggled) onPianoRollToggled(false);
             resized();
         }
     }

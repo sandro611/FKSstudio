@@ -138,6 +138,16 @@ private:
     SymbolButton clearBtn { "CLEAR", SymbolButton::Symbol::clear };
     SymbolButton closeBtn { "X", SymbolButton::Symbol::close };
 
+    // MIDI settings column (between piano roll and right-hand tools panel)
+    juce::Label midiToolsLabel;
+    juce::TextButton octDownBtn   { "OCT -" };
+    juce::TextButton octUpBtn     { "OCT +" };
+    juce::TextButton reverseBtn   { "REVERSE" };
+    juce::Label humanizeLabel;
+    juce::Slider humanizeSlider;
+    juce::TextButton humanizeBtn  { "HUMANIZE" };
+    juce::TextButton randVelBtn   { "RAND VEL" };
+
     // Right-hand side panel (fills space beside the grid)
     juce::Label sideToolsLabel;
     SymbolButton drawToolBtn { "DRAW", SymbolButton::Symbol::draw, true };

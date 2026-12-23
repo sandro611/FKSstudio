@@ -1260,6 +1260,107 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     quantBtn.onClick = [this] { grid.quantizeNotes(); };
     addAndMakeVisible(quantBtn);
 
+    midiToolsLabel.setText("MIDI SETTINGS", juce::dontSendNotification);
+    midiToolsLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    addAndMakeVisible(midiToolsLabel);
+
+    auto shiftOctave = [this](int deltaSemitones)
+    {
+        std::set<int> targets = grid.selectedNoteIds;
+        if (targets.empty() && grid.selectedNoteId >= 0)
+            targets.insert(grid.selectedNoteId);
+        modifyTargetClip([&](Clip& c)
+        {
+            for (auto& mn : c.midiNotes)
+            {
+                if (targets.empty() || targets.count(mn.id) > 0)
+                    mn.note = juce::jlimit(0, 127, mn.note + deltaSemitones);
+            }
+        });
+        grid.repaint();
+        velocityLane.repaint();
+    };
+    octDownBtn.setTooltip("Shift octave down");
+    octDownBtn.onClick = [shiftOctave] { shiftOctave(-12); };
+    addAndMakeVisible(octDownBtn);
+
+    octUpBtn.setTooltip("Shift octave up");
+    octUpBtn.onClick = [shiftOctave] { shiftOctave(12); };
+    addAndMakeVisible(octUpBtn);
+
+    reverseBtn.setTooltip("Reverse note pattern");
+    reverseBtn.onClick = [this]
+    {
+        modifyTargetClip([](Clip& c)
+        {
+            const double len = static_cast<double>(juce::jmax(1, c.lengthBeats));
+            for (auto& mn : c.midiNotes)
+            {
+                const double endBeat = mn.startBeat + mn.lengthBeats;
+                mn.startBeat = juce::jlimit(0.0, juce::jmax(0.0, len - mn.lengthBeats), len - endBeat);
+            }
+        });
+        grid.repaint();
+        velocityLane.repaint();
+    };
+    addAndMakeVisible(reverseBtn);
+
+    humanizeLabel.setText("HUM AMT", juce::dontSendNotification);
+    humanizeLabel.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    addAndMakeVisible(humanizeLabel);
+
+    humanizeSlider.setRange(5.0, 60.0, 1.0);
+    humanizeSlider.setValue(20.0, juce::dontSendNotification);
+    humanizeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    humanizeSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 34, 18);
+    humanizeSlider.setTextValueSuffix("");
+    humanizeSlider.setTooltip("Humanize velocity range");
+    addAndMakeVisible(humanizeSlider);
+
+    humanizeBtn.setTooltip("Humanize note velocities");
+    humanizeBtn.onClick = [this]
+    {
+        std::set<int> targets = grid.selectedNoteIds;
+        if (targets.empty() && grid.selectedNoteId >= 0)
+            targets.insert(grid.selectedNoteId);
+        const int amt = juce::roundToInt(humanizeSlider.getValue());
+        juce::Random rng;
+        modifyTargetClip([&](Clip& c)
+        {
+            for (auto& mn : c.midiNotes)
+            {
+                if (targets.empty() || targets.count(mn.id) > 0)
+                {
+                    const int delta = rng.nextInt(amt * 2 + 1) - amt;
+                    mn.velocity = juce::jlimit(1, 127, mn.velocity + delta);
+                }
+            }
+        });
+        grid.repaint();
+        velocityLane.repaint();
+    };
+    addAndMakeVisible(humanizeBtn);
+
+    randVelBtn.setTooltip("Randomize note velocities");
+    randVelBtn.onClick = [this]
+    {
+        std::set<int> targets = grid.selectedNoteIds;
+        if (targets.empty() && grid.selectedNoteId >= 0)
+            targets.insert(grid.selectedNoteId);
+        juce::Random rng;
+        modifyTargetClip([&](Clip& c)
+        {
+            for (auto& mn : c.midiNotes)
+            {
+                if (targets.empty() || targets.count(mn.id) > 0)
+                    mn.velocity = juce::jlimit(1, 127, 30 + rng.nextInt(98));
+            }
+        });
+        grid.repaint();
+        velocityLane.repaint();
+    };
+    addAndMakeVisible(randVelBtn);
+
     sideExprLabel.setText("EXPRESSION (SELECTED NOTE)", juce::dontSendNotification);
     sideExprLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     addAndMakeVisible(sideExprLabel);
@@ -1430,10 +1531,21 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     velSlider.setColour(juce::Slider::backgroundColourId, raisedColour);
     velSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
 
-    for (auto* l : { &sideToolsLabel, &sideExprLabel, &sideRandLabel })
+    for (auto* l : { &midiToolsLabel, &sideToolsLabel, &sideExprLabel, &sideRandLabel })
         l->setColour(juce::Label::textColourId, accentColour);
-    for (auto* l : { &bendLabel, &modLabel, &densityLabel })
+    for (auto* l : { &humanizeLabel, &bendLabel, &modLabel, &densityLabel })
         l->setColour(juce::Label::textColourId, dimColour);
+    for (auto* b : { &octDownBtn, &octUpBtn, &reverseBtn, &humanizeBtn, &randVelBtn })
+    {
+        b->setColour(juce::TextButton::buttonColourId, raisedColour);
+        b->setColour(juce::TextButton::textColourOffId, textColour);
+    }
+    humanizeSlider.setColour(juce::Slider::trackColourId, accentColour);
+    humanizeSlider.setColour(juce::Slider::thumbColourId, textColour);
+    humanizeSlider.setColour(juce::Slider::backgroundColourId, raisedColour);
+    humanizeSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
+    humanizeSlider.setColour(juce::Slider::textBoxBackgroundColourId, raisedColour);
+    humanizeSlider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
     for (auto* box : { &scaleBox, &rootBox, &octBox })
     {
         box->setColour(juce::ComboBox::backgroundColourId, raisedColour);
@@ -1762,10 +1874,30 @@ void PianoRollView::resized()
     auto body = getLocalBounds().withTrimmedTop(30);
     const int sideW = juce::jmin(276, body.getWidth() / 3);
     auto side = body.removeFromRight(sideW).reduced(10, 8);
+    const int midiW = juce::jmin(154, juce::jmax(120, body.getWidth() / 5));
+    auto midiCol = body.removeFromRight(midiW).reduced(8, 8);
     auto velArea = body.removeFromBottom(58);
     viewport.setBounds(body);
     velocityLane.setBounds(velArea);
     grid.refreshSize();
+
+    midiToolsLabel.setBounds(midiCol.removeFromTop(16));
+    midiCol.removeFromTop(4);
+    auto octRow = midiCol.removeFromTop(24);
+    const int octHalf = (octRow.getWidth() - 4) / 2;
+    octDownBtn.setBounds(octRow.removeFromLeft(octHalf));
+    octRow.removeFromLeft(4);
+    octUpBtn.setBounds(octRow);
+    midiCol.removeFromTop(6);
+    reverseBtn.setBounds(midiCol.removeFromTop(24));
+    midiCol.removeFromTop(10);
+    humanizeLabel.setBounds(midiCol.removeFromTop(14));
+    midiCol.removeFromTop(2);
+    humanizeSlider.setBounds(midiCol.removeFromTop(20));
+    midiCol.removeFromTop(6);
+    humanizeBtn.setBounds(midiCol.removeFromTop(24));
+    midiCol.removeFromTop(4);
+    randVelBtn.setBounds(midiCol.removeFromTop(24));
 
     sideToolsLabel.setBounds(side.removeFromTop(16));
     side.removeFromTop(3);

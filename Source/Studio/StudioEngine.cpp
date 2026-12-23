@@ -431,12 +431,19 @@ void StudioEngine::loadSettings()
     if (file.existsAsFile())
         xml = juce::XmlDocument::parse(file);
 
-    const juce::XmlElement* audio = xml != nullptr ? xml->getChildByName("AUDIO") : nullptr;
-    deviceManager.initialise(0, 2, audio, true);
+    const juce::XmlElement* audio = nullptr;
+    if (xml != nullptr)
+    {
+        audio = xml->getChildByName("DEVICESETUP");
+        if (audio == nullptr)
+            audio = xml->getChildByName("AUDIO");
+    }
+    deviceManager.initialise(2, 2, audio, true);
     settingsLoaded = true;
 
     if (xml != nullptr)
     {
+        setRecordingDelayMs(xml->getIntAttribute("recordingDelayMs", 0));
         setClockInput(xml->getStringAttribute("clockIn"));
         setClockOutput(xml->getStringAttribute("clockOut"));
         vst3Directories.clear();
@@ -451,10 +458,19 @@ void StudioEngine::loadSettings()
 
 bool StudioEngine::saveAudioSettingsAsDefault()
 {
-    if (!settingsLoaded)
-        return false;
-    saveSettings();
-    return settingsFile().existsAsFile();
+    settingsLoaded = true;
+    juce::XmlElement root("STUDIO");
+    if (auto audio = deviceManager.createStateXml())
+        root.addChildElement(audio.release());
+    root.setAttribute("recordingDelayMs", recordingDelayMs.load());
+    root.setAttribute("clockIn", clockInId);
+    root.setAttribute("clockOut", clockOutId);
+    for (const auto& dir : vst3Directories)
+        root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
+
+    const auto file = settingsFile();
+    file.getParentDirectory().createDirectory();
+    return root.writeTo(file);
 }
 
 void StudioEngine::saveSettings() const
@@ -465,6 +481,7 @@ void StudioEngine::saveSettings() const
     juce::XmlElement root("STUDIO");
     if (auto audio = deviceManager.createStateXml())
         root.addChildElement(audio.release());
+    root.setAttribute("recordingDelayMs", recordingDelayMs.load());
     root.setAttribute("clockIn", clockInId);
     root.setAttribute("clockOut", clockOutId);
     for (const auto& dir : vst3Directories)
@@ -2574,6 +2591,9 @@ bool StudioEngine::saveProject(const juce::File& file)
     root.setAttribute("version", 1);
     root.setAttribute("tempo", tempo.load());
     root.setAttribute("timeSigIndex", timeSigIndex.load(std::memory_order_relaxed));
+    root.setAttribute("recordingDelayMs", recordingDelayMs.load());
+    if (auto audioXml = deviceManager.createStateXml())
+        root.addChildElement(audioXml.release());
     root.setAttribute("masterGain", masterGain.load());
     root.setAttribute("masterMono", masterMono.load());
     root.setAttribute("loopEnabled", loopEnabled.load());
@@ -2764,6 +2784,12 @@ bool StudioEngine::loadProject(const juce::File& file)
 
     setTempo(xml->getDoubleAttribute("tempo", 120.0));
     setTimeSignatureIndex(xml->getIntAttribute("timeSigIndex", defaultTimeSignatureIndex));
+    if (xml->hasAttribute("recordingDelayMs"))
+        setRecordingDelayMs(xml->getIntAttribute("recordingDelayMs", 0));
+    if (const auto* audioXml = xml->getChildByName("DEVICESETUP"))
+        deviceManager.initialise(2, 2, audioXml, true);
+    else if (const auto* legacyAudioXml = xml->getChildByName("AUDIO"))
+        deviceManager.initialise(2, 2, legacyAudioXml, true);
     setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", 1.0)));
     setMasterMono(xml->getBoolAttribute("masterMono", false));
     setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));
