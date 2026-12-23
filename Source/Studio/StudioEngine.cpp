@@ -2346,22 +2346,31 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                                         juce::Time::getMillisecondCounterHiRes(),
                                                         sampleRate);
 
-                if (!toSend->isEmpty() && targetIdx >= 0 && targetIdx < static_cast<int>(lanes.size()))
+                // Route each tracker track independently to its own selected target lane (falling back to lane-level targetIdx).
+                for (int trk = 0; trk < FrankensteinAudioProcessor::channelCount; ++trk)
                 {
-                    auto& targetPtr = lanes[static_cast<size_t>(targetIdx)];
-                    if (targetPtr != nullptr && targetPtr.get() != lane.get())
+                    const auto& tBuf = lane->processor->trackMidiOut[static_cast<size_t>(trk)];
+                    if (tBuf.isEmpty())
+                        continue;
+                    int trkTarget = lane->processor->getTrackMidiTargetLane(trk);
+                    if (trkTarget < 0)
+                        trkTarget = targetIdx;
+                    if (trkTarget < 0 || trkTarget >= static_cast<int>(lanes.size()))
+                        continue;
+                    auto& targetPtr = lanes[static_cast<size_t>(trkTarget)];
+                    if (targetPtr == nullptr || targetPtr.get() == lane.get())
+                        continue;
+                    const int targetInCh = targetPtr->midiInChannel.load();
+                    const juce::SpinLock::ScopedTryLockType tLock(targetPtr->midiInLock);
+                    if (!tLock.isLocked())
+                        continue;
+                    for (const auto meta : tBuf)
                     {
-                        const int targetInCh = targetPtr->midiInChannel.load();
-                        const juce::SpinLock::ScopedTryLockType tLock(targetPtr->midiInLock);
-                        if (tLock.isLocked())
-                        {
-                            for (const auto meta : *toSend)
-                            {
-                                const auto msg = meta.getMessage();
-                                if (targetInCh == 0 || !msg.isNoteOnOrOff() || msg.getChannel() == targetInCh)
-                                    targetPtr->internalMidiIn.addEvent(msg, meta.samplePosition);
-                            }
-                        }
+                        const auto msg = meta.getMessage();
+                        if (routeCh >= 1 && routeCh <= 16 && (msg.isNoteOnOrOff() || msg.isController()) && msg.getChannel() != routeCh)
+                            continue;
+                        if (targetInCh == 0 || !msg.isNoteOnOrOff() || msg.getChannel() == targetInCh)
+                            targetPtr->internalMidiIn.addEvent(msg, meta.samplePosition);
                     }
                 }
             }
