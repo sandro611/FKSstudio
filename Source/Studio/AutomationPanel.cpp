@@ -66,17 +66,19 @@ public:
         const int firstBeat = juce::jmax(0, static_cast<int>(std::floor(clip.getX() / kPixelsPerBeat)));
         const int lastBeat = juce::jmin(maxTimelineBeats, static_cast<int>(std::ceil(clip.getRight() / kPixelsPerBeat)) + 1);
         g.setFont(juce::Font(juce::FontOptions(10.0f)));
+        const double barLen = engine.getBeatsPerBar();
+        g.setColour(lineColour.withAlpha(0.35f));
         for (int b = firstBeat; b <= lastBeat; ++b)
+            g.drawVerticalLine(static_cast<int>(std::lround(b * kPixelsPerBeat)), static_cast<float>(kTopPad), static_cast<float>(h));
+        const int firstBar = juce::jmax(0, static_cast<int>(std::floor(static_cast<double>(firstBeat) / barLen)));
+        const int lastBar = static_cast<int>(std::ceil(static_cast<double>(lastBeat) / barLen));
+        for (int barIdx = firstBar; barIdx <= lastBar; ++barIdx)
         {
-            const int x = static_cast<int>(std::lround(b * kPixelsPerBeat));
-            const bool isBar = (b % beatsPerBar) == 0;
-            g.setColour(isBar ? lineColour.brighter(0.25f) : lineColour.withAlpha(0.35f));
+            const int x = static_cast<int>(std::lround(static_cast<double>(barIdx) * barLen * kPixelsPerBeat));
+            g.setColour(lineColour.brighter(0.25f));
             g.drawVerticalLine(x, static_cast<float>(kTopPad), static_cast<float>(h));
-            if (isBar)
-            {
-                g.setColour(dimText);
-                g.drawText(juce::String(b / beatsPerBar + 1), x + 3, 2, 36, kTopPad - 4, juce::Justification::centredLeft);
-            }
+            g.setColour(dimText);
+            g.drawText(juce::String(barIdx + 1), x + 3, 2, 36, kTopPad - 4, juce::Justification::centredLeft);
         }
 
         // Horizontal guide lines (0%, 50%, 100%).
@@ -361,8 +363,10 @@ private:
     {
         if (onStatus == nullptr)
             return;
-        const int bar = static_cast<int>(beat / beatsPerBar) + 1;
-        const double beatInBar = std::fmod(beat, static_cast<double>(beatsPerBar)) + 1.0;
+        const double barLen = engine.getBeatsPerBar();
+        const int bar = static_cast<int>(std::floor(beat / barLen)) + 1;
+        const double beatUnit = 4.0 / static_cast<double>(engine.getTimeSigDenominator());
+        const double beatInBar = std::fmod(beat, barLen) / beatUnit + 1.0;
         onStatus("Bar " + juce::String(bar) + "." + juce::String(beatInBar, 1)
                  + "  |  " + juce::String(val * 100.0f, 1) + "%");
     }

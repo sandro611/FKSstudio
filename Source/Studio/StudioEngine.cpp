@@ -1556,6 +1556,17 @@ double StudioEngine::getTempo() const
     return tempo.load();
 }
 
+void StudioEngine::setTimeSignatureIndex(int idx)
+{
+    const int clamped = juce::jlimit(0, static_cast<int>(commonTimeSignatures.size()) - 1, idx);
+    timeSigIndex.store(clamped, std::memory_order_relaxed);
+    const juce::ScopedLock scoped(lanesLock);
+    for (const auto& lane : lanes)
+        if (lane != nullptr && lane->processor != nullptr)
+            lane->processor->setTimeSignatureIndex(clamped);
+    dirty.store(true);
+}
+
 void StudioEngine::setTempo(double bpm)
 {
     dirty.store(true);
@@ -2298,7 +2309,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             lane->playHead.info.setBpm(bpm);
             lane->playHead.info.setIsPlaying(isPlaying);
             lane->playHead.info.setPpqPosition(startBeat);
-            lane->playHead.info.setTimeSignature(juce::AudioPlayHead::TimeSignature { beatsPerBar, 4 });
+            lane->playHead.info.setTimeSignature(juce::AudioPlayHead::TimeSignature { getTimeSigNumerator(), getTimeSigDenominator() });
             if (!lane->midi.isEmpty())
             {
                 for (const auto meta : lane->midi)
@@ -2536,7 +2547,8 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
     if (isPlaying && metronomeEnabled.load() && sampleRate > 0.0 && numOut > 0)
     {
         const int div = metronomeDiv.load();
-        const double stepBeats = (div == 0) ? static_cast<double>(beatsPerBar)
+        const double barLenBeats = getBeatsPerBar();
+        const double stepBeats = (div == 0) ? barLenBeats
                                : (div == 2) ? 0.5
                                : (div == 4) ? 0.25
                                : 1.0;
@@ -2548,7 +2560,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             if (step != lastMetroStep)
             {
                 lastMetroStep = step;
-                const double barPos = std::fmod(std::max(0.0, b), static_cast<double>(beatsPerBar));
+                const double barPos = std::fmod(std::max(0.0, b), barLenBeats);
                 const bool isDownbeat = (barPos < stepBeats * 0.5);
                 metroFreq = isDownbeat ? 1500.0f : 950.0f;
                 metroSamplesLeft = clickLen;
@@ -2579,6 +2591,7 @@ bool StudioEngine::saveProject(const juce::File& file)
     juce::XmlElement root("FKSPROJECT");
     root.setAttribute("version", 1);
     root.setAttribute("tempo", tempo.load());
+    root.setAttribute("timeSigIndex", timeSigIndex.load(std::memory_order_relaxed));
     root.setAttribute("masterGain", masterGain.load());
     root.setAttribute("masterMono", masterMono.load());
     root.setAttribute("loopEnabled", loopEnabled.load());
@@ -2768,6 +2781,7 @@ bool StudioEngine::loadProject(const juce::File& file)
     }
 
     setTempo(xml->getDoubleAttribute("tempo", 120.0));
+    setTimeSignatureIndex(xml->getIntAttribute("timeSigIndex", defaultTimeSignatureIndex));
     setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", 1.0)));
     setMasterMono(xml->getBoolAttribute("masterMono", false));
     setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));

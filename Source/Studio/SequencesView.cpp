@@ -196,7 +196,7 @@ public:
 
         if (hasSlot)
         {
-            const int bars = juce::jlimit(1, 16, static_cast<int>(std::round(slot->lengthBeats / static_cast<double>(beatsPerBar))));
+            const int bars = juce::jlimit(1, 16, static_cast<int>(std::round(slot->lengthBeats / engine.getBeatsPerBar())));
             if (bars <= 1) lengthBox.setSelectedId(1, juce::dontSendNotification);
             else if (bars <= 2) lengthBox.setSelectedId(2, juce::dontSendNotification);
             else if (bars <= 4) lengthBox.setSelectedId(4, juce::dontSendNotification);
@@ -549,7 +549,7 @@ private:
         else
             slot.name = "SEQ " + juce::String(owner.selectedSlot + 1);
         slot.hasContent = true;
-        slot.lengthBeats = static_cast<double>(bars * beatsPerBar);
+        slot.lengthBeats = static_cast<double>(bars) * owner.engine.getBeatsPerBar();
         owner.engine.setSequenceSlot(owner.selectedLane, owner.selectedSlot, std::move(slot));
         owner.repaint();
     }

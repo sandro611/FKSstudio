@@ -226,7 +226,7 @@ void BakeView::refreshInfo()
     }
     else
     {
-        const int bars = static_cast<int>(std::ceil(endBeat / static_cast<double>(beatsPerBar)));
+        const int bars = static_cast<int>(std::ceil(endBeat / engine.getBeatsPerBar()));
         juce::String text = "Arrangement: " + juce::String(bars) + " bar(s) ("
                           + juce::String(clipSec, 1) + " s) + "
                           + juce::String(tail, 1) + " s tail = "

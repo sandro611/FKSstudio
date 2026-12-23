@@ -832,6 +832,18 @@ public:
         timeLabel.setJustificationType(juce::Justification::centred);
         timeLabel.setTooltip("Playhead time / Arrangement duration");
 
+        for (size_t i = 0; i < commonTimeSignatures.size(); ++i)
+            timeSigBox.addItem(commonTimeSignatures[i].label, static_cast<int>(i) + 1);
+        timeSigBox.setSelectedId(engine.getTimeSignatureIndex() + 1, juce::dontSendNotification);
+        timeSigBox.setTooltip("Time signature");
+        timeSigBox.onChange = [this]
+        {
+            const int idx = juce::jmax(0, timeSigBox.getSelectedId() - 1);
+            engine.setTimeSignatureIndex(idx);
+            arranger.refresh();
+            pianoRoll.repaint();
+        };
+
         laneBox.onChange = [this]
         {
             const int idx = laneBox.getSelectedId() - 1;
@@ -907,7 +919,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &posLabel, &timeLabel,
+                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &timeSigBox, &posLabel, &timeLabel,
                  &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
@@ -1046,6 +1058,8 @@ public:
         metronomeBtn.setBounds(top.removeFromLeft(38));
         top.removeFromLeft(3);
         metronomeDivBox.setBounds(top.removeFromLeft(56));
+        top.removeFromLeft(4);
+        timeSigBox.setBounds(top.removeFromLeft(60));
         top.removeFromLeft(6);
         posLabel.setBounds(top.removeFromLeft(68));
         top.removeFromLeft(4);
@@ -1180,8 +1194,12 @@ private:
         engine.recordAutomationTick();
 
         const double totalBeats = engine.getPositionBeats();
-        const int bar = static_cast<int>(totalBeats / studio::beatsPerBar) + 1;
-        const int beat = static_cast<int>(std::floor(totalBeats)) % studio::beatsPerBar + 1;
+        const double barLen = engine.getBeatsPerBar();
+        const int bar = static_cast<int>(std::floor(totalBeats / barLen)) + 1;
+        const double beatUnit = 4.0 / static_cast<double>(engine.getTimeSigDenominator());
+        const int beat = static_cast<int>(std::floor(std::fmod(totalBeats, barLen) / beatUnit)) + 1;
+        if (!timeSigBox.isPopupActive() && timeSigBox.getSelectedId() != engine.getTimeSignatureIndex() + 1)
+            timeSigBox.setSelectedId(engine.getTimeSignatureIndex() + 1, juce::dontSendNotification);
         posLabel.setText(juce::String(bar).paddedLeft('0', 3) + ":" + juce::String(beat), juce::dontSendNotification);
         const double bpmNow = engine.getTempo();
         timeLabel.setText(studio::StudioEngine::formatTimeHMSM(totalBeats, bpmNow)
@@ -1462,6 +1480,10 @@ private:
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         posLabel.setColour(juce::Label::textColourId, accent);
         timeLabel.setColour(juce::Label::textColourId, textColour);
+        timeSigBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        timeSigBox.setColour(juce::ComboBox::textColourId, textColour);
+        timeSigBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+        timeSigBox.setColour(juce::ComboBox::arrowColourId, accent);
         scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         scaleBox.setColour(juce::ComboBox::textColourId, textColour);
         scaleBox.setColour(juce::ComboBox::outlineColourId, lineColour);
@@ -1514,6 +1536,7 @@ private:
     SymbolButton loopBtn     { "LOOP", SymbolButton::Symbol::loop, true };
     SymbolButton metronomeBtn { "METRONOME", SymbolButton::Symbol::metronome, true };
     juce::ComboBox metronomeDivBox;
+    juce::ComboBox timeSigBox;
     juce::Label posLabel;
     juce::Label timeLabel;
     juce::Slider tempoSlider;

@@ -159,27 +159,35 @@ void TimelineCanvas::paint(juce::Graphics& g)
         g.drawHorizontalLine(y + laneHeight - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
     }
 
-    // Grid: a line per bar, and per beat when zoomed in.
+    // Grid: a line per bar (respecting selected time signature), and per beat unit when zoomed in.
+    const double barLen = engine.getBeatsPerBar();
+    const double beatUnit = 4.0 / static_cast<double>(engine.getTimeSigDenominator());
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    for (int beat = firstBeat; beat <= lastBeat; ++beat)
+    if (pixelsPerBeat * beatUnit >= 14.0)
     {
-        const auto x = xForBeat(beat);
-        const auto isBar = beat % beatsPerBar == 0;
-        if (!isBar && pixelsPerBeat < 14.0)
-            continue;
-
-        g.setColour(isBar ? lineColour.brighter(0.25f) : lineColour.withAlpha(0.6f));
-        g.drawVerticalLine(x, static_cast<float>(isBar ? 0 : rulerHeight - 8),
-                           static_cast<float>(rulerHeight + laneCount * laneHeight));
-
-        if (isBar)
+        g.setColour(lineColour.withAlpha(0.6f));
+        const double startSub = std::floor(static_cast<double>(firstBeat) / beatUnit) * beatUnit;
+        for (double b = startSub; b <= static_cast<double>(lastBeat); b += beatUnit)
         {
-            const auto bar = beat / beatsPerBar + 1;
-            if (pixelsPerBeat * beatsPerBar >= 26.0 || bar % 4 == 1)
-            {
-                g.setColour(dimText);
-                g.drawText(juce::String(bar), x + 4, 0, 60, rulerHeight - 6, juce::Justification::centredLeft, false);
-            }
+            if (b < 0.0) continue;
+            const auto x = xForBeat(b);
+            g.drawVerticalLine(x, static_cast<float>(rulerHeight - 8),
+                               static_cast<float>(rulerHeight + laneCount * laneHeight));
+        }
+    }
+    const int firstBar = juce::jmax(0, static_cast<int>(std::floor(static_cast<double>(firstBeat) / barLen)));
+    const int lastBar = static_cast<int>(std::ceil(static_cast<double>(lastBeat) / barLen));
+    for (int barIdx = firstBar; barIdx <= lastBar; ++barIdx)
+    {
+        const double b = static_cast<double>(barIdx) * barLen;
+        const auto x = xForBeat(b);
+        g.setColour(lineColour.brighter(0.25f));
+        g.drawVerticalLine(x, 0.0f, static_cast<float>(rulerHeight + laneCount * laneHeight));
+        const int bar = barIdx + 1;
+        if (pixelsPerBeat * barLen >= 26.0 || bar % 4 == 1)
+        {
+            g.setColour(dimText);
+            g.drawText(juce::String(bar), x + 4, 0, 60, rulerHeight - 6, juce::Justification::centredLeft, false);
         }
     }
 
@@ -344,7 +352,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
 
             g.setColour(colour.withAlpha(0.7f));
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-            const auto bars = static_cast<double>(c.lengthBeats) / beatsPerBar;
+            const auto bars = static_cast<double>(c.lengthBeats) / engine.getBeatsPerBar();
             g.drawText(juce::String(bars, bars == std::floor(bars) ? 0 : 2) + (bars == 1.0 ? " bar" : " bars"),
                        area.toNearestInt().reduced(7, 4), juce::Justification::bottomLeft, true);
 
@@ -401,7 +409,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
             : rulerHeight + fileDropLane * laneHeight;
         const int dropX = xForBeat(fileDropBeat);
         const juce::Rectangle<float> band(static_cast<float>(dropX), static_cast<float>(yTop + 2),
-                                          static_cast<float>(juce::jmax(80, xForBeat(fileDropBeat + beatsPerBar) - dropX)),
+                                          static_cast<float>(juce::jmax(80, xForBeat(fileDropBeat + engine.getBeatsPerBar()) - dropX)),
                                           static_cast<float>(laneHeight - 4));
         g.setColour(accent.withAlpha(0.16f));
         g.fillRoundedRectangle(band, 4.0f);
@@ -485,7 +493,7 @@ void TimelineCanvas::fileDragMove(const juce::StringArray& files, int x, int y)
         target = -2; // drop in empty space below lanes -> create a new audio lane
     }
 
-    const int snap = juce::ModifierKeys::currentModifiers.isAltDown() ? 1 : beatsPerBar;
+    const int snap = juce::ModifierKeys::currentModifiers.isAltDown() ? 1 : juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
     const int snappedBeat = juce::jmax(0, (static_cast<int>(std::floor(beatAtX(x))) / snap) * snap);
 
     if (!fileDragActive || fileDropLane != target || fileDropBeat != snappedBeat)
@@ -559,7 +567,7 @@ void TimelineCanvas::filesDropped(const juce::StringArray& files, int x, int y)
             if (auto* lane = engine.getLane(laneIndex))
                 if (auto clips = lane->getClips())
                     if (!clips->empty())
-                        insertBeat = juce::jmax(insertBeat + beatsPerBar, clips->back().endBeat());
+                        insertBeat = juce::jmax(insertBeat + juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar()))), clips->back().endBeat());
         }
     }
 
@@ -1078,7 +1086,7 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
         repaint();
         if (event.mods.isPopupMenu())
         {
-            const int snap = event.mods.isAltDown() ? 1 : beatsPerBar;
+            const int snap = event.mods.isAltDown() ? 1 : juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
             int startBeat = juce::jlimit(0, maxTimelineBeats - 1,
                                          static_cast<int>(std::floor(beatAtX(event.x) / snap)) * snap);
             if (auto* lane = engine.getLane(hit.lane))
@@ -1145,7 +1153,7 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
     if (drag == Drag::none || event.mods.isPopupMenu())
         return;
 
-    const auto snap = event.mods.isAltDown() ? 1 : beatsPerBar;
+    const auto snap = event.mods.isAltDown() ? 1 : juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
     const auto beat = beatAtX(event.x);
 
     if (drag == Drag::loopStart)
@@ -1252,7 +1260,8 @@ void TimelineCanvas::mouseDoubleClick(const juce::MouseEvent& event)
         return;
     }
 
-    const auto bar = static_cast<int>(std::floor(beatAtX(event.x) / beatsPerBar)) * beatsPerBar;
+    const auto barLenSnap = engine.getBeatsPerBar();
+    const auto bar = static_cast<int>(std::floor(beatAtX(event.x) / barLenSnap)) * barLenSnap;
     addClipAt(hit.lane, bar);
 }
 

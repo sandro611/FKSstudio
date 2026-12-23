@@ -145,7 +145,7 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
     {
         const int x = xForBeat(b);
         const int w = xForBeat(b + 1.0) - x;
-        const bool isBar = std::abs(std::fmod(b, static_cast<double>(beatsPerBar))) < 1.0e-5;
+        const bool isBar = std::abs(std::fmod(b, owner.engine.getBeatsPerBar())) < 1.0e-5;
         if (isBar)
         {
             g.setColour(owner.panelColour.withAlpha(0.28f));
@@ -183,7 +183,7 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
     for (double b = 0.0; b <= static_cast<double>(lengthBeats) + 1.0e-6; b += step)
     {
         const int x = xForBeat(b);
-        const bool isBar = std::abs(std::fmod(b, static_cast<double>(beatsPerBar))) < 1.0e-5;
+        const bool isBar = std::abs(std::fmod(b, owner.engine.getBeatsPerBar())) < 1.0e-5;
         const bool isBeat = std::abs(std::fmod(b, 1.0)) < 1.0e-5;
 
         if (isBar)
@@ -1503,7 +1503,7 @@ void PianoRollView::refreshHeader()
     }
     else
     {
-        const int bar = (clip.startBeat / beatsPerBar) + 1;
+        const int bar = static_cast<int>(std::floor(static_cast<double>(clip.startBeat) / engine.getBeatsPerBar())) + 1;
         titleLabel.setText(juce::String(kind) + " PIANO ROLL  |  " + lane->name
                            + "  |  Bar " + juce::String(bar)
                            + "  (" + juce::String(clip.lengthBeats) + " beats)",
@@ -1845,7 +1845,7 @@ void PianoRollView::VelocityLane::paint(juce::Graphics& g)
             const int x = Grid::keyWidth + static_cast<int>(std::lround(b * Grid::pixelsPerBeat)) - scrollX;
             if (x < Grid::keyWidth - 2 || x > w + 2)
                 continue;
-            const bool isBar = (b % beatsPerBar) == 0;
+            const bool isBar = std::abs(std::fmod(static_cast<double>(b), owner.engine.getBeatsPerBar())) < 1.0e-5;
             g.setColour(owner.lineColour.withAlpha(isBar ? 0.7f : 0.25f));
             g.drawVerticalLine(x, 1.0f, static_cast<float>(h));
         }

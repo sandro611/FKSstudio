@@ -363,6 +363,11 @@ public:
     static juce::String formatTimeHMSM(double beats, double bpm);
     double getTempo() const;                // the tempo in use (the external one while following a clock)
     void setTempo(double bpm);
+    int getTimeSignatureIndex() const { return timeSigIndex.load(std::memory_order_relaxed); }
+    void setTimeSignatureIndex(int idx);
+    int getTimeSigNumerator() const { return commonTimeSignatures[static_cast<size_t>(getTimeSignatureIndex())].numerator; }
+    int getTimeSigDenominator() const { return commonTimeSignatures[static_cast<size_t>(getTimeSignatureIndex())].denominator; }
+    double getBeatsPerBar() const { return quarterNotesPerBar(getTimeSigNumerator(), getTimeSigDenominator()); }
 
     //  ---- Mixer ------------------------------------------------------------------------------
     float getMasterGain() const { return masterGain.load(); }
@@ -523,6 +528,7 @@ private:
     std::atomic<double> position { 0.0 };            // quarter notes; the audio thread owns it while it runs
     std::atomic<double> pendingPosition { -1.0 };
     std::atomic<double> tempo { 120.0 };
+    std::atomic<int> timeSigIndex { defaultTimeSignatureIndex };
     std::atomic<double> externalTempo { 0.0 };
     std::atomic<int> pendingMidiTransport { 0 };     // 1 start, 2 continue, 3 stop (to send)
     std::atomic<bool> followingClock { false };

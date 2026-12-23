@@ -339,7 +339,7 @@ void AudioClipPanel::refreshFromClip()
         return;
     }
 
-    const int bar = (clip.startBeat / beatsPerBar) + 1;
+    const int bar = static_cast<int>(std::floor(static_cast<double>(clip.startBeat) / engine.getBeatsPerBar())) + 1;
     const juce::String fname = clip.audioFile.existsAsFile()
                                    ? clip.audioFile.getFileName()
                                    : "Audio Cell";
