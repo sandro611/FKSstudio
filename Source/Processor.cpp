@@ -1957,10 +1957,45 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
     }
     const auto framesPerTick = framesPerLine / static_cast<double>(ft::kTicksPerLine);
 
+    auto nextCycleIteration = [this](int loopIndex) -> int
+    {
+        const int mode = iterationCycleMode.load(std::memory_order_relaxed);
+        if (mode == 1)
+        {
+            static constexpr int seqAlt[8] = { -1, 0, -1, 1, -1, 2, -1, 3 };
+            return seqAlt[((loopIndex % 8) + 8) % 8];
+        }
+        if (mode == 2)
+        {
+            if (loopIndex != lastCycleLoopIndex)
+            {
+                lastCycleLoopIndex = loopIndex;
+                std::uint32_t x = cycleRngState;
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                cycleRngState = x != 0u ? x : 0x9e3779b9u;
+                lastRandomIter = static_cast<int>(cycleRngState % 5u) - 1;
+            }
+            return lastRandomIter;
+        }
+        static constexpr int seqLinear[5] = { -1, 0, 1, 2, 3 };
+        return seqLinear[((loopIndex % 5) + 5) % 5];
+    };
+
     int activeIter = -1;
+    const bool cycleOn = iterationAutoCycle.load(std::memory_order_relaxed);
     if (arrangerPattern.load(std::memory_order_relaxed) >= 0)
     {
-        activeIter = arrangerIteration.load(std::memory_order_relaxed);
+        if (cycleOn && length > 0)
+        {
+            const int loopIndex = static_cast<int>(std::floor(static_cast<double>(absoluteLine) / static_cast<double>(length)));
+            activeIter = nextCycleIteration(loopIndex);
+        }
+        else
+        {
+            activeIter = arrangerIteration.load(std::memory_order_relaxed);
+        }
     }
     else
     {
@@ -1969,10 +2004,10 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
         {
             activeIter = editIter;
         }
-        else if (iterationAutoCycle.load(std::memory_order_relaxed) && length > 0)
+        else if (cycleOn && length > 0)
         {
             const int loopIndex = static_cast<int>(std::floor(static_cast<double>(absoluteLine) / static_cast<double>(length)));
-            activeIter = ((loopIndex % iterationCount) + iterationCount) % iterationCount;
+            activeIter = nextCycleIteration(loopIndex);
         }
     }
     playingIteration.store(activeIter, std::memory_order_relaxed);
@@ -2769,6 +2804,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
 
     juce::ValueTree itersTree("ClipIterations");
     itersTree.setProperty("autoCycle", iterationAutoCycle.load(std::memory_order_relaxed), nullptr);
+    itersTree.setProperty("cycleMode", iterationCycleMode.load(std::memory_order_relaxed), nullptr);
     {
         const juce::SpinLock::ScopedLockType lock(patternLock);
         for (int p = 0; p < patternCount; ++p)
@@ -2941,6 +2977,7 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         const auto itersTree = tracker.getChildWithName("ClipIterations");
         if (itersTree.isValid())
             iterationAutoCycle.store(static_cast<bool>(itersTree.getProperty("autoCycle", true)), std::memory_order_relaxed);
+            iterationCycleMode.store(juce::jlimit(0, 2, static_cast<int>(itersTree.getProperty("cycleMode", 0))), std::memory_order_relaxed);
         if (itersTree.isValid())
         {
             for (int i = 0; i < itersTree.getNumChildren(); ++i)

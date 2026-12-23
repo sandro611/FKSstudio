@@ -148,6 +148,8 @@ public:
     int getPlayingIteration() const { return playingIteration.load(std::memory_order_relaxed); }
     bool isIterationAutoCycleEnabled() const { return iterationAutoCycle.load(std::memory_order_relaxed); }
     void setIterationAutoCycleEnabled(bool enabled) { iterationAutoCycle.store(enabled, std::memory_order_relaxed); }
+    int getIterationCycleMode() const { return iterationCycleMode.load(std::memory_order_relaxed); }
+    void setIterationCycleMode(int mode) { iterationCycleMode.store(juce::jlimit(0, 2, mode), std::memory_order_relaxed); }
     void setArrangerIteration(int iter) { arrangerIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
 
     // MuteMemo & SamplMemo: per-clip memorized track mutes and sample settings.
@@ -318,6 +320,10 @@ private:
     std::atomic<int> activeEditIteration { -1 };
     std::atomic<int> playingIteration { -1 };
     std::atomic<bool> iterationAutoCycle { true };
+    std::atomic<int> iterationCycleMode { 0 }; // 0: M->1->2->3->4, 1: M->1->M->2->M->3->M->4, 2: Random
+    int lastCycleLoopIndex = -1;
+    int lastRandomIter = -1;
+    std::uint32_t cycleRngState = 0x9e3779b9u;
     std::atomic<int> arrangerIteration { -1 };
 
     std::atomic<bool> muteMemoEnabled { false };

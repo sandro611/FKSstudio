@@ -1067,6 +1067,33 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     sampleMemoButton.setToggleState(processor.isSampleMemoEnabled(), juce::dontSendNotification);
     sampleMemoButton.onClick = [this] { processor.setSampleMemoEnabled(sampleMemoButton.getToggleState()); };
     addAndMakeVisible(sampleMemoButton);
+
+    styleMemoBtn(cellectionButton, "Cellection: cycle cell iterations on/off");
+    cellectionButton.setToggleState(processor.isIterationAutoCycleEnabled(), juce::dontSendNotification);
+    cellectionButton.onClick = [this]
+    {
+        const bool on = cellectionButton.getToggleState();
+        processor.setIterationAutoCycleEnabled(on);
+        cellectionModeBox.setEnabled(on);
+    };
+    addAndMakeVisible(cellectionButton);
+
+    cellectionModeBox.addItem("Main -> 1 -> 2 -> 3 -> 4", 1);
+    cellectionModeBox.addItem("Main -> 1 -> Main -> 2 -> Main -> 3 -> Main -> 4", 2);
+    cellectionModeBox.addItem("Random", 3);
+    cellectionModeBox.setSelectedId(processor.getIterationCycleMode() + 1, juce::dontSendNotification);
+    cellectionModeBox.setEnabled(processor.isIterationAutoCycleEnabled());
+    cellectionModeBox.setTooltip("Cellection cycle order");
+    cellectionModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    cellectionModeBox.setColour(juce::ComboBox::textColourId, textColour);
+    cellectionModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    cellectionModeBox.setColour(juce::ComboBox::arrowColourId, accent);
+    cellectionModeBox.onChange = [this]
+    {
+        processor.setIterationCycleMode(juce::jlimit(0, 2, cellectionModeBox.getSelectedId() - 1));
+    };
+    addAndMakeVisible(cellectionModeBox);
+
     setupLabel(clipModeLabel, "CELL CHANGE");
     setupLabel(lengthLabel, "LINES");
     setupLabel(effectLabel, "COMMAND");
@@ -2041,6 +2068,10 @@ void FrankensteinAudioProcessorEditor::refreshEverythingFromProcessor()
 {
     muteMemoButton.setToggleState(processor.isMuteMemoEnabled(), juce::dontSendNotification);
     sampleMemoButton.setToggleState(processor.isSampleMemoEnabled(), juce::dontSendNotification);
+    const bool cellOn = processor.isIterationAutoCycleEnabled();
+    cellectionButton.setToggleState(cellOn, juce::dontSendNotification);
+    cellectionModeBox.setSelectedId(processor.getIterationCycleMode() + 1, juce::dontSendNotification);
+    cellectionModeBox.setEnabled(cellOn);
     previousClipForMemo = processor.getCurrentPattern();
 
     const auto track = juce::jlimit(0, FrankensteinAudioProcessor::channelCount - 1, selectedTrackBox.getSelectedId() - 1);
@@ -2752,9 +2783,11 @@ void FrankensteinAudioProcessorEditor::resized()
         trackSolos[index].setBounds(x + 29, 206, 26, 25);
         trackGains[index].setBounds(x + 57, 205, juce::jmax(30, trackWidth - 63), 26);
     }
-    clipLabel.setBounds(left, 246, 124, 14);
-    muteMemoButton.setBounds(left, 266, 42, 16);
-    sampleMemoButton.setBounds(left + 46, 266, 42, 16);
+    clipLabel.setBounds(left, 246, 58, 14);
+    cellectionButton.setBounds(left + 58, 245, 64, 16);
+    muteMemoButton.setBounds(left, 266, 33, 16);
+    sampleMemoButton.setBounds(left + 35, 266, 33, 16);
+    cellectionModeBox.setBounds(left + 70, 266, 52, 16);
     const auto clipStartX = 140;
     const auto clipGap = 3;
     const auto clipWidth = juce::jmax(34, (getWidth() - clipStartX - 28 - (FrankensteinAudioProcessor::patternCount - 1) * clipGap) / FrankensteinAudioProcessor::patternCount);
