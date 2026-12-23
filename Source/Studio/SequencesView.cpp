@@ -662,6 +662,28 @@ SequencesView::SequencesView(StudioEngine& engineRef)
     seqRedoBtn.onClick = [this] { performRedo(); };
     addAndMakeVisible(seqRedoBtn);
 
+    addLaneBtn.setTooltip("Add lane");
+    addLaneBtn.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Tracker Lane (8 tracks, 16 cells)");
+        menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
+        menu.addItem(3, "MIDI Lane (Piano Roll + MIDI routing)");
+        menu.addItem(4, "VST Lane (VST3 instrument + Piano Roll)");
+        juce::Component::SafePointer<SequencesView> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addLaneBtn),
+                           [safe](int result)
+        {
+            if (safe == nullptr || result == 0)
+                return;
+            if (result == 1) safe->engine.addLane(LaneType::tracker);
+            else if (result == 2) safe->engine.addLane(LaneType::audio);
+            else if (result == 3) safe->engine.addLane(LaneType::midi);
+            else if (result == 4) safe->engine.addLane(LaneType::vst);
+        });
+    };
+    addAndMakeVisible(addLaneBtn);
+
     quantLabel.setText("QUANT:", juce::dontSendNotification);
     quantLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
     quantLabel.setJustificationType(juce::Justification::centredRight);
@@ -778,8 +800,12 @@ void SequencesView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
 
     hintLabel.setColour(juce::Label::textColourId, textColour);
     quantLabel.setColour(juce::Label::textColourId, dimText);
-    for (auto* b : std::initializer_list<juce::TextButton*> {
-             &addSceneBtn, &removeSceneBtn, &seqUndoBtn, &seqRedoBtn, &stopAllBtn })
+    for (auto* sb : std::initializer_list<SymbolButton*> {
+             &addSceneBtn, &removeSceneBtn, &seqUndoBtn, &seqRedoBtn })
+    {
+        sb->setColours(panelRaised, panelRaised.interpolatedWith(accent, 0.24f), textColour, accent);
+    }
+    for (auto* b : std::initializer_list<juce::TextButton*> { &addLaneBtn, &stopAllBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, panelRaised);
         b->setColour(juce::TextButton::textColourOffId, textColour);
@@ -1252,13 +1278,15 @@ void SequencesView::resized()
     auto top = getLocalBounds().removeFromTop(topBarHeight).reduced(10, 6);
     hintLabel.setBounds(top.removeFromLeft(220));
     top.removeFromLeft(6);
-    addSceneBtn.setBounds(top.removeFromLeft(74));
+    addSceneBtn.setBounds(top.removeFromLeft(30));
     top.removeFromLeft(4);
-    removeSceneBtn.setBounds(top.removeFromLeft(74));
+    removeSceneBtn.setBounds(top.removeFromLeft(30));
     top.removeFromLeft(10);
-    seqUndoBtn.setBounds(top.removeFromLeft(50));
+    seqUndoBtn.setBounds(top.removeFromLeft(30));
     top.removeFromLeft(4);
-    seqRedoBtn.setBounds(top.removeFromLeft(50));
+    seqRedoBtn.setBounds(top.removeFromLeft(30));
+    top.removeFromLeft(10);
+    addLaneBtn.setBounds(top.removeFromLeft(90));
 
     stopAllBtn.setBounds(top.removeFromRight(84));
     top.removeFromRight(8);

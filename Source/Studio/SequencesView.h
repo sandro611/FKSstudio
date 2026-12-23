@@ -72,10 +72,11 @@ private:
     int blinkPhase = 0;
     std::array<float, maxLanes> laneMeters {};
 
-    juce::TextButton addSceneBtn    { "+ SCENE" };
-    juce::TextButton removeSceneBtn { "- SCENE" };
-    juce::TextButton seqUndoBtn     { "UNDO" };
-    juce::TextButton seqRedoBtn     { "REDO" };
+    SymbolButton addSceneBtn        { "+", SymbolButton::Symbol::plus };
+    SymbolButton removeSceneBtn     { "-", SymbolButton::Symbol::minus };
+    SymbolButton seqUndoBtn         { "UNDO", SymbolButton::Symbol::undo };
+    SymbolButton seqRedoBtn         { "REDO", SymbolButton::Symbol::redo };
+    juce::TextButton addLaneBtn     { "+ ADD LANE" };
     juce::Label quantLabel;
     juce::ComboBox quantBox;
     juce::TextButton stopAllBtn     { "STOP ALL" };

@@ -756,7 +756,7 @@ public:
                 automationPanel.setVisible(false);
                 autoBtn.setToggleState(false, juce::dontSendNotification);
             }
-            mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation);
+            syncBottomDocks();
             resized();
         };
 
@@ -768,17 +768,14 @@ public:
             {
                 showingPianoRoll = false;
                 showingAudioControls = false;
+                showingMixer = false;
+                mixerBtn.setToggleState(false, juce::dontSendNotification);
                 pianoRoll.setVisible(false);
                 audioClipPanel.setVisible(false);
-                mixer.setVisible(false);
                 automationPanel.refreshParameterList();
                 automationPanel.refreshLaneList();
             }
-            else
-            {
-                mixer.setVisible(activePage == ActivePage::arranger && showingMixer && !showingPianoRoll && !showingAudioControls);
-            }
-            automationPanel.setVisible(activePage == ActivePage::arranger && showingAutomation);
+            syncBottomDocks();
             resized();
         };
 
@@ -945,11 +942,11 @@ public:
                  &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
-        sequencesView.onPianoRollToggled = [this](bool isOpen)
+        sequencesView.onPianoRollToggled = [this](bool)
         {
             if (sequencesView.isVisible())
             {
-                mixer.setVisible(!isOpen);
+                syncBottomDocks();
                 resized();
             }
         };
@@ -1144,8 +1141,16 @@ public:
         auto seqBody = fullBody;
         if (sequencesView.isVisible() && !sequencesView.isShowingFullPianoRoll())
         {
-            const int seqMixerH = juce::jlimit(220, 320, seqBody.getHeight() / 3);
-            mixer.setBounds(seqBody.removeFromBottom(seqMixerH));
+            if (automationPanel.isVisible())
+            {
+                const int seqAutoH = juce::jlimit(210, 330, seqBody.getHeight() / 2);
+                automationPanel.setBounds(seqBody.removeFromBottom(seqAutoH));
+            }
+            else if (mixer.isVisible())
+            {
+                const int seqMixerH = juce::jlimit(220, 320, seqBody.getHeight() / 3);
+                mixer.setBounds(seqBody.removeFromBottom(seqMixerH));
+            }
         }
         sequencesView.setBounds(seqBody);
         trackerViewport.setBounds(fullBody);
@@ -1259,6 +1264,28 @@ private:
         showPage(show ? ActivePage::tracker : ActivePage::arranger);
     }
 
+    void syncBottomDocks()
+    {
+        const bool isArr = (activePage == ActivePage::arranger);
+        const bool isSeq = (activePage == ActivePage::sequences);
+        const bool seqRollOpen = sequencesView.isShowingFullPianoRoll();
+
+        pianoRoll.setVisible(isArr && showingPianoRoll);
+        audioClipPanel.setVisible(isArr && showingAudioControls);
+
+        const bool showAuto = (isArr && showingAutomation && !showingPianoRoll && !showingAudioControls)
+                           || (isSeq && !seqRollOpen && showingAutomation && !showingMixer);
+        const bool showMix  = (isArr && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation)
+                           || (isSeq && !seqRollOpen && showingMixer);
+
+        automationPanel.setVisible(showAuto);
+        mixer.setVisible(showMix);
+        if (showAuto)
+            automationPanel.toFront(false);
+        if (showMix)
+            mixer.toFront(false);
+    }
+
     void showPage(ActivePage page)
     {
         activePage = page;
@@ -1275,11 +1302,7 @@ private:
 
         arranger.setVisible(isArranger);
         sequencesView.setVisible(isSequences);
-        pianoRoll.setVisible(isArranger && showingPianoRoll);
-        audioClipPanel.setVisible(isArranger && showingAudioControls);
-        automationPanel.setVisible(isArranger && showingAutomation && !showingPianoRoll && !showingAudioControls);
-        const bool showSeqMixer = isSequences && !sequencesView.isShowingFullPianoRoll();
-        mixer.setVisible(showSeqMixer || (isArranger && showingMixer && !showingPianoRoll && !showingAudioControls && !showingAutomation));
+        syncBottomDocks();
         trackerViewport.setVisible(isTracker);
         bakeView.setVisible(isBake);
 
