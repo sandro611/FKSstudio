@@ -271,6 +271,7 @@ public:
         rec,
         recAuto,
         loop,
+        metronome,
         undo,
         redo,
         newFile,
@@ -347,6 +348,20 @@ public:
 
         switch (symbol)
         {
+            case Symbol::metronome:
+            {
+                juce::Path body;
+                body.startNewSubPath(cx - 2.6f, cy - 6.0f);
+                body.lineTo(cx + 2.6f, cy - 6.0f);
+                body.lineTo(cx + 5.6f, cy + 5.8f);
+                body.lineTo(cx - 5.6f, cy + 5.8f);
+                body.closeSubPath();
+                g.strokePath(body, juce::PathStrokeType(1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.drawLine(cx - 3.6f, cy + 2.6f, cx + 3.6f, cy + 2.6f, 1.0f);
+                g.drawLine(cx, cy + 2.6f, cx + 4.4f, cy - 4.4f, 1.4f);
+                g.fillEllipse(cx + 2.2f, cy - 4.2f, 2.8f, 2.8f);
+                break;
+            }
             case Symbol::rewind:
             {
                 g.fillRect(cx - 6.0f, cy - 5.2f, 2.0f, 10.4f);
