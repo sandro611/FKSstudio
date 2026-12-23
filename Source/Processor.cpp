@@ -1985,30 +1985,25 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
 
     int activeIter = -1;
     const bool cycleOn = iterationAutoCycle.load(std::memory_order_relaxed);
-    if (arrangerPattern.load(std::memory_order_relaxed) >= 0)
+    if (cycleOn && length > 0)
     {
-        if (cycleOn && length > 0)
+        if (line == 0 && absoluteLine != lastCycleWrapAbsLine)
         {
-            const int loopIndex = static_cast<int>(std::floor(static_cast<double>(absoluteLine) / static_cast<double>(length)));
-            activeIter = nextCycleIteration(loopIndex);
+            if (lastCycleWrapAbsLine != -1)
+                ++cycleStepCount;
+            lastCycleWrapAbsLine = absoluteLine;
         }
-        else
-        {
-            activeIter = arrangerIteration.load(std::memory_order_relaxed);
-        }
+        activeIter = nextCycleIteration(cycleStepCount);
+    }
+    else if (arrangerPattern.load(std::memory_order_relaxed) >= 0)
+    {
+        activeIter = arrangerIteration.load(std::memory_order_relaxed);
     }
     else
     {
         const int editIter = activeEditIteration.load(std::memory_order_relaxed);
         if (editIter >= 0)
-        {
             activeIter = editIter;
-        }
-        else if (cycleOn && length > 0)
-        {
-            const int loopIndex = static_cast<int>(std::floor(static_cast<double>(absoluteLine) / static_cast<double>(length)));
-            activeIter = nextCycleIteration(loopIndex);
-        }
     }
     playingIteration.store(activeIter, std::memory_order_relaxed);
     {

@@ -375,6 +375,8 @@ private:
     int lastIterEdit = -2;
     std::uint64_t lastIterCustomMask = 0;
     juce::uint32 lastIterTheme = 0;
+    int lastPlayingIter = -2;
+    int lastPlayingClip = -1;
     void applyUiScale(int choiceId);
     std::vector<ThemedColour> baseColours;
     juce::TextButton minimiseButton;
@@ -396,8 +398,8 @@ private:
     WheelSlider fadeInSlider;
     WheelSlider fadeOutSlider;
     WheelSlider gainSlider;
-    juce::TextButton normalizeButton { "NORMALIZE" };
-    juce::TextButton reverseSampleButton { "REVERSE" };
+    SymbolButton normalizeButton { "NORMALIZE", SymbolButton::Symbol::normalize };
+    SymbolButton reverseSampleButton { "REVERSE", SymbolButton::Symbol::reverse };
     juce::TextButton clearTrimButton { "CLEAR TRIM" };
     juce::ToggleButton loopButton { "LOOP SLICE" };
     WheelSlider tuneSemiSlider;
@@ -411,9 +413,9 @@ private:
     juce::TextButton libraryFolderButton { "LIB FOLDER" };
     juce::TextButton libraryRefreshButton { "SCAN" };
     juce::TextButton saveChopsButton { "SAVE CHOPS" };
-    juce::TextButton patternFolderButton { "PATTERN FOLDER" };
-    juce::TextButton savePatternButton { "SAVE PATTERN" };
-    juce::TextButton loadPatternButton { "LOAD PATTERN" };
+    SymbolButton patternFolderButton { "PATTERN FOLDER", SymbolButton::Symbol::folder };
+    SymbolButton savePatternButton { "SAVE PATTERN", SymbolButton::Symbol::saveFile };
+    SymbolButton loadPatternButton { "LOAD PATTERN", SymbolButton::Symbol::openFile };
     juce::TextButton chopButton { "EVEN SLICES" };
     juce::TextButton clearButton { "CLEAR PATTERN" };
     juce::TextButton writeCommandButton { "WRITE COMMAND" };
@@ -427,7 +429,7 @@ private:
     juce::ComboBox stretchAlgoBox;
     juce::ComboBox copyFromBox;
     juce::ComboBox copyToBox;
-    juce::TextButton copyPatternButton { "COPY" };
+    SymbolButton copyPatternButton { "COPY", SymbolButton::Symbol::copy };
     SymbolButton undoButton { "UNDO", SymbolButton::Symbol::undo };
     SymbolButton redoButton { "REDO", SymbolButton::Symbol::redo };
 

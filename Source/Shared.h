@@ -298,6 +298,10 @@ public:
         mute,
         quant,
         random,
+        copy,
+        normalize,
+        reverse,
+        folder,
         themeMode
     };
 
@@ -348,6 +352,45 @@ public:
 
         switch (symbol)
         {
+            case Symbol::copy:
+            {
+                g.drawRoundedRectangle(cx - 5.5f, cy - 5.5f, 7.5f, 8.5f, 1.2f, 1.2f);
+                g.setColour(bg);
+                g.fillRoundedRectangle(cx - 1.5f, cy - 2.0f, 7.5f, 8.5f, 1.2f);
+                g.setColour(fg);
+                g.drawRoundedRectangle(cx - 1.5f, cy - 2.0f, 7.5f, 8.5f, 1.2f, 1.2f);
+                break;
+            }
+            case Symbol::normalize:
+            {
+                g.drawLine(cx - 6.5f, cy - 5.2f, cx + 6.5f, cy - 5.2f, 1.2f);
+                g.drawLine(cx - 6.5f, cy + 5.2f, cx + 6.5f, cy + 5.2f, 1.2f);
+                g.drawLine(cx - 3.5f, cy + 1.8f, cx - 3.5f, cy - 1.8f, 1.5f);
+                g.drawLine(cx, cy + 4.4f, cx, cy - 4.4f, 1.7f);
+                g.drawLine(cx + 3.5f, cy + 2.5f, cx + 3.5f, cy - 2.5f, 1.5f);
+                break;
+            }
+            case Symbol::reverse:
+            {
+                g.fillRect(cx - 6.2f, cy - 5.0f, 1.8f, 10.0f);
+                juce::Path p;
+                p.addTriangle(cx + 5.6f, cy - 5.0f, cx + 5.6f, cy + 5.0f, cx - 3.2f, cy);
+                g.fillPath(p);
+                break;
+            }
+            case Symbol::folder:
+            {
+                juce::Path p;
+                p.startNewSubPath(cx - 6.5f, cy - 4.8f);
+                p.lineTo(cx - 1.5f, cy - 4.8f);
+                p.lineTo(cx, cy - 2.8f);
+                p.lineTo(cx + 6.5f, cy - 2.8f);
+                p.lineTo(cx + 6.5f, cy + 5.0f);
+                p.lineTo(cx - 6.5f, cy + 5.0f);
+                p.closeSubPath();
+                g.strokePath(p, juce::PathStrokeType(1.3f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                break;
+            }
             case Symbol::metronome:
             {
                 juce::Path body;

@@ -1440,7 +1440,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     styleSlider(tuneCentsSlider);
     addAndMakeVisible(tuneCentsSlider);
 
-    for (auto* button : { &normalizeButton, &reverseSampleButton, &clearTrimButton })
+    for (auto* button : { &clearTrimButton })
     { button->setColour(juce::TextButton::buttonColourId, panelRaised); button->setColour(juce::TextButton::textColourOffId, textColour); addAndMakeVisible(*button); }
     normalizeButton.setTooltip("Scale the sample so its loudest peak sits at full scale");
     reverseSampleButton.setTooltip("Flip the whole sample end to end");
@@ -1451,7 +1451,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     loopButton.setTooltip("When off, a slice plays once and stops instead of sustaining");
     addAndMakeVisible(loopButton);
 
-    for (auto* button : { &loadSampleButton, &clearSampleButton, &chopButton, &clearButton, &writeCommandButton, &updateCommandButton, &libraryFolderButton, &libraryRefreshButton, &saveChopsButton, &patternFolderButton, &savePatternButton, &loadPatternButton })
+    for (auto* button : { &loadSampleButton, &clearSampleButton, &chopButton, &clearButton, &writeCommandButton, &updateCommandButton, &libraryFolderButton, &libraryRefreshButton, &saveChopsButton })
     { button->setColour(juce::TextButton::buttonColourId, panelRaised); button->setColour(juce::TextButton::textColourOffId, textColour); addAndMakeVisible(*button); }
     chopButton.setTooltip("Redistribute the slice markers evenly across the trimmed region");
     updateCommandButton.setTooltip("Overwrite the highlighted line with the chosen command and its values");
@@ -1482,10 +1482,14 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     addAndMakeVisible(copyFromBox);
     addAndMakeVisible(copyToBox);
 
-    copyPatternButton.setColour(juce::TextButton::buttonColourId, panelRaised);
-    copyPatternButton.setColour(juce::TextButton::textColourOffId, textColour);
-    copyPatternButton.setTooltip("Replace the target pattern with a copy of the source");
-    addAndMakeVisible(copyPatternButton);
+    for (auto* sb : std::initializer_list<SymbolButton*> {
+             &copyPatternButton, &normalizeButton, &reverseSampleButton,
+             &patternFolderButton, &savePatternButton, &loadPatternButton })
+    {
+        sb->setColours(panelRaised, accent.darker(0.4f), textColour, accent);
+        addAndMakeVisible(*sb);
+    }
+    copyPatternButton.setTooltip("Copy pattern");
 
     for (auto* button : { &undoButton, &redoButton })
     { button->setColours(panelRaised, accent.darker(0.45f), textColour, accent); addAndMakeVisible(*button); }
@@ -2383,6 +2387,8 @@ void FrankensteinAudioProcessorEditor::refreshClipIterations()
 {
     const int selectedClip = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, patternBox.getSelectedId() - 1);
     const int editIter = processor.getActiveEditIteration();
+    const int playIter = processor.getPlayingIteration();
+    const int playClip = processor.getPlayingPattern();
 
     std::uint64_t customMask = 0;
     for (int clip = 0; clip < FrankensteinAudioProcessor::patternCount; ++clip)
@@ -2391,12 +2397,15 @@ void FrankensteinAudioProcessorEditor::refreshClipIterations()
                 customMask |= (std::uint64_t { 1 } << (clip * FrankensteinAudioProcessor::iterationCount + iter));
 
     const bool stateUnchanged = (lastIterClip == selectedClip && lastIterEdit == editIter
+                                 && lastPlayingIter == playIter && lastPlayingClip == playClip
                                  && lastIterCustomMask == customMask && lastIterTheme == accent.getARGB());
     if (stateUnchanged)
         return;
 
     lastIterClip = selectedClip;
     lastIterEdit = editIter;
+    lastPlayingIter = playIter;
+    lastPlayingClip = playClip;
     lastIterCustomMask = customMask;
     lastIterTheme = accent.getARGB();
 
@@ -2407,13 +2416,24 @@ void FrankensteinAudioProcessorEditor::refreshClipIterations()
             auto& sq = clipIterButtons[static_cast<size_t>(clip)][static_cast<size_t>(iter)];
             const bool custom = (customMask & (std::uint64_t { 1 } << (clip * FrankensteinAudioProcessor::iterationCount + iter))) != 0;
             const bool selected = (clip == selectedClip && editIter == iter);
+            const bool isPlayingIter = (clip == playClip && playIter == iter);
 
             sq.setButtonText(juce::String(iter + 1));
-            sq.setToggleState(selected, juce::dontSendNotification);
-            sq.setColour(juce::TextButton::buttonColourId, custom ? accent.darker(0.45f) : panel);
-            sq.setColour(juce::TextButton::buttonOnColourId, custom ? accent : panelRaised.brighter(0.25f));
-            sq.setColour(juce::TextButton::textColourOffId, custom ? textColour : dimText);
-            sq.setColour(juce::TextButton::textColourOnId, custom ? juce::Colours::black : textColour);
+            sq.setToggleState(selected || isPlayingIter, juce::dontSendNotification);
+            if (isPlayingIter)
+            {
+                sq.setColour(juce::TextButton::buttonColourId, accent.brighter(0.45f));
+                sq.setColour(juce::TextButton::buttonOnColourId, accent.brighter(0.45f));
+                sq.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+                sq.setColour(juce::TextButton::textColourOnId, juce::Colours::black);
+            }
+            else
+            {
+                sq.setColour(juce::TextButton::buttonColourId, custom ? accent.darker(0.45f) : panel);
+                sq.setColour(juce::TextButton::buttonOnColourId, custom ? accent : panelRaised.brighter(0.25f));
+                sq.setColour(juce::TextButton::textColourOffId, custom ? textColour : dimText);
+                sq.setColour(juce::TextButton::textColourOnId, custom ? juce::Colours::black : textColour);
+            }
             sq.setTooltip("Cell " + juce::String(clip + 1).paddedLeft('0', 2)
                           + " iteration " + juce::String(iter + 1)
                           + (custom ? " (custom version - detached from main)" : " (follows main cell until edited)")
@@ -2584,7 +2604,7 @@ void FrankensteinAudioProcessorEditor::choosePatternFolder()
         const auto folder = chooser.getResult();
         if (!folder.isDirectory()) return;
         safeThis->processor.setPatternFolder(folder, true);
-        safeThis->patternFolderButton.setButtonText(folder.getFileName());
+        safeThis->patternFolderButton.setTooltip("Pattern folder: " + folder.getFileName());
     });
 }
 
@@ -2783,11 +2803,13 @@ void FrankensteinAudioProcessorEditor::resized()
         trackSolos[index].setBounds(x + 29, 206, 26, 25);
         trackGains[index].setBounds(x + 57, 205, juce::jmax(30, trackWidth - 63), 26);
     }
-    clipLabel.setBounds(left, 246, 58, 14);
-    cellectionButton.setBounds(left + 58, 245, 64, 16);
-    muteMemoButton.setBounds(left, 266, 33, 16);
-    sampleMemoButton.setBounds(left + 35, 266, 33, 16);
-    cellectionModeBox.setBounds(left + 70, 266, 52, 16);
+    clipLabel.setBounds(left, 246, 124, 14);
+    muteMemoButton.setBounds(left, 266, 42, 16);
+    sampleMemoButton.setBounds(left + 46, 266, 42, 16);
+    const int cellectionW = 166;
+    const int cellectionX = juce::jmax(left + 430, scopeX - cellectionW - 10);
+    cellectionButton.setBounds(cellectionX, 288, cellectionW, 21);
+    cellectionModeBox.setBounds(cellectionX, 312, cellectionW, 24);
     const auto clipStartX = 140;
     const auto clipGap = 3;
     const auto clipWidth = juce::jmax(34, (getWidth() - clipStartX - 28 - (FrankensteinAudioProcessor::patternCount - 1) * clipGap) / FrankensteinAudioProcessor::patternCount);
@@ -2826,7 +2848,7 @@ void FrankensteinAudioProcessorEditor::resized()
     copyLabel.setBounds(left, 362, 110, 14);
     copyFromBox.setBounds(left + 116, 358, 70, 24);
     copyToBox.setBounds(left + 194, 358, 70, 24);
-    copyPatternButton.setBounds(left + 272, 357, 132, 26);
+    copyPatternButton.setBounds(left + 272, 357, 40, 26);
     undoButton.setBounds(getWidth() - 476, 10, 34, 24);
     redoButton.setBounds(getWidth() - 436, 10, 34, 24);
     clipModeLabel.setBounds(250, 10, 78, 24);
@@ -2867,8 +2889,8 @@ void FrankensteinAudioProcessorEditor::resized()
     midiReleaseSlider.setBounds(626, 432, 190, 22);
     midiVelocitySlider.setBounds(26, 472, 180, 22);
     midiOctaveSlider.setBounds(218, 472, 360, 22);
-    normalizeButton.setBounds(594, 470, 120, 24);
-    reverseSampleButton.setBounds(722, 470, 104, 24);
+    normalizeButton.setBounds(594, 470, 34, 24);
+    reverseSampleButton.setBounds(634, 470, 34, 24);
     loopButton.setBounds(834, 470, 124, 24);
     const auto libX = 980;
     const auto libRight = getWidth() - 26;
@@ -2886,9 +2908,9 @@ void FrankensteinAudioProcessorEditor::resized()
     sampleBpmLabel.setBounds(422, rowLabelY, 130, 12);
     sampleBpmSlider.setBounds(422, rowY, 118, 26);
     fitAutoButton.setBounds(548, rowY, 56, 26);
-    patternFolderButton.setBounds(640, rowY, 124, 26);
-    savePatternButton.setBounds(772, rowY, 104, 26);
-    loadPatternButton.setBounds(884, rowY, 104, 26);
+    patternFolderButton.setBounds(640, rowY, 36, 26);
+    savePatternButton.setBounds(682, rowY, 36, 26);
+    loadPatternButton.setBounds(724, rowY, 36, 26);
     clipTypeLabel.setBounds(996, rowLabelY, 64, 12);
     clipTypeBox.setBounds(996, rowY, 64, 26);
     trackTypeLabel.setBounds(1064, rowLabelY, 64, 12);
