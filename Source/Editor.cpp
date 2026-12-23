@@ -2069,9 +2069,24 @@ void FrankensteinAudioProcessorEditor::applyUiScale(int choiceId)
 void FrankensteinAudioProcessorEditor::remapColours()
 {
     for (const auto& entry : baseColours)
+    {
         if (auto* component = entry.component.getComponent())
-            component->setColour(entry.colourId, retint(entry.base, currentColourTheme));
-    const auto themeAccent = retint(accent, currentColourTheme);
+        {
+            juce::Colour mapped;
+            if      (entry.base == baseBackground)  mapped = background;
+            else if (entry.base == basePanel)       mapped = panel;
+            else if (entry.base == basePanelRaised) mapped = panelRaised;
+            else if (entry.base == baseLineColour)  mapped = lineColour;
+            else if (entry.base == baseTextColour)  mapped = textColour;
+            else if (entry.base == baseDimText)     mapped = dimText;
+            else if (entry.base == baseAccent)      mapped = accent;
+            else                                    mapped = retint(entry.base, currentColourTheme);
+            component->setColour(entry.colourId, mapped);
+        }
+    }
+    const auto themeAccent = accent;
+    const auto activeBg = lightMode ? panelRaised.interpolatedWith(themeAccent, 0.28f)
+                                    : themeAccent.darker(0.40f);
     for (auto* sb : std::initializer_list<SymbolButton*> {
              &copyPatternButton, &normalizeButton, &reverseSampleButton,
              &patternFolderButton, &savePatternButton, &loadPatternButton,
@@ -2079,12 +2094,12 @@ void FrankensteinAudioProcessorEditor::remapColours()
              &clearButton, &writeCommandButton, &updateCommandButton,
              &clearTrimButton, &midiTargetRefreshBtn })
     {
-        sb->setColours(panelRaised, themeAccent.darker(0.4f), textColour, themeAccent);
+        sb->setColours(panelRaised, activeBg, textColour, themeAccent);
     }
     cellectionButton.setColour(juce::TextButton::buttonColourId, panelRaised);
-    cellectionButton.setColour(juce::TextButton::buttonOnColourId, themeAccent.darker(0.45f));
+    cellectionButton.setColour(juce::TextButton::buttonOnColourId, activeBg);
     cellectionButton.setColour(juce::TextButton::textColourOffId, dimText);
-    cellectionButton.setColour(juce::TextButton::textColourOnId, themeAccent);
+    cellectionButton.setColour(juce::TextButton::textColourOnId, lightMode ? textColour : themeAccent);
     cellectionModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
     cellectionModeBox.setColour(juce::ComboBox::textColourId, textColour);
     cellectionModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);

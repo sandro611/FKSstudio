@@ -20,15 +20,13 @@ struct ColourTheme
     float panelTint;           // how strongly the dark panels pick up the accent's hue (1 = as the base palette)
 };
 
-inline const std::array<ColourTheme, 8> colourThemes { {
-    { "Yellow", 0xFFFCBA00, 1.00f },     // #FCBA00
-    { "Blue",   0xFF0024F0, 0.95f },     // #0024F0
-    { "Red",    0xFFD12600, 1.05f },     // #D12600
-    { "Green",  0xFF72D600, 0.85f },     // #72D600
-    { "Orange", 0xFFFF5900, 1.00f },     // #FF5900
-    { "White",  0xFFF1F2ED, 0.06f },     // #F1F2ED
-    { "Pink",   0xFFFCBAFF, 0.85f },     // #FCBAFF
-    { "Gum",    0xFFFFBFBF, 0.80f }      // #FFBFBF
+inline const std::array<ColourTheme, 6> colourThemes { {
+    { "Lemon", 0xFFFCBA00, 1.00f },     // #FCBA00
+    { "Night", 0xFF32537A, 0.95f },     // #32537A
+    { "Fire",  0xFFFF5900, 1.00f },     // #FF5900
+    { "Toxic", 0xFF72D600, 0.85f },     // #72D600
+    { "White", 0xFFF1F2ED, 0.06f },     // #F1F2ED
+    { "Gum",   0xFFFFBFBF, 0.80f }      // #FFBFBF
 } };
 
 struct TimeSignaturePreset
@@ -61,7 +59,7 @@ inline double quarterNotesPerBar(int numerator, int denominator)
     return static_cast<double>(juce::jmax(1, numerator)) * (4.0 / static_cast<double>(juce::jmax(1, denominator)));
 }
 
-inline constexpr int baseColourTheme = 4;   // Orange
+inline constexpr int baseColourTheme = 2;   // Fire
 
 inline const juce::Colour baseBackground    = juce::Colour::fromRGB(12, 10, 9);
 inline const juce::Colour basePanel         = juce::Colour::fromRGB(20, 17, 14);
@@ -174,15 +172,16 @@ inline void applyColourTheme(int theme)
     textColour    = retint(lightMode ? lightBaseTextColour  : baseTextColour,  currentColourTheme);
     dimText       = retint(lightMode ? lightBaseDimText     : baseDimText,     currentColourTheme);
 
-    const float brDelta = getCurrentBgBrightness() * 0.24f;
+    const float rawBr = getCurrentBgBrightness();
+    const float brDelta = (lightMode && rawBr < 0.0f) ? (rawBr * 0.88f) : (rawBr * 0.24f);
     if (std::abs(brDelta) > 0.0001f)
     {
         if (lightMode)
         {
-            background  = shiftBrightness(background,  brDelta, 0.58f, 0.96f);
-            panel       = shiftBrightness(panel,       brDelta, 0.62f, 0.98f);
-            panelRaised = shiftBrightness(panelRaised, brDelta, 0.66f, 0.99f);
-            lineColour  = shiftBrightness(lineColour,  brDelta, 0.45f, 0.88f);
+            background  = shiftBrightness(background,  brDelta, 0.34f, 0.96f);
+            panel       = shiftBrightness(panel,       brDelta, 0.38f, 0.98f);
+            panelRaised = shiftBrightness(panelRaised, brDelta, 0.42f, 0.99f);
+            lineColour  = shiftBrightness(lineColour,  brDelta, 0.26f, 0.88f);
         }
         else
         {
@@ -258,10 +257,20 @@ inline void loadSavedColourTheme()
     const auto file = colourThemeFile();
     if (file.existsAsFile())
     {
-        const auto name = file.loadFileAsString().trim();
+        auto name = file.loadFileAsString().trim();
+        if      (name.equalsIgnoreCase("Yellow")) name = "Lemon";
+        else if (name.equalsIgnoreCase("Blue"))   name = "Night";
+        else if (name.equalsIgnoreCase("Orange")) name = "Fire";
+        else if (name.equalsIgnoreCase("Green"))  name = "Toxic";
         for (size_t i = 0; i < colourThemes.size(); ++i)
+        {
             if (name.equalsIgnoreCase(colourThemes[i].name))
+            {
                 applyColourTheme(static_cast<int>(i));
+                return;
+            }
+        }
+        applyColourTheme(baseColourTheme);
         return;
     }
     applyColourTheme(currentColourTheme);
