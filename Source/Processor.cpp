@@ -874,6 +874,7 @@ void FrankensteinAudioProcessor::initialiseEmptyPatterns()
         trackMidiAdsrDirty[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
         trackMidiSend[static_cast<size_t>(ch)].store(true, std::memory_order_relaxed);
         trackMidiRecv[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
+        trackMidiTargetLane[static_cast<size_t>(ch)].store(-1, std::memory_order_relaxed);
         trackAudioInputChannel[static_cast<size_t>(ch)].store(0, std::memory_order_relaxed);
     }
     for (auto& pattern : patternBank)
@@ -1998,7 +1999,9 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
 
         if (activeMidiNotes[trackIndex] >= 0)
         {
-            outputMidi.addEvent(juce::MidiMessage::noteOff(channel + 1, activeMidiNotes[trackIndex]), sampleOffset);
+            const auto offMsg = juce::MidiMessage::noteOff(getTrackMidiChannel(channel), activeMidiNotes[trackIndex]);
+            outputMidi.addEvent(offMsg, sampleOffset);
+            trackMidiOut[trackIndex].addEvent(offMsg, sampleOffset);
             activeMidiNotes[trackIndex] = -1;
         }
 
@@ -2024,10 +2027,18 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
         {
             const int midiCh = getTrackMidiChannel(channel);
             const auto ccOffset = juce::jlimit(0, juce::jmax(0, blockFrames - 1), sampleOffset);
-            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 73, getTrackMidiAttack(channel)), ccOffset);
-            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 75, getTrackMidiDecay(channel)), ccOffset);
-            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 79, getTrackMidiSustain(channel)), ccOffset);
-            outputMidi.addEvent(juce::MidiMessage::controllerEvent(midiCh, 72, getTrackMidiRelease(channel)), ccOffset);
+            const auto atkMsg = juce::MidiMessage::controllerEvent(midiCh, 73, getTrackMidiAttack(channel));
+            const auto decMsg = juce::MidiMessage::controllerEvent(midiCh, 75, getTrackMidiDecay(channel));
+            const auto susMsg = juce::MidiMessage::controllerEvent(midiCh, 79, getTrackMidiSustain(channel));
+            const auto relMsg = juce::MidiMessage::controllerEvent(midiCh, 72, getTrackMidiRelease(channel));
+            outputMidi.addEvent(atkMsg, ccOffset);
+            outputMidi.addEvent(decMsg, ccOffset);
+            outputMidi.addEvent(susMsg, ccOffset);
+            outputMidi.addEvent(relMsg, ccOffset);
+            trackMidiOut[trackIndex].addEvent(atkMsg, ccOffset);
+            trackMidiOut[trackIndex].addEvent(decMsg, ccOffset);
+            trackMidiOut[trackIndex].addEvent(susMsg, ccOffset);
+            trackMidiOut[trackIndex].addEvent(relMsg, ccOffset);
         }
         if (playsNote && isMidiTrk && sendEnabled)
         {
@@ -2037,8 +2048,10 @@ void FrankensteinAudioProcessor::beginLine(int absoluteLine, int sampleOffset, i
             const int midiCh = getTrackMidiChannel(channel);
             const int shiftedNote = juce::jlimit(0, 127, cell.note + getTrackMidiOctave(channel) * 12);
             const int scaledVel = juce::jlimit(1, 127, juce::roundToInt(cell.velocity * (getTrackMidiVelocity(channel) * 0.01f)));
-            outputMidi.addEvent(juce::MidiMessage::noteOn(midiCh, shiftedNote,
-                                                          static_cast<juce::uint8>(scaledVel)), midiOffset);
+            const auto onMsg = juce::MidiMessage::noteOn(midiCh, shiftedNote,
+                                                         static_cast<juce::uint8>(scaledVel));
+            outputMidi.addEvent(onMsg, midiOffset);
+            trackMidiOut[trackIndex].addEvent(onMsg, midiOffset);
             activeMidiNotes[trackIndex] = shiftedNote;
         }
 
@@ -2252,6 +2265,8 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
     juce::MidiBuffer generatedMidi;
+    for (auto& tb : trackMidiOut)
+        tb.clear();
     const int inChCount = juce::jmin(8, buffer.getNumChannels());
     const int snapFrames = juce::jmin(buffer.getNumSamples(), inputSnapshot.getNumSamples());
     for (int ch = 0; ch < inChCount; ++ch)
@@ -2646,7 +2661,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
 
     juce::ValueTree routing("ClipTrackTypes");
     juce::String clipTypeStr, trackTypeStr, midiChStr, audioInStr;
-    juce::String midiOctStr, midiVelStr, midiAtkStr, midiDecStr, midiSusStr, midiRelStr, midiSendStr, midiRecvStr;
+    juce::String midiOctStr, midiVelStr, midiAtkStr, midiDecStr, midiSusStr, midiRelStr, midiSendStr, midiRecvStr, midiTgtStr;
     for (int p = 0; p < patternCount; ++p)
     {
         clipTypeStr << (p > 0 ? "," : "") << static_cast<int>(getPatternClipType(p));
@@ -2665,6 +2680,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
         midiRelStr << (ch > 0 ? "," : "") << getTrackMidiRelease(ch);
         midiSendStr << (ch > 0 ? "," : "") << (getTrackMidiSend(ch) ? 1 : 0);
         midiRecvStr << (ch > 0 ? "," : "") << (getTrackMidiRecv(ch) ? 1 : 0);
+        midiTgtStr << (ch > 0 ? "," : "") << getTrackMidiTargetLane(ch);
     }
     routing.setProperty("clipTypes", clipTypeStr, nullptr);
     routing.setProperty("trackTypes", trackTypeStr, nullptr);
@@ -2678,6 +2694,7 @@ void FrankensteinAudioProcessor::getStateInformation(juce::MemoryBlock& destinat
     routing.setProperty("midiRel", midiRelStr, nullptr);
     routing.setProperty("midiSend", midiSendStr, nullptr);
     routing.setProperty("midiRecv", midiRecvStr, nullptr);
+    routing.setProperty("midiTarget", midiTgtStr, nullptr);
     for (auto old = state.getChildWithName("ClipTrackTypes"); old.isValid(); old = state.getChildWithName("ClipTrackTypes"))
         state.removeChild(old, nullptr);
     state.addChild(routing, -1, nullptr);
@@ -2905,6 +2922,9 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         const auto mrc = juce::StringArray::fromTokens(routing.getProperty("midiRecv").toString(), ",", "");
         for (int ch = 0; ch < juce::jmin(channelCount, mrc.size()); ++ch)
             setTrackMidiRecv(ch, mrc[ch].getIntValue() != 0);
+        const auto mtg = juce::StringArray::fromTokens(routing.getProperty("midiTarget").toString(), ",", "");
+        for (int ch = 0; ch < juce::jmin(channelCount, mtg.size()); ++ch)
+            setTrackMidiTargetLane(ch, mtg[ch].getIntValue());
     }
 
     auto tracker = state.getChildWithName("TrackerData");
@@ -3359,6 +3379,18 @@ void FrankensteinAudioProcessor::setTrackMidiRecv(int track, bool enabled)
 {
     if (track < 0 || track >= channelCount) return;
     trackMidiRecv[static_cast<size_t>(track)].store(enabled, std::memory_order_relaxed);
+}
+
+int FrankensteinAudioProcessor::getTrackMidiTargetLane(int track) const
+{
+    if (track < 0 || track >= channelCount) return -1;
+    return trackMidiTargetLane[static_cast<size_t>(track)].load(std::memory_order_relaxed);
+}
+
+void FrankensteinAudioProcessor::setTrackMidiTargetLane(int track, int laneIndex)
+{
+    if (track < 0 || track >= channelCount) return;
+    trackMidiTargetLane[static_cast<size_t>(track)].store(laneIndex < 0 ? -1 : laneIndex, std::memory_order_relaxed);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

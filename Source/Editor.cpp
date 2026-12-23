@@ -1230,6 +1230,11 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     midiTargetBox.addItem("Off", 1);
     midiTargetBox.setSelectedId(1, juce::dontSendNotification);
     addAndMakeVisible(midiTargetBox);
+    midiTargetRefreshBtn.setTooltip("Rescan arranger lanes & VSTs");
+    midiTargetRefreshBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+    midiTargetRefreshBtn.setColour(juce::TextButton::textColourOffId, textColour);
+    midiTargetRefreshBtn.onClick = [this] { refreshMidiTargetList(true); };
+    addAndMakeVisible(midiTargetRefreshBtn);
 
     for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
     {
@@ -1563,8 +1568,8 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         int targetLane = -1;
         if (sel >= 2 && sel - 2 < static_cast<int>(midiTargetLaneIds.size()))
             targetLane = midiTargetLaneIds[static_cast<size_t>(sel - 2)];
-        if (processor.onMidiTargetSelected)
-            processor.onMidiTargetSelected(targetLane);
+        processor.setTrackMidiTargetLane(grid.getSelectedTrack(), targetLane);
+        grid.repaint();
     };
     lengthAttachment = std::make_unique<ComboAttachment>(processor.parameters, "length", lengthBox);
     runAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "run", runButton);
@@ -2274,16 +2279,17 @@ void FrankensteinAudioProcessorEditor::timerCallback()
     }
 }
 
-void FrankensteinAudioProcessorEditor::refreshMidiTargetList()
+void FrankensteinAudioProcessorEditor::refreshMidiTargetList(bool force)
 {
     if (!processor.onQueryMidiTargets)
     {
         midiTargetBox.setEnabled(false);
+        midiTargetRefreshBtn.setEnabled(false);
         return;
     }
 
     const auto targets = processor.onQueryMidiTargets();
-    const int curTarget = processor.onQueryMidiTargetLane ? processor.onQueryMidiTargetLane() : -1;
+    const int curTarget = processor.getTrackMidiTargetLane(grid.getSelectedTrack());
 
     bool listChanged = (targets.size() != midiTargetLaneIds.size());
     if (!listChanged)
@@ -2304,7 +2310,7 @@ void FrankensteinAudioProcessorEditor::refreshMidiTargetList()
         if (targets[i].laneIndex == curTarget)
             wantedId = static_cast<int>(i) + 2;
 
-    if (listChanged)
+    if (force || listChanged)
     {
         const bool prev = updatingFromModel;
         updatingFromModel = true;
@@ -2328,6 +2334,7 @@ void FrankensteinAudioProcessorEditor::refreshMidiTargetList()
     }
 
     midiTargetBox.setEnabled(true);
+    midiTargetRefreshBtn.setEnabled(true);
 }
 
 void FrankensteinAudioProcessorEditor::refreshClipButtons()
@@ -2861,7 +2868,9 @@ void FrankensteinAudioProcessorEditor::resized()
     midiSendButton.setBounds(1258, rowY, 48, 26);
     midiRecvButton.setBounds(1310, rowY, 48, 26);
     midiTargetLabel.setBounds(1364, rowLabelY, 170, 12);
-    midiTargetBox.setBounds(1364, rowY, juce::jmax(100, juce::jmin(190, getWidth() - 1390)), 26);
+    const int targetW = juce::jmax(100, juce::jmin(180, getWidth() - 1420));
+    midiTargetBox.setBounds(1364, rowY, targetW, 26);
+    midiTargetRefreshBtn.setBounds(1364 + targetW + 4, rowY, 26, 26);
     const auto gridTop = 556;
     trackerViewport.setBounds(viewportX, gridTop, viewportWidth, juce::jmax(220, getHeight() - gridTop - 32));
     grid.setSize(viewportWidth, 31 + FrankensteinAudioProcessor::lineCount * 24);

@@ -210,6 +210,8 @@ public:
     void setTrackMidiSend(int track, bool enabled);
     bool getTrackMidiRecv(int track) const;
     void setTrackMidiRecv(int track, bool enabled);
+    int getTrackMidiTargetLane(int track) const;
+    void setTrackMidiTargetLane(int track, int laneIndex);
 
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage);
     bool loadSample(int channel, const juce::File& file, juce::String& errorMessage, bool resetSettings);
@@ -338,6 +340,8 @@ private:
     std::array<std::atomic<bool>, channelCount> trackMidiAdsrDirty {};
     std::array<std::atomic<bool>, channelCount> trackMidiSend {};
     std::array<std::atomic<bool>, channelCount> trackMidiRecv {};
+    std::array<std::atomic<int>, channelCount> trackMidiTargetLane {};
+    std::array<juce::MidiBuffer, channelCount> trackMidiOut; // per-track MIDI emitted this block
     juce::AudioBuffer<float> inputSnapshot;
     std::array<std::atomic<bool>, channelCount> trackPlaybackQueued {};
 
