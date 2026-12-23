@@ -62,6 +62,7 @@ private:
     juce::TextButton closeBtn { "X" };
 
     juce::TextButton lfoEnableBtn { "LFO" };
+    juce::TextButton lfoSyncBtn { "SYNC" };
     juce::ComboBox lfoShapeBox;
     juce::Label lfoRateLabel { {}, "RATE" };
     juce::Slider lfoRateSlider;

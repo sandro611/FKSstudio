@@ -85,6 +85,27 @@ public:
         };
         addAndMakeVisible(gpuToggle);
 
+        recDelayLabel.setText("REC DELAY", juce::dontSendNotification);
+        recDelayLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        recDelayLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(recDelayLabel);
+
+        recDelaySlider.setRange(-200.0, 200.0, 1.0);
+        recDelaySlider.setValue(static_cast<double>(engine.getRecordingDelayMs()), juce::dontSendNotification);
+        recDelaySlider.setTextValueSuffix(" ms");
+        recDelaySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 68, 22);
+        recDelaySlider.setTooltip("Recording latency offset");
+        recDelaySlider.setColour(juce::Slider::trackColourId, accent);
+        recDelaySlider.setColour(juce::Slider::thumbColourId, textColour);
+        recDelaySlider.setColour(juce::Slider::textBoxTextColourId, textColour);
+        recDelaySlider.setColour(juce::Slider::textBoxBackgroundColourId, panelRaised);
+        recDelaySlider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
+        recDelaySlider.onValueChange = [this]
+        {
+            engine.setRecordingDelayMs(juce::roundToInt(recDelaySlider.getValue()));
+        };
+        addAndMakeVisible(recDelaySlider);
+
         gpuNote.setText("Note: Audio DSP and VST3 plugins always run on the CPU for low latency. OpenGL accelerates UI drawing only.",
                         juce::dontSendNotification);
         gpuNote.setFont(juce::Font(juce::FontOptions(10.5f)));
@@ -97,8 +118,13 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(12);
-        auto footer = area.removeFromBottom(82);
+        auto footer = area.removeFromBottom(112);
         selector.setBounds(area);
+
+        auto delayRow = footer.removeFromTop(26);
+        recDelayLabel.setBounds(delayRow.removeFromLeft(84));
+        recDelaySlider.setBounds(delayRow.removeFromLeft(220));
+        footer.removeFromTop(4);
 
         auto defaultRow = footer.removeFromTop(26);
         setDefaultBtn.setBounds(defaultRow.removeFromLeft(132));
@@ -113,6 +139,8 @@ public:
 private:
     studio::StudioEngine& engine;
     juce::AudioDeviceSelectorComponent selector;
+    juce::Label recDelayLabel;
+    juce::Slider recDelaySlider;
     juce::TextButton setDefaultBtn { "SET AS DEFAULT" };
     juce::Label defaultStatusLabel;
     juce::ToggleButton gpuToggle;
@@ -752,6 +780,29 @@ public:
             arranger.repaint();
         };
 
+        metronomeBtn.setClickingTogglesState(true);
+        metronomeBtn.setToggleState(engine.isMetronomeEnabled(), juce::dontSendNotification);
+        metronomeBtn.setTooltip("Metronome");
+        metronomeBtn.onClick = [this]
+        {
+            engine.setMetronomeEnabled(metronomeBtn.getToggleState());
+        };
+
+        metronomeDivBox.addItem("1/1", 1);
+        metronomeDivBox.addItem("1/4", 2);
+        metronomeDivBox.addItem("1/8", 3);
+        metronomeDivBox.addItem("1/16", 4);
+        const int curDiv = engine.getMetronomeDiv();
+        metronomeDivBox.setSelectedId(curDiv == 0 ? 1 : (curDiv == 2 ? 3 : (curDiv == 4 ? 4 : 2)),
+                                       juce::dontSendNotification);
+        metronomeDivBox.setTooltip("Metronome click time");
+        metronomeDivBox.onChange = [this]
+        {
+            static constexpr int divMap[4] = { 0, 1, 2, 4 };
+            const int idx = juce::jlimit(0, 3, metronomeDivBox.getSelectedId() - 1);
+            engine.setMetronomeDiv(divMap[idx]);
+        };
+
         playBtn.setTooltip("Play / Stop (Space)");
         playBtn.onClick = [this]
         {
@@ -853,7 +904,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &posLabel,
+                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &posLabel,
                  &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
@@ -988,10 +1039,14 @@ public:
         recAutoBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
         loopBtn.setBounds(top.removeFromLeft(36));
-        top.removeFromLeft(8);
-        posLabel.setBounds(top.removeFromLeft(74));
-        top.removeFromLeft(8);
-        tempoSlider.setBounds(top.removeFromLeft(165));
+        top.removeFromLeft(4);
+        metronomeBtn.setBounds(top.removeFromLeft(38));
+        top.removeFromLeft(3);
+        metronomeDivBox.setBounds(top.removeFromLeft(56));
+        top.removeFromLeft(6);
+        posLabel.setBounds(top.removeFromLeft(68));
+        top.removeFromLeft(6);
+        tempoSlider.setBounds(top.removeFromLeft(152));
 
         themeBox.setBounds(top.removeFromRight(94));
         top.removeFromRight(4);
@@ -1114,6 +1169,9 @@ private:
         const bool loopOn = engine.isLoopEnabled();
         if (loopBtn.getToggleState() != loopOn)
             loopBtn.setToggleState(loopOn, juce::dontSendNotification);
+        const bool metOn = engine.isMetronomeEnabled();
+        if (metronomeBtn.getToggleState() != metOn)
+            metronomeBtn.setToggleState(metOn, juce::dontSendNotification);
         engine.recordAutomationTick();
 
         const double totalBeats = engine.getPositionBeats();
@@ -1392,6 +1450,10 @@ private:
         }
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
+        metronomeBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        metronomeBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.35f));
+        metronomeBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        metronomeBtn.setColour(juce::TextButton::textColourOnId, accent.brighter(0.3f));
         posLabel.setColour(juce::Label::textColourId, accent);
         scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         scaleBox.setColour(juce::ComboBox::textColourId, textColour);
@@ -1409,7 +1471,7 @@ private:
         audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-        for (auto* box : { &laneBox, &themeBox, &scaleBox })
+        for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
             box->setColour(juce::ComboBox::textColourId, textColour);
@@ -1443,6 +1505,8 @@ private:
     SymbolButton recBtn      { "REC", SymbolButton::Symbol::rec, true };
     SymbolButton recAutoBtn  { "REC AUTO", SymbolButton::Symbol::recAuto, true };
     SymbolButton loopBtn     { "LOOP", SymbolButton::Symbol::loop, true };
+    juce::TextButton metronomeBtn { "MET" };
+    juce::ComboBox metronomeDivBox;
     juce::Label posLabel;
     juce::Slider tempoSlider;
     SymbolButton undoBtn     { "UNDO", SymbolButton::Symbol::undo };

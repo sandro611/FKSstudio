@@ -170,7 +170,8 @@ public:
                     for (int x = startX; x <= endX; x += step)
                     {
                         const double beat = static_cast<double>(x) / kPixelsPerBeat;
-                        const float modVal = StudioEngine::evaluateAutomationWithLfo(*active, beat, 0.5f);
+                        const double previewFreeTime = active->lfoHostSync ? 0.0 : engine.getFreeLfoTimeSec();
+                        const float modVal = StudioEngine::evaluateAutomationWithLfo(*active, beat, previewFreeTime, 0.5f);
                         const float py = valueToY(modVal, plotTop, plotH);
                         if (!started)
                         {
@@ -554,6 +555,18 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     lfoEnableBtn.onClick = [this] { pushLfoSettings(); };
     addAndMakeVisible(lfoEnableBtn);
 
+    styleAutoButton(lfoSyncBtn, true);
+    lfoSyncBtn.setTooltip("Sync LFO to host tempo (off = Hz)");
+    lfoSyncBtn.setToggleState(true, juce::dontSendNotification);
+    lfoSyncBtn.onClick = [this]
+    {
+        const bool synced = lfoSyncBtn.getToggleState();
+        lfoRateSlider.setTextValueSuffix(synced ? " b" : " Hz");
+        lfoRateSlider.setTooltip(synced ? "LFO rate (cycles/beat)" : "LFO rate (Hz)");
+        pushLfoSettings();
+    };
+    addAndMakeVisible(lfoSyncBtn);
+
     lfoShapeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
     lfoShapeBox.setColour(juce::ComboBox::textColourId, textColour);
     lfoShapeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
@@ -724,6 +737,7 @@ void AutomationPanel::syncToolbarButtons()
     enableBtn.setButtonText(hasLane && !lane->enabled ? "OFF" : "ON");
 
     lfoEnableBtn.setEnabled(hasLane);
+    lfoSyncBtn.setEnabled(hasLane);
     lfoShapeBox.setEnabled(hasLane);
     lfoRateSlider.setEnabled(hasLane);
     lfoDepthSlider.setEnabled(hasLane);
@@ -731,8 +745,10 @@ void AutomationPanel::syncToolbarButtons()
     if (hasLane)
     {
         lfoEnableBtn.setToggleState(lane->lfoEnabled, juce::dontSendNotification);
+        lfoSyncBtn.setToggleState(lane->lfoHostSync, juce::dontSendNotification);
+        lfoRateSlider.setTextValueSuffix(lane->lfoHostSync ? " b" : " Hz");
         lfoShapeBox.setSelectedId(juce::jlimit(1, 5, lane->lfoShape + 1), juce::dontSendNotification);
-        lfoRateSlider.setValue(static_cast<double>(lane->lfoRateBeats), juce::dontSendNotification);
+        lfoRateSlider.setValue(static_cast<double>(lane->lfoHostSync ? lane->lfoRateBeats : lane->lfoRateHz), juce::dontSendNotification);
         lfoDepthSlider.setValue(static_cast<double>(lane->lfoDepth * 100.0f), juce::dontSendNotification);
         lfoPhaseSlider.setValue(static_cast<double>(lane->lfoPhase * 100.0f), juce::dontSendNotification);
     }
@@ -749,13 +765,17 @@ void AutomationPanel::pushLfoSettings()
 {
     if (updatingUi || selectedAutoId < 0)
         return;
+    const bool synced = lfoSyncBtn.getToggleState();
+    const float rateVal = static_cast<float>(lfoRateSlider.getValue());
     engine.setAutomationLaneLfo(
         selectedAutoId,
         lfoEnableBtn.getToggleState(),
         juce::jlimit(0, 4, lfoShapeBox.getSelectedId() - 1),
-        static_cast<float>(lfoRateSlider.getValue()),
+        synced ? rateVal : 1.0f,
         static_cast<float>(lfoDepthSlider.getValue() * 0.01),
-        static_cast<float>(lfoPhaseSlider.getValue() * 0.01));
+        static_cast<float>(lfoPhaseSlider.getValue() * 0.01),
+        synced,
+        synced ? 1.0f : rateVal);
     laneList.repaint();
     if (canvas != nullptr)
         canvas->repaint();
@@ -806,9 +826,11 @@ void AutomationPanel::resized()
     statusLabel.setBounds(top);
 
     auto lfoBar = getLocalBounds().withTrimmedTop(36).removeFromTop(30).reduced(8, 4);
-    lfoEnableBtn.setBounds(lfoBar.removeFromLeft(46));
+    lfoEnableBtn.setBounds(lfoBar.removeFromLeft(44));
+    lfoBar.removeFromLeft(4);
+    lfoSyncBtn.setBounds(lfoBar.removeFromLeft(46));
     lfoBar.removeFromLeft(6);
-    lfoShapeBox.setBounds(lfoBar.removeFromLeft(82));
+    lfoShapeBox.setBounds(lfoBar.removeFromLeft(78));
     lfoBar.removeFromLeft(10);
     lfoRateLabel.setBounds(lfoBar.removeFromLeft(34));
     lfoBar.removeFromLeft(4);

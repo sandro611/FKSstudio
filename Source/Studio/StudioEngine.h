@@ -179,8 +179,10 @@ struct AutomationLane
     bool enabled = true;
     bool armed = false;
     bool lfoEnabled = false;
+    bool lfoHostSync = true;   // true = locked to host beats, false = free-running Hz
     int lfoShape = 0;          // 0=Sine, 1=Tri, 2=Saw, 3=Square, 4=S&H
-    float lfoRateBeats = 1.0f; // cycles per beat
+    float lfoRateBeats = 1.0f; // cycles per beat (when synced)
+    float lfoRateHz = 1.0f;    // cycles per second (when free-running)
     float lfoDepth = 0.25f;    // 0.0 .. 1.0
     float lfoPhase = 0.0f;     // 0.0 .. 1.0
     float lfoCenter = 0.5f;    // captured center used while recording LFO
@@ -234,6 +236,7 @@ public:
     juce::SpinLock midiInLock;
     juce::MidiBuffer liveMidiIn;
     juce::MidiBuffer internalMidiIn; // tracker/internal routed MIDI (always passed to lane regardless of MON/REC)
+    std::array<std::atomic<bool>, 128> liveKeysHeld {};
     juce::MidiBuffer outgoingMidi;
 
     // Audio interface input routing (for audio lanes).
@@ -402,13 +405,30 @@ public:
     void clearAllAutomationLanes();
     void setAutomationLaneEnabled(int autoId, bool enabled);
     void setAutomationLaneArmed(int autoId, bool armed);
-    void setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase);
+    void setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase, bool hostSync = true, float rateHz = 1.0f);
     void setAutomationLanePoints(int autoId, std::vector<AutomationPoint> points);
     float readAutomationTargetValue(const AutomationParamDesc& target) const;
     void recordAutomationTick(); // call from message-thread timer while playing
     static float evaluateLfo(int shape, double beat, float rateBeats, float phase);
     static float evaluateAutomation(const std::vector<AutomationPoint>& points, double beat, float fallback);
     static float evaluateAutomationWithLfo(const AutomationLane& lane, double beat, float fallback);
+    static float evaluateAutomationWithLfo(const AutomationLane& lane, double beat, double freeTimeSec, float fallback);
+    double getFreeLfoTimeSec() const { return freeLfoTimeSec.load(); }
+
+    //  ---- Metronome & Recording Delay -------------------------------------------------------
+    void setMetronomeEnabled(bool enabled) { metronomeEnabled.store(enabled); }
+    bool isMetronomeEnabled() const { return metronomeEnabled.load(); }
+    void setMetronomeDiv(int div) { metronomeDiv.store(div); } // 0=1/1, 1=1/4, 2=1/8, 4=1/16
+    int getMetronomeDiv() const { return metronomeDiv.load(); }
+    void setRecordingDelayMs(int ms) { recordingDelayMs.store(juce::jlimit(-200, 200, ms)); }
+    int getRecordingDelayMs() const { return recordingDelayMs.load(); }
+
+    //  ---- Sequence <-> Arranger Clipboard ---------------------------------------------------
+    bool hasClipClipboard() const { return clipClipboardValid.load(); }
+    bool copySequenceToClipboard(int laneIndex, int slotIndex);
+    bool pasteClipboardToSequence(int laneIndex, int slotIndex);
+    bool copyArrangerClipToClipboard(int laneIndex, int clipId);
+    bool pasteClipboardToArranger(int laneIndex, double startBeat);
     std::function<void()> onAutomationChanged;
 
     //  ---- Bake / offline export --------------------------------------------------------------
@@ -462,6 +482,30 @@ private:
     double recordStartBeat = 0.0;
     void finalizeRecording(double stopBeat);
     std::atomic<bool> autoRecordOnly { false };
+    std::atomic<double> freeLfoTimeSec { 0.0 };
+    std::atomic<bool> metronomeEnabled { false };
+    std::atomic<int> metronomeDiv { 1 };
+    std::atomic<int> recordingDelayMs { 0 };
+    int64_t lastMetroStep = -1;
+    int metroSamplesLeft = 0;
+    double metroPhase = 0.0;
+    float metroFreq = 1000.0f;
+
+    struct ClipClipboardData
+    {
+        LaneType type = LaneType::midi;
+        juce::String name;
+        int pattern = 0;
+        double lengthBeats = 4.0;
+        std::vector<MidiNote> midiNotes;
+        std::shared_ptr<AudioClipData> audioData;
+        bool syncToTempo = false;
+        bool reverse = false;
+        float gain = 1.0f;
+    };
+    juce::SpinLock clipboardLock;
+    ClipClipboardData clipClipboard;
+    std::atomic<bool> clipClipboardValid { false };
     mutable juce::SpinLock automationLock;
     std::shared_ptr<const AutomationLaneList> automationLanes = std::make_shared<const AutomationLaneList>();
     int nextAutomationId = 1;

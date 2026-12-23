@@ -296,15 +296,18 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
         const bool black = isBlackKey(note);
         const bool isC = ((note % 12) + 12) % 12 == 0;
         const bool isSelectedRow = (note == selectedNotePitch);
+        const bool isLiveHeld = (owner.lane != nullptr && note >= 0 && note < 128
+                                 && owner.lane->liveKeysHeld[static_cast<size_t>(note)].load(std::memory_order_relaxed));
 
-        g.setColour(isSelectedRow ? owner.accentColour.withAlpha(0.22f)
-                                  : (black ? owner.bgColour.darker(0.15f) : owner.panelColour));
+        g.setColour(isLiveHeld ? owner.accentColour.brighter(0.25f)
+                               : (isSelectedRow ? owner.accentColour.withAlpha(0.22f)
+                                                : (black ? owner.bgColour.darker(0.15f) : owner.panelColour)));
         g.fillRect(0, y, keyWidth - 1, rowHeight);
 
         g.setColour(owner.lineColour.withAlpha(isC ? 0.85f : 0.38f));
         g.drawHorizontalLine(y + rowHeight - 1, 0.0f, static_cast<float>(keyWidth));
 
-        if (isC || isSelectedRow)
+        if (isC || isSelectedRow || isLiveHeld)
         {
             const int oct = (note / 12) - 1;
             juce::String lbl = juce::String(kNoteNames[note % 12]);

@@ -387,6 +387,30 @@ public:
         owner.repaint();
     }
 
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (!owner.hasSelection)
+        {
+            juce::Component::mouseWheelMove(e, wheel);
+            return;
+        }
+        auto* lane = owner.engine.getLane(owner.selectedLane);
+        if (lane == nullptr || (lane->type != LaneType::midi && lane->type != LaneType::vst))
+        {
+            juce::Component::mouseWheelMove(e, wheel);
+            return;
+        }
+        if (std::abs(wheel.deltaY) < 0.001f)
+            return;
+        const int step = (wheel.deltaY > 0.0f) ? 2 : -2;
+        const int nextBase = juce::jlimit(0, 128 - numRows, baseNote + step);
+        if (nextBase != baseNote)
+        {
+            baseNote = nextBase;
+            repaint();
+        }
+    }
+
 private:
     static constexpr int numSteps = 16;
     static constexpr int numRows = 12;
@@ -404,16 +428,19 @@ private:
         const float stepW = static_cast<float>(body.getWidth()) / static_cast<float>(numSteps);
         const double loopLen = (slot != nullptr && slot->lengthBeats > 0.0) ? slot->lengthBeats : 16.0;
 
+        auto* activeLane = owner.engine.getLane(owner.selectedLane);
         for (int r = 0; r < numRows; ++r)
         {
             const int note = baseNote + (numRows - 1 - r);
             const int pitchClass = note % 12;
             const bool isBlack = (pitchClass == 1 || pitchClass == 3 || pitchClass == 6 || pitchClass == 8 || pitchClass == 10);
+            const bool isHeld = (activeLane != nullptr && note >= 0 && note < 128 && activeLane->liveKeysHeld[static_cast<size_t>(note)].load());
             const float y = static_cast<float>(body.getY()) + rowH * static_cast<float>(r);
 
-            g.setColour(isBlack ? owner.background.darker(0.15f) : owner.panelRaised);
+            g.setColour(isHeld ? owner.accent.brighter(0.25f)
+                               : (isBlack ? owner.background.darker(0.15f) : owner.panelRaised));
             g.fillRect(static_cast<float>(labelCol.getX()), y, static_cast<float>(labelCol.getWidth()), rowH);
-            g.setColour(owner.dimText);
+            g.setColour(isHeld ? owner.background : owner.dimText);
             g.setFont(juce::FontOptions(9.5f));
             g.drawText(formatMidiNoteName(note), labelCol.getX(), static_cast<int>(y), labelCol.getWidth() - 4,
                        static_cast<int>(rowH) + 1, juce::Justification::centredRight, false);
@@ -790,6 +817,8 @@ void SequencesView::timerCallback()
     }
     if (isVisible())
     {
+        if (editorPanel != nullptr && editorPanel->isVisible())
+            editorPanel->repaint();
         repaint();
         if (editorPanel != nullptr)
         {
@@ -1567,9 +1596,11 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             menu.addItem(21, "Reverse", true, slot->reverse);
         }
         menu.addItem(30, "Duplicate Right", slotIdx + 1 < nScenes);
+        menu.addItem(50, "Copy Sequence");
         menu.addSeparator();
         menu.addItem(40, "Clear Slot (Del)");
     }
+    menu.addItem(51, "Paste Sequence / Clip", engine.hasClipClipboard());
 
     menu.showMenuAsync(juce::PopupMenu::Options(), [this, laneIdx, slotIdx](int r)
     {
@@ -1640,6 +1671,15 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         {
             engine.pushUndoSnapshot();
             engine.clearSequenceSlot(laneIdx, slotIdx);
+        }
+        else if (r == 50)
+        {
+            engine.copySequenceToClipboard(laneIdx, slotIdx);
+        }
+        else if (r == 51)
+        {
+            engine.pushUndoSnapshot();
+            engine.pasteClipboardToSequence(laneIdx, slotIdx);
         }
         if (editorPanel != nullptr)
             editorPanel->refreshFromSelection();

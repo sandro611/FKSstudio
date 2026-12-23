@@ -716,28 +716,46 @@ void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
         return;
     }
 
-    if (lane->processor == nullptr)
-        return;
-
     juce::PopupMenu menu;
-    int addedCount = 0;
-    for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
+    if (engine.hasClipClipboard())
     {
-        if (!patternHasContent(*lane->processor, pattern))
-            continue;
-        menu.addItem(100 + pattern, "Place Clip " + patternText(pattern));
-        ++addedCount;
+        menu.addItem(51, "Paste Sequence / Clip");
+        if (lane->processor != nullptr)
+            menu.addSeparator();
     }
 
-    if (addedCount == 0)
-        menu.addItem(1, "No clips with pattern info", false);
+    int addedCount = 0;
+    if (lane->processor != nullptr)
+    {
+        for (int pattern = 0; pattern < FrankensteinAudioProcessor::patternCount; ++pattern)
+        {
+            if (!patternHasContent(*lane->processor, pattern))
+                continue;
+            menu.addItem(100 + pattern, "Place Clip " + patternText(pattern));
+            ++addedCount;
+        }
+        if (addedCount == 0 && !engine.hasClipClipboard())
+            menu.addItem(1, "No clips with pattern info", false);
+    }
+    else if (!engine.hasClipClipboard())
+    {
+        return;
+    }
 
     juce::Component::SafePointer<TimelineCanvas> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options(), [safe, laneIndex, startBeat](int result)
     {
-        if (safe == nullptr || result < 100)
+        if (safe == nullptr || result == 0)
             return;
-        safe->addClipAt(laneIndex, startBeat, result - 100);
+        if (result == 51)
+        {
+            safe->engine.pushUndoSnapshot();
+            safe->engine.pasteClipboardToArranger(laneIndex, startBeat);
+            safe->repaint();
+            return;
+        }
+        if (result >= 100)
+            safe->addClipAt(laneIndex, startBeat, result - 100);
     });
 }
 
@@ -768,6 +786,7 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
     menu.addItem(1, "Sync to Tempo", true, currentClip.syncToTempo);
     menu.addItem(2, "Split (at playhead / center)");
     menu.addItem(3, "Copy (to the right)");
+    menu.addItem(50, "Copy Clip");
     menu.addItem(4, "Reverse", true, currentClip.reverse);
     menu.addSubMenu("Gain", gainMenu);
     menu.addSubMenu("Stretch", stretchMenu);
@@ -780,6 +799,11 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
     {
         if (safe == nullptr || result == 0)
             return;
+        if (result == 50)
+        {
+            safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
+            return;
+        }
         if (result == 5)
         {
             safe->engine.consolidateAudioLane(laneIndex);
@@ -866,6 +890,7 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
     juce::PopupMenu menu;
     menu.addSubMenu("Play clip", patterns);
     menu.addItem(1, "Duplicate (to the right)");
+    menu.addItem(50, "Copy Clip");
     menu.addSeparator();
     menu.addItem(2, "Delete");
 
@@ -874,6 +899,11 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
     {
         if (safe == nullptr || result == 0)
             return;
+        if (result == 50)
+        {
+            safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
+            return;
+        }
 
         safe->modifyClips(laneIndex, [safe, laneIndex, clipId, result](ClipList& list)
         {

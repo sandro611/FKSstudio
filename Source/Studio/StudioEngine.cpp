@@ -33,6 +33,7 @@ Lane::Lane(LaneType laneType) : type(laneType)
 {
     clips = std::make_shared<const ClipList>();
     fxRack.setPlayHead(&playHead);
+    for (auto& k : liveKeysHeld) k.store(false, std::memory_order_relaxed);
     if (type == LaneType::tracker)
     {
         processor = std::make_unique<FrankensteinAudioProcessor>();
@@ -1321,6 +1322,8 @@ void StudioEngine::finalizeRecording(double stopBeat)
     bool anyRecorded = false;
     bool pushedUndo = false;
     const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
+    const double recDelaySec = static_cast<double>(recordingDelayMs.load()) * 0.001;
+    const double recDelayBeats = recDelaySec * (getTempo() / 60.0);
 
     auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                              .getChildFile("FKStrackerStudio")
@@ -1381,7 +1384,7 @@ void StudioEngine::finalizeRecording(double stopBeat)
                         outStream.release();
                         writer->writeFromAudioSampleBuffer(captured, 0, captured.getNumSamples());
                         writer.reset();
-                        const int startBeatInt = juce::jmax(0, static_cast<int>(std::floor(startB)));
+                        const int startBeatInt = juce::jmax(0, static_cast<int>(std::floor(startB + recDelayBeats)));
                         if (loadAudioClip(i, startBeatInt, wavFile))
                             anyRecorded = true;
                     }
@@ -1406,7 +1409,7 @@ void StudioEngine::finalizeRecording(double stopBeat)
                     pushedUndo = true;
                 }
 
-                const int clipStartBeat = juce::jmax(0, static_cast<int>(std::floor(startB)));
+                const int clipStartBeat = juce::jmax(0, static_cast<int>(std::floor(startB + recDelayBeats)));
                 const double endB = juce::jmax(static_cast<double>(clipStartBeat + 1), stopBeat);
                 Clip newClip;
                 newClip.id = lane->nextClipId++;
@@ -1420,7 +1423,7 @@ void StudioEngine::finalizeRecording(double stopBeat)
                 for (const auto& ev : events)
                 {
                     const int noteNum = juce::jlimit(0, 127, ev.note);
-                    const double relBeat = juce::jmax(0.0, ev.beat - static_cast<double>(clipStartBeat));
+                    const double relBeat = juce::jmax(0.0, (ev.beat + recDelayBeats) - static_cast<double>(clipStartBeat));
                     if (ev.isNoteOn)
                     {
                         active[static_cast<size_t>(noteNum)].push_back({ relBeat, juce::jlimit(1, 127, ev.velocity) });
@@ -1644,6 +1647,8 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
 
     const auto bpm = getTempo();
     const auto beatsPerSample = bpm / 60.0 / sampleRate;
+    const double curFreeTime = freeLfoTimeSec.load() + (sampleRate > 0.0 ? static_cast<double>(count) / sampleRate : 0.0);
+    freeLfoTimeSec.store(curFreeTime);
 
     auto beat = position.load();
     const auto jump = pendingPosition.exchange(-1.0);
@@ -1809,12 +1814,14 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 float val = 0.0f;
                 if (recOnly && al.armed && al.lfoEnabled)
                 {
-                    const float mod = evaluateLfo(al.lfoShape, startBeat, al.lfoRateBeats, al.lfoPhase) * (al.lfoDepth * 0.5f);
+                    const double lfoPos = al.lfoHostSync ? startBeat : curFreeTime;
+                    const float lfoRate = al.lfoHostSync ? al.lfoRateBeats : al.lfoRateHz;
+                    const float mod = evaluateLfo(al.lfoShape, lfoPos, lfoRate, al.lfoPhase) * (al.lfoDepth * 0.5f);
                     val = juce::jlimit(0.0f, 1.0f, al.lfoCenter + mod);
                 }
                 else
                 {
-                    val = evaluateAutomationWithLfo(al, startBeat, 0.5f);
+                    val = evaluateAutomationWithLfo(al, startBeat, curFreeTime, 0.5f);
                 }
                 switch (al.target.kind)
                 {
@@ -1987,7 +1994,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
             if (!lane->midi.isEmpty())
-                lane->fxRack.process(part, lane->midi);
+                for (const auto meta : lane->midi)
+            {
+                const auto msg = meta.getMessage();
+                if (msg.isNoteOn() && msg.getVelocity() > 0)
+                    lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(true, std::memory_order_relaxed);
+                else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+                    lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(false, std::memory_order_relaxed);
+                else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+                    for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
+            }
+            lane->fxRack.process(part, lane->midi);
             else
                 lane->fxRack.process(part);
             if (audible)
@@ -2552,6 +2569,8 @@ bool StudioEngine::saveProject(const juce::File& file)
             ae->setAttribute("enabled", al.enabled);
             ae->setAttribute("armed", al.armed);
             ae->setAttribute("lfoOn", al.lfoEnabled);
+            ae->setAttribute("lfoSync", al.lfoHostSync);
+            ae->setAttribute("lfoHz", static_cast<double>(al.lfoRateHz));
             ae->setAttribute("lfoShape", al.lfoShape);
             ae->setAttribute("lfoRate", static_cast<double>(al.lfoRateBeats));
             ae->setAttribute("lfoDepth", static_cast<double>(al.lfoDepth));
@@ -2569,6 +2588,44 @@ bool StudioEngine::saveProject(const juce::File& file)
     if (ok)
         dirty.store(false);
     return ok;
+
+    if (isPlaying && metronomeEnabled.load() && sampleRate > 0.0 && numOut > 0)
+    {
+        const int div = metronomeDiv.load();
+        const double stepBeats = (div == 0) ? static_cast<double>(beatsPerBar)
+                               : (div == 2) ? 0.5
+                               : (div == 4) ? 0.25
+                               : 1.0;
+        const int clickLen = juce::jmax(1, static_cast<int>(sampleRate * 0.022));
+        for (int s = 0; s < count; ++s)
+        {
+            const double b = startBeat + beatsPerSample * static_cast<double>(s);
+            const auto step = static_cast<int64_t>(std::floor(b / stepBeats));
+            if (step != lastMetroStep)
+            {
+                lastMetroStep = step;
+                const double barPos = std::fmod(std::max(0.0, b), static_cast<double>(beatsPerBar));
+                const bool isDownbeat = (barPos < stepBeats * 0.5);
+                metroFreq = isDownbeat ? 1500.0f : 950.0f;
+                metroSamplesLeft = clickLen;
+                metroPhase = 0.0;
+            }
+            if (metroSamplesLeft > 0)
+            {
+                const float env = static_cast<float>(metroSamplesLeft) / static_cast<float>(clickLen);
+                const float click = static_cast<float>(std::sin(metroPhase * juce::MathConstants<double>::twoPi)) * env * env * 0.25f;
+                metroPhase += static_cast<double>(metroFreq) / sampleRate;
+                --metroSamplesLeft;
+                for (int ch = 0; ch < numOut; ++ch)
+                    out[ch][offset + s] += click;
+            }
+        }
+    }
+    else if (!isPlaying)
+    {
+        lastMetroStep = -1;
+        metroSamplesLeft = 0;
+    }
 }
 
 void StudioEngine::newProject()
@@ -2802,6 +2859,8 @@ bool StudioEngine::loadProject(const juce::File& file)
                 al.enabled = ae->getBoolAttribute("enabled", true);
                 al.armed = ae->getBoolAttribute("armed", false);
                 al.lfoEnabled = ae->getBoolAttribute("lfoOn", false);
+                al.lfoHostSync = ae->getBoolAttribute("lfoSync", true);
+                al.lfoRateHz = juce::jlimit(0.05f, 20.0f, static_cast<float>(ae->getDoubleAttribute("lfoHz", 1.0)));
                 al.lfoShape = juce::jlimit(0, 4, ae->getIntAttribute("lfoShape", 0));
                 al.lfoRateBeats = juce::jlimit(0.0625f, 16.0f, static_cast<float>(ae->getDoubleAttribute("lfoRate", 1.0)));
                 al.lfoDepth = juce::jlimit(0.0f, 1.0f, static_cast<float>(ae->getDoubleAttribute("lfoDepth", 0.25)));
@@ -3276,7 +3335,7 @@ void StudioEngine::setAutomationLaneArmed(int autoId, bool armed)
         onAutomationChanged();
 }
 
-void StudioEngine::setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase)
+void StudioEngine::setAutomationLaneLfo(int autoId, bool enabled, int shape, float rateBeats, float depth, float phase, bool hostSync, float rateHz)
 {
     {
         const juce::SpinLock::ScopedLockType scoped(automationLock);
@@ -3290,6 +3349,8 @@ void StudioEngine::setAutomationLaneLfo(int autoId, bool enabled, int shape, flo
                 if (enabled && !al.lfoEnabled)
                     al.lfoCenter = juce::jlimit(0.0f, 1.0f, readAutomationTargetValue(al.target));
                 al.lfoEnabled = enabled;
+                al.lfoHostSync = hostSync;
+                al.lfoRateHz = juce::jlimit(0.05f, 20.0f, rateHz);
                 al.lfoShape = juce::jlimit(0, 4, shape);
                 al.lfoRateBeats = juce::jlimit(0.0625f, 16.0f, rateBeats);
                 al.lfoDepth = juce::jlimit(0.0f, 1.0f, depth);
@@ -3436,10 +3497,17 @@ float StudioEngine::evaluateLfo(int shape, double beat, float rateBeats, float p
 
 float StudioEngine::evaluateAutomationWithLfo(const AutomationLane& lane, double beat, float fallback)
 {
+    return evaluateAutomationWithLfo(lane, beat, beat, fallback);
+}
+
+float StudioEngine::evaluateAutomationWithLfo(const AutomationLane& lane, double beat, double freeTimeSec, float fallback)
+{
     const float base = evaluateAutomation(lane.points, beat, fallback);
     if (!lane.lfoEnabled || lane.lfoDepth <= 0.0f)
         return base;
-    const float mod = evaluateLfo(lane.lfoShape, beat, lane.lfoRateBeats, lane.lfoPhase) * (lane.lfoDepth * 0.5f);
+    const double lfoPos = lane.lfoHostSync ? beat : freeTimeSec;
+    const float lfoRate = lane.lfoHostSync ? lane.lfoRateBeats : lane.lfoRateHz;
+    const float mod = evaluateLfo(lane.lfoShape, lfoPos, lfoRate, lane.lfoPhase) * (lane.lfoDepth * 0.5f);
     return juce::jlimit(0.0f, 1.0f, base + mod);
 }
 
@@ -3592,4 +3660,115 @@ void StudioEngine::setPluginsAlwaysOnTop(bool onTop)
         if (lane != nullptr)
             lane->fxRack.setEditorsAlwaysOnTop(onTop);
 }
+
+bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr) return false;
+    const auto slot = lane->getSequenceSlot(slotIndex);
+    if (slot == nullptr || !slot->hasContent) return false;
+
+    const juce::SpinLock::ScopedLockType scoped(clipboardLock);
+    clipClipboard = {};
+    clipClipboard.type = lane->type;
+    clipClipboard.name = slot->name;
+    clipClipboard.pattern = slot->pattern;
+    clipClipboard.lengthBeats = slot->lengthBeats > 0.0 ? slot->lengthBeats : 4.0;
+    clipClipboard.midiNotes = slot->midiNotes;
+    clipClipboard.audioData = slot->audioData;
+    clipClipboard.syncToTempo = slot->syncToTempo;
+    clipClipboard.reverse = slot->reverse;
+    clipClipboard.gain = slot->gain;
+    clipClipboardValid.store(true);
+    return true;
+}
+
+bool StudioEngine::pasteClipboardToSequence(int laneIndex, int slotIndex)
+{
+    if (!clipClipboardValid.load()) return false;
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= maxSequenceSlots) return false;
+
+    ClipClipboardData data;
+    {
+        const juce::SpinLock::ScopedLockType scoped(clipboardLock);
+        data = clipClipboard;
+    }
+
+    pushUndoSnapshot();
+    SequenceSlot s;
+    s.hasContent = true;
+    s.name = data.name;
+    s.pattern = data.pattern;
+    s.lengthBeats = data.lengthBeats > 0.0 ? data.lengthBeats : 4.0;
+    s.midiNotes = data.midiNotes;
+    s.audioData = data.audioData;
+    s.syncToTempo = data.syncToTempo;
+    s.reverse = data.reverse;
+    s.gain = data.gain;
+    setSequenceSlot(laneIndex, slotIndex, std::move(s));
+    return true;
+}
+
+bool StudioEngine::copyArrangerClipToClipboard(int laneIndex, int clipId)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr) return false;
+    const auto clips = lane->getClips();
+    if (clips == nullptr) return false;
+    for (const auto& c : *clips)
+    {
+        if (c.id == clipId)
+        {
+            const juce::SpinLock::ScopedLockType scoped(clipboardLock);
+            clipClipboard = {};
+            clipClipboard.type = lane->type;
+            clipClipboard.name = c.name;
+            clipClipboard.pattern = c.pattern;
+            clipClipboard.lengthBeats = c.lengthBeats > 0 ? static_cast<double>(c.lengthBeats) : 4.0;
+            clipClipboard.midiNotes = c.midiNotes;
+            clipClipboard.audioData = c.audioData;
+            clipClipboard.syncToTempo = c.syncToTempo;
+            clipClipboard.reverse = c.reverse;
+            clipClipboard.gain = c.gain;
+            clipClipboardValid.store(true);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool StudioEngine::pasteClipboardToArranger(int laneIndex, double startBeat)
+{
+    if (!clipClipboardValid.load()) return false;
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr) return false;
+
+    ClipClipboardData data;
+    {
+        const juce::SpinLock::ScopedLockType scoped(clipboardLock);
+        data = clipClipboard;
+    }
+
+    pushUndoSnapshot();
+    auto copy = lane->getClips() != nullptr ? *lane->getClips() : std::vector<Clip>();
+    Clip c;
+    c.id = lane->nextClipId++;
+    c.startBeat = juce::jmax(0, static_cast<int>(std::round(startBeat)));
+    c.lengthBeats = juce::jmax(1, static_cast<int>(std::round(data.lengthBeats)));
+    c.name = data.name;
+    c.pattern = data.pattern;
+    c.midiNotes = data.midiNotes;
+    c.audioData = data.audioData;
+    c.syncToTempo = data.syncToTempo;
+    c.reverse = data.reverse;
+    c.gain = data.gain;
+    copy.push_back(std::move(c));
+    lane->setClips(std::move(copy));
+    dirty.store(true);
+    if (onLanesChanged)
+        onLanesChanged();
+    return true;
+}
+
 }
