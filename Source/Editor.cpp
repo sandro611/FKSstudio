@@ -1047,7 +1047,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     };
 
     setupLabel(patternLabel, "PATTERN");
-    setupLabel(clipLabel, "CLIP LAUNCHER");
+    setupLabel(clipLabel, "CELL PAD");
 
     auto styleMemoBtn = [](juce::TextButton& b, const juce::String& tip)
     {
@@ -1058,16 +1058,16 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         b.setColour(juce::TextButton::textColourOffId, dimText);
         b.setColour(juce::TextButton::textColourOnId, accent);
     };
-    styleMemoBtn(muteMemoButton, "MuteMemo: memorize separate track mutes for each clip");
+    styleMemoBtn(muteMemoButton, "MuteMemo: memorize separate track mutes for each cell");
     muteMemoButton.setToggleState(processor.isMuteMemoEnabled(), juce::dontSendNotification);
     muteMemoButton.onClick = [this] { processor.setMuteMemoEnabled(muteMemoButton.getToggleState()); };
     addAndMakeVisible(muteMemoButton);
 
-    styleMemoBtn(sampleMemoButton, "SamplMemo: memorize separate sample settings (pitch, trim, tune, reverse, etc.) for each clip");
+    styleMemoBtn(sampleMemoButton, "SamplMemo: memorize separate sample settings (pitch, trim, tune, reverse, etc.) for each cell");
     sampleMemoButton.setToggleState(processor.isSampleMemoEnabled(), juce::dontSendNotification);
     sampleMemoButton.onClick = [this] { processor.setSampleMemoEnabled(sampleMemoButton.getToggleState()); };
     addAndMakeVisible(sampleMemoButton);
-    setupLabel(clipModeLabel, "CLIP CHANGE");
+    setupLabel(clipModeLabel, "CELL CHANGE");
     setupLabel(lengthLabel, "LINES");
     setupLabel(effectLabel, "COMMAND");
     setupLabel(commandValueXLabel, "VALUE X");
@@ -1137,8 +1137,8 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     styleCombo(patternBox);
     styleCombo(clipModeBox);
     clipModeBox.addItem("Free: any time", 1);
-    clipModeBox.addItem("Quantized: at clip end", 2);
-    clipModeBox.setTooltip("Free: a clip change happens at once. Quantized: it waits until the clip that is playing has finished");
+    clipModeBox.addItem("Quantized: at cell end", 2);
+    clipModeBox.setTooltip("Free: a cell change happens at once. Quantized: it waits until the cell that is playing has finished");
     addAndMakeVisible(clipModeBox);
     styleCombo(lengthBox);
     addAndMakeVisible(patternBox);
@@ -1153,11 +1153,11 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     addAndMakeVisible(stretchAlgoBox);
     addAndMakeVisible(stretchAlgoLabel);
 
-    setupLabel(clipTypeLabel, "CLIP TYPE");
+    setupLabel(clipTypeLabel, "CELL TYPE");
     clipTypeBox.addItem("Sample", 1);
     clipTypeBox.addItem("MIDI", 2);
     styleCombo(clipTypeBox);
-    clipTypeBox.setTooltip("Clip type (Sample / MIDI)");
+    clipTypeBox.setTooltip("Cell type (Sample / MIDI)");
     clipTypeBox.setSelectedId(1, juce::dontSendNotification);
     addAndMakeVisible(clipTypeLabel);
     addAndMakeVisible(clipTypeBox);
@@ -1240,7 +1240,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     {
         auto& clip = clipButtons[static_cast<size_t>(pattern)];
         clip.setButtonText(juce::String(pattern + 1).paddedLeft('0', 2));
-        clip.setTooltip("Launch Clip " + juce::String(pattern + 1) + " / Pattern " + juce::String(pattern + 1));
+        clip.setTooltip("Launch Cell " + juce::String(pattern + 1) + " / Pattern " + juce::String(pattern + 1));
         clip.setClickingTogglesState(true);
         clip.setColour(juce::TextButton::buttonColourId, panelRaised);
         clip.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.55f));
@@ -2383,9 +2383,9 @@ void FrankensteinAudioProcessorEditor::refreshClipIterations()
             sq.setColour(juce::TextButton::buttonOnColourId, custom ? accent : panelRaised.brighter(0.25f));
             sq.setColour(juce::TextButton::textColourOffId, custom ? textColour : dimText);
             sq.setColour(juce::TextButton::textColourOnId, custom ? juce::Colours::black : textColour);
-            sq.setTooltip("Clip " + juce::String(clip + 1).paddedLeft('0', 2)
+            sq.setTooltip("Cell " + juce::String(clip + 1).paddedLeft('0', 2)
                           + " iteration " + juce::String(iter + 1)
-                          + (custom ? " (custom version - detached from main)" : " (follows main clip until edited)")
+                          + (custom ? " (custom version - detached from main)" : " (follows main cell until edited)")
                           + " | Right-click to reset");
         }
     }
@@ -2418,9 +2418,9 @@ void FrankensteinAudioProcessorEditor::showClipIterationMenu(int clip, int iter)
 
     juce::PopupMenu menu;
     menu.addItem(1, "Edit iteration " + juce::String(iter + 1));
-    menu.addItem(2, "Edit main clip (" + juce::String(clip + 1).paddedLeft('0', 2) + ")");
+    menu.addItem(2, "Edit main cell (" + juce::String(clip + 1).paddedLeft('0', 2) + ")");
     menu.addSeparator();
-    menu.addItem(3, "Reset to follow main clip", custom);
+    menu.addItem(3, "Reset to follow main cell", custom);
 
     juce::Component::SafePointer<FrankensteinAudioProcessorEditor> safe(this);
     auto& target = clipIterButtons[static_cast<size_t>(clip)][static_cast<size_t>(iter)];

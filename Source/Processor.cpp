@@ -160,8 +160,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
 
     layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "pattern", 1 }, "Pattern", makePatternNames(), 0));
     layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "length", 1 }, "Pattern length", makeLengthNames(), 2));
-    layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "clipMode", 1 }, "Clip change",
-                                                            StringArray { "Free: any time", "Quantized: at clip end" }, 0));
+    layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "clipMode", 1 }, "Cell change",
+                                                            StringArray { "Free: any time", "Quantized: at cell end" }, 0));
     layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { "tempo", 1 }, "Tempo", NormalisableRange<float>(40.0f, 240.0f, 0.1f), 120.0f));
     layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { "master", 1 }, "Master", NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.8f));
     layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { "run", 1 }, "Run", false));
