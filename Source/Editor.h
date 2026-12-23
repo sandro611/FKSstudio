@@ -400,7 +400,7 @@ private:
     WheelSlider gainSlider;
     SymbolButton normalizeButton { "NORMALIZE", SymbolButton::Symbol::normalize };
     SymbolButton reverseSampleButton { "REVERSE", SymbolButton::Symbol::reverse };
-    juce::TextButton clearTrimButton { "CLEAR TRIM" };
+    SymbolButton clearTrimButton { "CLEAR TRIM", SymbolButton::Symbol::clearTrim };
     juce::ToggleButton loopButton { "LOOP SLICE" };
     WheelSlider tuneSemiSlider;
     WheelSlider tuneCentsSlider;
@@ -408,18 +408,18 @@ private:
     WheelSlider velocitySlider;
     WheelSlider tempoSlider;
     WheelSlider masterSlider;
-    juce::TextButton loadSampleButton { "LOAD SAMPLE" };
-    juce::TextButton clearSampleButton { "CLEAR SAMPLE" };
+    SymbolButton loadSampleButton { "LOAD SAMPLE", SymbolButton::Symbol::openFile };
+    SymbolButton clearSampleButton { "CLEAR SAMPLE", SymbolButton::Symbol::trash };
     juce::TextButton libraryFolderButton { "LIB FOLDER" };
     juce::TextButton libraryRefreshButton { "SCAN" };
     juce::TextButton saveChopsButton { "SAVE CHOPS" };
     SymbolButton patternFolderButton { "PATTERN FOLDER", SymbolButton::Symbol::folder };
     SymbolButton savePatternButton { "SAVE PATTERN", SymbolButton::Symbol::saveFile };
     SymbolButton loadPatternButton { "LOAD PATTERN", SymbolButton::Symbol::openFile };
-    juce::TextButton chopButton { "EVEN SLICES" };
-    juce::TextButton clearButton { "CLEAR PATTERN" };
-    juce::TextButton writeCommandButton { "WRITE COMMAND" };
-    juce::TextButton updateCommandButton { "UPDATE COMMAND" };
+    SymbolButton chopButton { "EVEN SLICES", SymbolButton::Symbol::slice };
+    SymbolButton clearButton { "CLEAR PATTERN", SymbolButton::Symbol::clear };
+    SymbolButton writeCommandButton { "WRITE COMMAND", SymbolButton::Symbol::writeCmd };
+    SymbolButton updateCommandButton { "UPDATE COMMAND", SymbolButton::Symbol::updateCmd };
 
     juce::Label copyLabel;
     juce::Label clipModeLabel;
@@ -475,7 +475,7 @@ private:
     juce::Label midiTargetLabel;
     juce::ComboBox midiTargetBox;
     std::vector<int> midiTargetLaneIds;
-    juce::TextButton midiTargetRefreshBtn { "R" };
+    SymbolButton midiTargetRefreshBtn { "REFRESH", SymbolButton::Symbol::refresh };
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;

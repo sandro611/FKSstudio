@@ -302,6 +302,12 @@ public:
         normalize,
         reverse,
         folder,
+        trash,
+        slice,
+        writeCmd,
+        updateCmd,
+        clearTrim,
+        refresh,
         themeMode
     };
 
@@ -389,6 +395,70 @@ public:
                 p.lineTo(cx - 6.5f, cy + 5.0f);
                 p.closeSubPath();
                 g.strokePath(p, juce::PathStrokeType(1.3f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                break;
+            }
+            case Symbol::trash:
+            {
+                g.drawLine(cx - 5.5f, cy - 3.8f, cx + 5.5f, cy - 3.8f, 1.3f);
+                g.drawLine(cx - 2.2f, cy - 5.6f, cx + 2.2f, cy - 5.6f, 1.3f);
+                juce::Path p;
+                p.startNewSubPath(cx - 4.2f, cy - 3.6f);
+                p.lineTo(cx - 3.4f, cy + 5.6f);
+                p.lineTo(cx + 3.4f, cy + 5.6f);
+                p.lineTo(cx + 4.2f, cy - 3.6f);
+                g.strokePath(p, juce::PathStrokeType(1.25f));
+                g.drawLine(cx - 1.4f, cy - 1.2f, cx - 1.2f, cy + 3.6f, 1.0f);
+                g.drawLine(cx + 1.4f, cy - 1.2f, cx + 1.2f, cy + 3.6f, 1.0f);
+                break;
+            }
+            case Symbol::slice:
+            {
+                g.drawRoundedRectangle(cx - 6.8f, cy - 4.2f, 13.6f, 8.4f, 1.0f, 1.15f);
+                g.drawLine(cx - 2.3f, cy - 6.0f, cx - 2.3f, cy + 6.0f, 1.2f);
+                g.drawLine(cx + 2.3f, cy - 6.0f, cx + 2.3f, cy + 6.0f, 1.2f);
+                break;
+            }
+            case Symbol::writeCmd:
+            {
+                g.drawLine(cx - 6.0f, cy - 3.5f, cx + 1.0f, cy - 3.5f, 1.3f);
+                g.drawLine(cx - 6.0f, cy, cx + 0.0f, cy, 1.3f);
+                g.drawLine(cx - 6.0f, cy + 3.5f, cx - 1.0f, cy + 3.5f, 1.3f);
+                g.drawLine(cx + 4.0f, cy - 2.5f, cx + 4.0f, cy + 4.5f, 1.5f);
+                g.drawLine(cx + 0.5f, cy + 1.0f, cx + 7.5f, cy + 1.0f, 1.5f);
+                break;
+            }
+            case Symbol::updateCmd:
+            {
+                g.drawLine(cx - 6.2f, cy + 4.8f, cx + 5.8f, cy + 4.8f, 1.2f);
+                juce::Path p;
+                p.startNewSubPath(cx - 3.8f, cy + 2.8f);
+                p.lineTo(cx - 2.8f, cy - 0.8f);
+                p.lineTo(cx + 3.4f, cy - 5.6f);
+                p.lineTo(cx + 5.6f, cy - 3.2f);
+                p.lineTo(cx - 0.6f, cy + 1.6f);
+                p.closeSubPath();
+                g.strokePath(p, juce::PathStrokeType(1.2f));
+                break;
+            }
+            case Symbol::clearTrim:
+            {
+                g.drawLine(cx - 6.2f, cy - 5.2f, cx - 6.2f, cy + 5.2f, 1.35f);
+                g.drawLine(cx + 6.2f, cy - 5.2f, cx + 6.2f, cy + 5.2f, 1.35f);
+                g.drawLine(cx - 4.0f, cy, cx + 4.0f, cy, 1.25f);
+                g.drawLine(cx - 2.0f, cy - 2.5f, cx - 4.4f, cy, 1.25f);
+                g.drawLine(cx - 2.0f, cy + 2.5f, cx - 4.4f, cy, 1.25f);
+                g.drawLine(cx + 2.0f, cy - 2.5f, cx + 4.4f, cy, 1.25f);
+                g.drawLine(cx + 2.0f, cy + 2.5f, cx + 4.4f, cy, 1.25f);
+                break;
+            }
+            case Symbol::refresh:
+            {
+                juce::Path arc;
+                arc.addCentredArc(cx, cy, 5.2f, 5.2f, 0.0f, 0.55f, juce::MathConstants<float>::twoPi - 0.35f, true);
+                g.strokePath(arc, juce::PathStrokeType(1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path head;
+                head.addTriangle(cx + 3.0f, cy - 6.6f, cx + 6.4f, cy - 2.4f, cx + 1.4f, cy - 2.0f);
+                g.fillPath(head);
                 break;
             }
             case Symbol::metronome:

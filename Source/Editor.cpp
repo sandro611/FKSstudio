@@ -1257,9 +1257,8 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     midiTargetBox.addItem("Off", 1);
     midiTargetBox.setSelectedId(1, juce::dontSendNotification);
     addAndMakeVisible(midiTargetBox);
-    midiTargetRefreshBtn.setTooltip("Rescan arranger lanes & VSTs");
-    midiTargetRefreshBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-    midiTargetRefreshBtn.setColour(juce::TextButton::textColourOffId, textColour);
+    midiTargetRefreshBtn.setTooltip("Rescan MIDI targets");
+    midiTargetRefreshBtn.setColours(panelRaised, accent.darker(0.4f), textColour, accent);
     midiTargetRefreshBtn.onClick = [this] { refreshMidiTargetList(true); };
     addAndMakeVisible(midiTargetRefreshBtn);
 
@@ -1440,22 +1439,22 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     styleSlider(tuneCentsSlider);
     addAndMakeVisible(tuneCentsSlider);
 
-    for (auto* button : { &clearTrimButton })
-    { button->setColour(juce::TextButton::buttonColourId, panelRaised); button->setColour(juce::TextButton::textColourOffId, textColour); addAndMakeVisible(*button); }
-    normalizeButton.setTooltip("Scale the sample so its loudest peak sits at full scale");
-    reverseSampleButton.setTooltip("Flip the whole sample end to end");
-    clearTrimButton.setTooltip("Reset trim and fades back to the whole file");
+    clearTrimButton.setColours(panelRaised, accent.darker(0.4f), textColour, accent);
+    addAndMakeVisible(clearTrimButton);
+    normalizeButton.setTooltip("Normalize sample");
+    reverseSampleButton.setTooltip("Reverse sample");
+    clearTrimButton.setTooltip("Reset trim & fades");
 
     loopButton.setColour(juce::ToggleButton::textColourId, textColour);
     loopButton.setColour(juce::ToggleButton::tickColourId, accent);
     loopButton.setTooltip("When off, a slice plays once and stops instead of sustaining");
     addAndMakeVisible(loopButton);
 
-    for (auto* button : { &loadSampleButton, &clearSampleButton, &chopButton, &clearButton, &writeCommandButton, &updateCommandButton, &libraryFolderButton, &libraryRefreshButton, &saveChopsButton })
+    for (auto* button : { &libraryFolderButton, &libraryRefreshButton, &saveChopsButton })
     { button->setColour(juce::TextButton::buttonColourId, panelRaised); button->setColour(juce::TextButton::textColourOffId, textColour); addAndMakeVisible(*button); }
-    chopButton.setTooltip("Redistribute the slice markers evenly across the trimmed region");
-    updateCommandButton.setTooltip("Overwrite the highlighted line with the chosen command and its values");
-    writeCommandButton.setTooltip("Add the chosen command to the highlighted line, or clear it if it is already there");
+    chopButton.setTooltip("Even slices");
+    updateCommandButton.setTooltip("Update command");
+    writeCommandButton.setTooltip("Write command");
     libraryFolderButton.setTooltip("Choose the folder the sample library reads from");
     libraryRefreshButton.setTooltip("Rescan the library folder");
     saveChopsButton.setTooltip("Write the sample and one file per slice into the library folder");
@@ -1484,7 +1483,10 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     for (auto* sb : std::initializer_list<SymbolButton*> {
              &copyPatternButton, &normalizeButton, &reverseSampleButton,
-             &patternFolderButton, &savePatternButton, &loadPatternButton })
+             &patternFolderButton, &savePatternButton, &loadPatternButton,
+             &loadSampleButton, &clearSampleButton, &chopButton,
+             &clearButton, &writeCommandButton, &updateCommandButton,
+             &clearTrimButton, &midiTargetRefreshBtn })
     {
         sb->setColours(panelRaised, accent.darker(0.4f), textColour, accent);
         addAndMakeVisible(*sb);
@@ -1852,7 +1854,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     loadSampleButton.onClick = [this] { chooseSampleFile(); };
     addAndMakeVisible(clearSampleButton);
-    clearSampleButton.setTooltip("Remove the loaded sample from the selected track and reset its trim, slices and settings. The pattern is kept");
+    clearSampleButton.setTooltip("Clear sample");
     clearSampleButton.onClick = [this] { processor.clearSample(selectedTrackBox.getSelectedId() - 1); refreshEverythingFromProcessor(); grid.repaint(); waveform.repaint(); };
     libraryFolderButton.onClick = [this] { chooseLibraryFolder(); };
     libraryRefreshButton.onClick = [this] { refreshLibraryList(); };
@@ -2057,6 +2059,24 @@ void FrankensteinAudioProcessorEditor::remapColours()
     for (const auto& entry : baseColours)
         if (auto* component = entry.component.getComponent())
             component->setColour(entry.colourId, retint(entry.base, currentColourTheme));
+    const auto themeAccent = retint(accent, currentColourTheme);
+    for (auto* sb : std::initializer_list<SymbolButton*> {
+             &copyPatternButton, &normalizeButton, &reverseSampleButton,
+             &patternFolderButton, &savePatternButton, &loadPatternButton,
+             &loadSampleButton, &clearSampleButton, &chopButton,
+             &clearButton, &writeCommandButton, &updateCommandButton,
+             &clearTrimButton, &midiTargetRefreshBtn })
+    {
+        sb->setColours(panelRaised, themeAccent.darker(0.4f), textColour, themeAccent);
+    }
+    cellectionButton.setColour(juce::TextButton::buttonColourId, panelRaised);
+    cellectionButton.setColour(juce::TextButton::buttonOnColourId, themeAccent.darker(0.45f));
+    cellectionButton.setColour(juce::TextButton::textColourOffId, dimText);
+    cellectionButton.setColour(juce::TextButton::textColourOnId, themeAccent);
+    cellectionModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    cellectionModeBox.setColour(juce::ComboBox::textColourId, textColour);
+    cellectionModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    cellectionModeBox.setColour(juce::ComboBox::arrowColourId, themeAccent);
     themeBox.setSelectedId(currentColourTheme + 1, juce::dontSendNotification);
     grid.repaint(); waveform.repaint(); logoImage.repaint(); repaint();
 }
@@ -2777,16 +2797,16 @@ void FrankensteinAudioProcessorEditor::resized()
     noteInputBox.setBounds(754, 78, 104, 28);
     velocityLabel.setBounds(866, 64, 100, 12);
     velocitySlider.setBounds(866, 80, 92, 24);
-    clearButton.setBounds(getWidth() - 156, 78, 134, 28);
+    clearButton.setBounds(getWidth() - 62, 78, 36, 28);
     lineLcd.setBounds(getWidth() - 292, 67, 126, 56);
     trackLabel.setBounds(left, 122, 100, 12);
     selectedTrackBox.setBounds(left, 138, 96, 28);
-    loadSampleButton.setBounds(126, 138, 112, 28);
-    clearSampleButton.setBounds(244, 138, 112, 28);
+    loadSampleButton.setBounds(126, 138, 36, 28);
+    clearSampleButton.setBounds(168, 138, 36, 28);
     sampleNameLabel.setBounds(362, 138, 112, 28);
     sliceLabel.setBounds(482, 122, 100, 12);
     sliceBox.setBounds(482, 138, 92, 28);
-    chopButton.setBounds(582, 138, 124, 28);
+    chopButton.setBounds(582, 138, 36, 28);
     waveform.setBounds(716, 126, juce::jmax(140, getWidth() - 738), 42);
     const auto viewportX = 20;
     const auto viewportWidth = getWidth() - 40;
@@ -2834,8 +2854,8 @@ void FrankensteinAudioProcessorEditor::resized()
     commandValueYLabel.setBounds(left + 304, 290, 110, 14);
     commandValueY.setBounds(left + 304, 307, 130, 24);
     selectedCellLabel.setBounds(left + 448, 304, 200, 24);
-    writeCommandButton.setBounds(getWidth() - 216, 292, 172, 26);
-    updateCommandButton.setBounds(getWidth() - 216, 324, 172, 26);
+    writeCommandButton.setBounds(getWidth() - 110, 292, 36, 26);
+    updateCommandButton.setBounds(getWidth() - 68, 292, 36, 26);
     hotkeyLabel.setBounds(left, 386, juce::jmax(240, getWidth() - 66), 12);
     const auto extraX = left + 430;
     const auto extraWidth = juce::jmax(90, (getWidth() - extraX - 230) / 4 - 8);
@@ -2877,7 +2897,7 @@ void FrankensteinAudioProcessorEditor::resized()
     fadeInSlider.setBounds(426, 432, 190, 22);
     fadeOutLabel.setBounds(626, 418, 170, 13);
     fadeOutSlider.setBounds(626, 432, 190, 22);
-    clearTrimButton.setBounds(834, 432, 134, 24);
+    clearTrimButton.setBounds(834, 432, 36, 24);
     gainLabel.setBounds(26, 458, 130, 13);
     gainSlider.setBounds(26, 472, 180, 22);
     tuneLabel.setBounds(218, 458, 220, 13);
