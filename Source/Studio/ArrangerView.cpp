@@ -1846,6 +1846,8 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
 
 void ArrangerView::lanesChanged()
 {
+    pinnedAddButton.setColour(juce::TextButton::buttonColourId, panelRaised);
+    pinnedAddButton.setColour(juce::TextButton::textColourOffId, textColour);
     headers.rebuild();
     canvas.refreshSize();
     pinnedAddButton.setEnabled(engine.getNumLanes() < maxLanes);

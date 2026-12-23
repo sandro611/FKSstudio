@@ -1485,7 +1485,8 @@ private:
         if (trackerEditor != nullptr)
             trackerEditor->remapColours();
         mixer.refreshTheme();
-        arranger.repaint();
+        arranger.lanesChanged();
+        automationPanel.repaint();
         applyTopBarColours();
         if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
             top->setBackgroundColour(background);
@@ -1525,12 +1526,15 @@ private:
         audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-        for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox })
+        for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox, &timeSigBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
             box->setColour(juce::ComboBox::textColourId, textColour);
             box->setColour(juce::ComboBox::outlineColourId, lineColour);
             box->setColour(juce::ComboBox::arrowColourId, accent);
+            box->setColour(juce::PopupMenu::backgroundColourId, panel);
+            box->setColour(juce::PopupMenu::textColourId, textColour);
+            box->setColour(juce::PopupMenu::highlightedBackgroundColourId, panelRaised.interpolatedWith(accent, 0.30f));
         }
     }
 
