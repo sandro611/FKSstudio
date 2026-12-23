@@ -14,7 +14,7 @@ Notes run down the screen and tracks run across. Each pattern line can contain a
 * [Tracker effects](#tracker-effects)
 * [Track FX & Stereo Width](#track-fx--stereo-width)
 * [Track outputs and DAW routing](#track-outputs-and-daw-routing)
-* [Clip launcher, Iterations & Memos](#clip-launcher-iterations--memos)
+* [Cell Pad, Iterations & Memos](#cell-pad-iterations--memos)
 * [Per-track primary / secondary playback](#per-track-primary--secondary-playback)
 * [Editing patterns](#editing-patterns)
 * [Sample library, oscilloscope, themes & undo](#sample-library-oscilloscope-themes--undo)
@@ -35,7 +35,7 @@ Notes run down the screen and tracks run across. Each pattern line can contain a
 
 ## FKStracker
 
-FKStracker is the main tracker instrument. It provides **eight independent tracks**—each individually selectable as **Sample** or **MIDI** (per clip/sequence and per track)—with its own sample or MIDI routing, pattern data, playback settings, selectable time-stretching algorithm (7 modes for Sample tracks), and effects chain.
+FKStracker is the main tracker instrument. It provides **eight independent tracks**—each individually selectable as **Sample** or **MIDI** (per cell/sequence and per track)—with its own sample or MIDI routing, pattern data, playback settings, selectable time-stretching algorithm (7 modes for Sample tracks), and effects chain.
 
 ### Pattern structure
 
@@ -66,7 +66,7 @@ Time-stretch algorithm choices are stored per track in `SampleSettings`, persist
 
 ### Sample / MIDI Track Types & Per-Track Routing
 
-* Switch **CLIP TYPE** (all 8 tracks) or **TRK TYPE** (individual track) between **Sample** and **MIDI**.
+* Switch **CELL TYPE** (all 8 tracks) or **TRK TYPE** (individual track) between **Sample** and **MIDI**.
 * On **MIDI** tracks, the edit panel swaps automatically to MIDI-only controls (persisted under `<ClipTrackTypes>`):
   * **ADSR** (`ATTACK`, `DECAY`, `SUSTAIN`, `RELEASE`, `0–127`, sent as MIDI CCs `73 / 75 / 79 / 72`).
   * **VELOCITY** (`0%–200%` note-on velocity scale) and **OCTAVE** (`-4` to `+4` shift).
@@ -111,15 +111,15 @@ Each track has its own independent effects panel (`TRACK FX` in the top-right co
 
 All eight tracks can be routed through the main stereo output or individual multi-out channels in supported DAWs.
 
-## Clip launcher, Iterations & Memos
+## Cell Pad, Iterations & Memos
 
-* **Playback modes**: **Immediate** switches clips right away; **Quantized** queues the next clip until the current clip reaches its end (marked with `>` while waiting).
-* **Clip Iterations (4 squares under every clip)**:
-  * Each clip has **4 independent iteration versions** (`1`–`4`), placed directly underneath every clip in both the **Tracker clip launcher** and the **Arranger timeline**.
-  * By default, each iteration **follows the main clip pattern live**. Clicking an iteration square views/edits it; changing or clearing a cell forks a custom copy for that iteration.
-  * In the Arranger, tracker clips auto-cycle through iterations `1 -> 2 -> 3 -> 4 -> 1...` per pattern loop, persisted under `<ClipIterations autoCycle="...">`.
-* **MuteMemo (`M.MEMO`)**: Memorizes and recalls per-clip track mute states automatically when switching clips.
-* **SamplMemo (`S.MEMO`)**: Memorizes and recalls per-clip sample settings when switching clips.
+* **Playback modes**: **Immediate** switches cells right away; **Quantized** queues the next cell until the current cell reaches its end (marked with `>` while waiting).
+* **Cell Iterations (4 squares under every cell)**:
+  * Each cell has **4 independent iteration versions** (`1`–`4`), placed directly underneath every cell in both the **Tracker Cell Pad** and the **Arranger timeline**.
+  * By default, each iteration **follows the main cell pattern live**. Clicking an iteration square views/edits it; changing or clearing a cell forks a custom copy for that iteration.
+  * In the Arranger, tracker cells auto-cycle through iterations `1 -> 2 -> 3 -> 4 -> 1...` per pattern loop, persisted under `<ClipIterations autoCycle="...">`.
+* **MuteMemo (`M.MEMO`)**: Memorizes and recalls per-cell track mute states automatically when switching cells.
+* **SamplMemo (`S.MEMO`)**: Memorizes and recalls per-cell sample settings when switching cells.
 
 ## Per-track primary / secondary playback
 
@@ -147,8 +147,8 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 * **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 * **Arm-first recording (`REC` then `PLAY`)**:
   * Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
-  * **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio clip at the start beat.
-  * **MIDI / VST lanes** record incoming `noteOn`/`noteOff` events with exact beat positions and velocities (`1..127`) into a new MIDI clip on stop.
+  * **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio cell at the start beat.
+  * **MIDI / VST lanes** record incoming `noteOn`/`noteOff` events with exact beat positions and velocities (`1..127`) into a new MIDI cell on stop.
 * **Keyboard shortcuts**:
   * `Space` – Play / Stop
   * **Numpad `.`** (or `.` when no text field is focused) – Jump playhead straight to **`001:1`**
@@ -159,11 +159,11 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 
 ### Lane types & external I/O
 
-Click the pinned **+ ADD LANE** button (top-left of the ruler strip, always visible when scrolling) on the Arrange page to add up to **99 total lanes** (left double-click empty space on Tracker, MIDI, or VST lanes to create a clip; scroll vertically with the mouse wheel or scrollbar, `Alt + Wheel` horizontally, `Ctrl/Cmd + Wheel` to zoom):
+Click the pinned **+ ADD LANE** button (top-left of the ruler strip, always visible when scrolling) on the Arrange page to add up to **99 total lanes** (left double-click empty space on Tracker, MIDI, or VST lanes to create a cell; scroll vertically with the mouse wheel or scrollbar, `Alt + Wheel` horizontally, `Ctrl/Cmd + Wheel` to zoom):
 
-* **Tracker Lane** – A full 8-track, 16-clip FKStracker instance.
-* **Audio Lane** – Waveform audio clips on the timeline, with OS **drag-and-drop** audio file placement (`.wav`, `.aiff`, `.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `.wma`; bar snap, `Alt` for 1-beat snap), **audio interface input** selector, and **`MON`** live input monitoring toggle.
-* **MIDI Lane** – MIDI clips edited in the docked Piano Roll, with per-lane **external MIDI In / Out** device & channel selectors (`ALL` or `1-16`, echo-protected when input and output match) and **`MON`** live monitoring.
+* **Tracker Lane** – A full 8-track, 16-cell FKStracker instance.
+* **Audio Lane** – Waveform audio cells on the timeline, with OS **drag-and-drop** audio file placement (`.wav`, `.aiff`, `.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `.wma`; bar snap, `Alt` for 1-beat snap), **audio interface input** selector, and **`MON`** live input monitoring toggle.
+* **MIDI Lane** – MIDI cells edited in the docked Piano Roll, with per-lane **external MIDI In / Out** device & channel selectors (`ALL` or `1-16`, echo-protected when input and output match) and **`MON`** live monitoring.
 * **VST Lane** – Dedicated VST3 instrument lane with docked Piano Roll, mixer routing, a **`UI`** toggle button (on both the lane header and Piano Roll toolbar) to reopen closed plugin editor windows, per-lane **external MIDI In / Out** device & channel selectors, and **`MON`** live monitoring. Also receives routed MIDI directly from individual Tracker tracks.
 
 ### Live Sequences (`SEQ`)
@@ -186,7 +186,7 @@ Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizonta
 
 ### Piano Roll (MIDI & VST lanes)
 
-* Double-click any **MIDI** or **VST** clip on the timeline (or click **ROLL** on the lane header) to open the docked **Piano Roll**.
+* Double-click any **MIDI** or **VST** cell on the timeline (or click **ROLL** on the lane header) to open the docked **Piano Roll**.
 * **Multi-selection & editing**:
   * Drag on empty grid to draw a **rectangle marquee selection** (shift/ctrl-drag adds to selection).
   * **`Ctrl+A`** selects all notes; dragging a selected note moves all selected notes together.
@@ -195,11 +195,11 @@ Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizonta
 * **Velocity Lane**: Synced `58 px` bar lane below the grid — click or drag bars to edit note velocities (`1..127`), synced with the Velocity slider and **`Alt + Wheel`** (`+/-5` velocity).
 * **Always-visible playhead**: A 2 px playhead line and column highlight show position both while playing and when paused (synced across the grid and velocity lane in both Arranger and `SEQ`).
 * **Symbol buttons & tooltips**: Unified vector symbol buttons (`SPLIT`, `EXT`, `SHR`, `CUT`, `CLEAR`, `CLOSE` in the top bar; `DRAW`, `BRUSH`, `JOIN`, `MUTE`, `QUANT`, `RANDOM` in the side panel) with hover tooltips, expanded snap menu, per-note `BEND`/`MOD`, and a **Random Notes Generator** (root, scale, octave range, density).
-* MIDI and VST clips render miniature note previews on the Arranger timeline and persist inside project XML.
+* MIDI and VST cells render miniature note previews on the Arranger timeline and persist inside project XML.
 
 ### Audio lane editing
 
-Audio lanes display waveforms and status badges on clips, with a **LOAD** button, OS file drag-and-drop, and right-click clip actions: **Sync to Tempo**, **Split**, **Copy**, **Reverse**, **Gain** (`0.25x`–`2.0x`), **Stretch** (`0.50x`–`2.00x`), **Join / Consolidate Lane**, and **Delete**.
+Audio lanes display waveforms and status badges on cells, with a **LOAD** button, OS file drag-and-drop, and right-click cell actions: **Sync to Tempo**, **Split**, **Copy**, **Reverse**, **Gain** (`0.25x`–`2.0x`), **Stretch** (`0.50x`–`2.00x`), **Join / Consolidate Lane**, and **Delete**.
 
 ### Automation Lanes & Record-Only mode
 
