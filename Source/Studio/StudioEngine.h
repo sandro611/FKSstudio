@@ -498,7 +498,7 @@ private:
         int pattern = 0;
         double lengthBeats = 4.0;
         std::vector<MidiNote> midiNotes;
-        std::shared_ptr<AudioClipData> audioData;
+        std::shared_ptr<const juce::AudioBuffer<float>> audioData;
         bool syncToTempo = false;
         bool reverse = false;
         float gain = 1.0f;

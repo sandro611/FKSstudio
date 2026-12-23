@@ -289,6 +289,7 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
     }
 
     // Dark Tracker-styled note column strip on the left.
+    auto* liveLane = owner.engine.getLane(owner.targetLane);
     g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
     for (int note = lowestNote; note <= highestNote; ++note)
     {
@@ -296,8 +297,8 @@ void PianoRollView::Grid::paint(juce::Graphics& g)
         const bool black = isBlackKey(note);
         const bool isC = ((note % 12) + 12) % 12 == 0;
         const bool isSelectedRow = (note == selectedNotePitch);
-        const bool isLiveHeld = (owner.lane != nullptr && note >= 0 && note < 128
-                                 && owner.lane->liveKeysHeld[static_cast<size_t>(note)].load(std::memory_order_relaxed));
+        const bool isLiveHeld = (liveLane != nullptr && note >= 0 && note < 128
+                                 && liveLane->liveKeysHeld[static_cast<size_t>(note)].load(std::memory_order_relaxed));
 
         g.setColour(isLiveHeld ? owner.accentColour.brighter(0.25f)
                                : (isSelectedRow ? owner.accentColour.withAlpha(0.22f)

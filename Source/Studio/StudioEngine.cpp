@@ -1647,7 +1647,7 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
 
     const auto bpm = getTempo();
     const auto beatsPerSample = bpm / 60.0 / sampleRate;
-    const double curFreeTime = freeLfoTimeSec.load() + (sampleRate > 0.0 ? static_cast<double>(count) / sampleRate : 0.0);
+    const double curFreeTime = freeLfoTimeSec.load() + (sampleRate > 0.0 ? static_cast<double>(numSamples) / sampleRate : 0.0);
     freeLfoTimeSec.store(curFreeTime);
 
     auto beat = position.load();
@@ -1804,6 +1804,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
         }
         if (autoSnap != nullptr)
         {
+            const double curFreeTime = freeLfoTimeSec.load();
             const bool recOnly = autoRecordOnly.load();
             for (const auto& al : *autoSnap)
             {
@@ -1994,17 +1995,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
             if (!lane->midi.isEmpty())
-                for (const auto meta : lane->midi)
             {
-                const auto msg = meta.getMessage();
-                if (msg.isNoteOn() && msg.getVelocity() > 0)
-                    lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(true, std::memory_order_relaxed);
-                else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
-                    lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(false, std::memory_order_relaxed);
-                else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-                    for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
+                for (const auto meta : lane->midi)
+                {
+                    const auto msg = meta.getMessage();
+                    if (msg.isNoteOn() && msg.getVelocity() > 0)
+                        lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(true, std::memory_order_relaxed);
+                    else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+                        lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(false, std::memory_order_relaxed);
+                    else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+                        for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
+                }
+                lane->fxRack.process(part, lane->midi);
             }
-            lane->fxRack.process(part, lane->midi);
             else
                 lane->fxRack.process(part);
             if (audible)
@@ -2439,6 +2442,44 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             done += segment;
         }
     }
+
+    if (isPlaying && metronomeEnabled.load() && sampleRate > 0.0 && numOut > 0)
+    {
+        const int div = metronomeDiv.load();
+        const double stepBeats = (div == 0) ? static_cast<double>(beatsPerBar)
+                               : (div == 2) ? 0.5
+                               : (div == 4) ? 0.25
+                               : 1.0;
+        const int clickLen = juce::jmax(1, static_cast<int>(sampleRate * 0.022));
+        for (int s = 0; s < count; ++s)
+        {
+            const double b = startBeat + beatsPerSample * static_cast<double>(s);
+            const auto step = static_cast<int64_t>(std::floor(b / stepBeats));
+            if (step != lastMetroStep)
+            {
+                lastMetroStep = step;
+                const double barPos = std::fmod(std::max(0.0, b), static_cast<double>(beatsPerBar));
+                const bool isDownbeat = (barPos < stepBeats * 0.5);
+                metroFreq = isDownbeat ? 1500.0f : 950.0f;
+                metroSamplesLeft = clickLen;
+                metroPhase = 0.0;
+            }
+            if (metroSamplesLeft > 0)
+            {
+                const float env = static_cast<float>(metroSamplesLeft) / static_cast<float>(clickLen);
+                const float click = static_cast<float>(std::sin(metroPhase * juce::MathConstants<double>::twoPi)) * env * env * 0.25f;
+                metroPhase += static_cast<double>(metroFreq) / sampleRate;
+                --metroSamplesLeft;
+                for (int ch = 0; ch < numOut; ++ch)
+                    out[ch][offset + s] += click;
+            }
+        }
+    }
+    else if (!isPlaying)
+    {
+        lastMetroStep = -1;
+        metroSamplesLeft = 0;
+    }
 }
 
 //  ---- Project ----------------------------------------------------------------------------------
@@ -2588,44 +2629,6 @@ bool StudioEngine::saveProject(const juce::File& file)
     if (ok)
         dirty.store(false);
     return ok;
-
-    if (isPlaying && metronomeEnabled.load() && sampleRate > 0.0 && numOut > 0)
-    {
-        const int div = metronomeDiv.load();
-        const double stepBeats = (div == 0) ? static_cast<double>(beatsPerBar)
-                               : (div == 2) ? 0.5
-                               : (div == 4) ? 0.25
-                               : 1.0;
-        const int clickLen = juce::jmax(1, static_cast<int>(sampleRate * 0.022));
-        for (int s = 0; s < count; ++s)
-        {
-            const double b = startBeat + beatsPerSample * static_cast<double>(s);
-            const auto step = static_cast<int64_t>(std::floor(b / stepBeats));
-            if (step != lastMetroStep)
-            {
-                lastMetroStep = step;
-                const double barPos = std::fmod(std::max(0.0, b), static_cast<double>(beatsPerBar));
-                const bool isDownbeat = (barPos < stepBeats * 0.5);
-                metroFreq = isDownbeat ? 1500.0f : 950.0f;
-                metroSamplesLeft = clickLen;
-                metroPhase = 0.0;
-            }
-            if (metroSamplesLeft > 0)
-            {
-                const float env = static_cast<float>(metroSamplesLeft) / static_cast<float>(clickLen);
-                const float click = static_cast<float>(std::sin(metroPhase * juce::MathConstants<double>::twoPi)) * env * env * 0.25f;
-                metroPhase += static_cast<double>(metroFreq) / sampleRate;
-                --metroSamplesLeft;
-                for (int ch = 0; ch < numOut; ++ch)
-                    out[ch][offset + s] += click;
-            }
-        }
-    }
-    else if (!isPlaying)
-    {
-        lastMetroStep = -1;
-        metroSamplesLeft = 0;
-    }
 }
 
 void StudioEngine::newProject()
@@ -3723,7 +3726,7 @@ bool StudioEngine::copyArrangerClipToClipboard(int laneIndex, int clipId)
             const juce::SpinLock::ScopedLockType scoped(clipboardLock);
             clipClipboard = {};
             clipClipboard.type = lane->type;
-            clipClipboard.name = c.name;
+            clipClipboard.name = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : (lane->name + " CLIP");
             clipClipboard.pattern = c.pattern;
             clipClipboard.lengthBeats = c.lengthBeats > 0 ? static_cast<double>(c.lengthBeats) : 4.0;
             clipClipboard.midiNotes = c.midiNotes;
@@ -3756,7 +3759,6 @@ bool StudioEngine::pasteClipboardToArranger(int laneIndex, double startBeat)
     c.id = lane->nextClipId++;
     c.startBeat = juce::jmax(0, static_cast<int>(std::round(startBeat)));
     c.lengthBeats = juce::jmax(1, static_cast<int>(std::round(data.lengthBeats)));
-    c.name = data.name;
     c.pattern = data.pattern;
     c.midiNotes = data.midiNotes;
     c.audioData = data.audioData;
