@@ -592,8 +592,8 @@ bool StudioEngine::loadAudioClip(int laneIndex, int startBeat, const juce::File&
 
     Clip clip;
     clip.id = lane->nextClipId++;
-    clip.startBeat = juce::jlimit(0, timelineBeats - 1, startBeat);
-    clip.lengthBeats = juce::jlimit(1, timelineBeats - clip.startBeat, juce::roundToInt(std::ceil(beats)));
+    clip.startBeat = juce::jlimit(0, maxTimelineBeats - 1, startBeat);
+    clip.lengthBeats = juce::jlimit(1, maxTimelineBeats - clip.startBeat, juce::roundToInt(std::ceil(beats)));
     clip.audioFile = file;
     clip.audioSampleRate = reader->sampleRate;
     clip.audioData = buf;
@@ -614,7 +614,7 @@ bool StudioEngine::consolidateAudioLane(int laneIndex)
     if (clips == nullptr || clips->size() < 2)
         return false;
 
-    int minBeat = timelineBeats;
+    int minBeat = maxTimelineBeats;
     int maxBeat = 0;
     for (const auto& c : *clips)
     {
@@ -1222,7 +1222,7 @@ void StudioEngine::setLoopEnabled(bool enabled)
 
 void StudioEngine::setLoopRange(double startBeat, double endBeat)
 {
-    const double maxB = static_cast<double>(timelineBeats);
+    const double maxB = static_cast<double>(maxTimelineBeats);
     startBeat = juce::jlimit(0.0, maxB - 1.0, startBeat);
     endBeat = juce::jlimit(startBeat + 1.0, maxB, endBeat);
     loopStartBeat.store(startBeat);
@@ -1490,10 +1490,63 @@ void StudioEngine::finalizeRecording(double stopBeat)
 
 void StudioEngine::setPositionBeats(double beats)
 {
-    beats = juce::jlimit(0.0, static_cast<double>(timelineBeats), beats);
+    beats = juce::jlimit(0.0, static_cast<double>(maxTimelineBeats), beats);
     pendingPosition.store(beats);
     if (!playing.load())
         position.store(beats);
+}
+
+double StudioEngine::getArrangementEndBeat() const
+{
+    double maxBeat = 0.0;
+    const int n = getNumLanes();
+    for (int i = 0; i < n; ++i)
+    {
+        if (const auto* lane = getLane(i))
+        {
+            if (const auto clips = lane->getClips())
+            {
+                for (const auto& c : *clips)
+                    maxBeat = juce::jmax(maxBeat, static_cast<double>(c.endBeat()));
+            }
+        }
+    }
+    return maxBeat;
+}
+
+double StudioEngine::getEffectiveTimelineBeats() const
+{
+    double maxBeat = juce::jmax(getArrangementEndBeat(), getPositionBeats());
+    maxBeat = juce::jmax(maxBeat, getLoopEndBeat());
+    {
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        if (automationLanes != nullptr)
+        {
+            for (const auto& al : *automationLanes)
+            {
+                if (!al.points.empty())
+                    maxBeat = juce::jmax(maxBeat, al.points.back().beat);
+            }
+        }
+    }
+    const double padded = maxBeat + 128.0;
+    const double rounded = std::ceil(padded / 64.0) * 64.0;
+    return juce::jlimit(static_cast<double>(timelineBeats), static_cast<double>(maxTimelineBeats), rounded);
+}
+
+juce::String StudioEngine::formatTimeHMSM(double beats, double bpm)
+{
+    const double safeBpm = juce::jmax(1.0, bpm);
+    const double totalSeconds = juce::jmax(0.0, beats) * 60.0 / safeBpm;
+    const auto totalMs = static_cast<juce::int64>(std::llround(totalSeconds * 1000.0));
+    const auto hours = totalMs / 3600000;
+    const auto minutes = (totalMs / 60000) % 60;
+    const auto seconds = (totalMs / 1000) % 60;
+    const auto millis = totalMs % 1000;
+    return juce::String(hours).paddedLeft('0', 2) + ":"
+         + juce::String(minutes).paddedLeft('0', 2) + ":"
+         + juce::String(seconds).paddedLeft('0', 2) + "."
+         + juce::String(millis).paddedLeft('0', 3);
 }
 
 double StudioEngine::getTempo() const
@@ -2756,8 +2809,8 @@ bool StudioEngine::loadProject(const juce::File& file)
         {
             Clip clip;
             clip.id = lane->nextClipId++;
-            clip.startBeat = juce::jlimit(0, timelineBeats - 1, c->getIntAttribute("start"));
-            clip.lengthBeats = juce::jlimit(1, timelineBeats, c->getIntAttribute("length", 16));
+            clip.startBeat = juce::jlimit(0, maxTimelineBeats - 1, c->getIntAttribute("start"));
+            clip.lengthBeats = juce::jlimit(1, maxTimelineBeats, c->getIntAttribute("length", 16));
             clip.pattern = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, c->getIntAttribute("pattern"));
             for (int it = 0; it < Clip::iterationCount; ++it)
             {
@@ -2908,7 +2961,7 @@ bool StudioEngine::loadProject(const juce::File& file)
                 for (auto* pe : ae->getChildWithTagNameIterator("PT"))
                 {
                     AutomationPoint pt;
-                    pt.beat = juce::jlimit(0.0, static_cast<double>(timelineBeats), pe->getDoubleAttribute("b", 0.0));
+                    pt.beat = juce::jlimit(0.0, static_cast<double>(maxTimelineBeats), pe->getDoubleAttribute("b", 0.0));
                     pt.value = juce::jlimit(0.0f, 1.0f, static_cast<float>(pe->getDoubleAttribute("v", 0.0)));
                     al.points.push_back(pt);
                 }
@@ -3472,7 +3525,7 @@ void StudioEngine::recordAutomationTick()
     if (!playing.load() || !autoRecordOnly.load())
         return;
 
-    const double beat = juce::jlimit(0.0, static_cast<double>(timelineBeats), position.load());
+    const double beat = juce::jlimit(0.0, static_cast<double>(maxTimelineBeats), position.load());
     bool changed = false;
 
     const juce::SpinLock::ScopedLockType scoped(automationLock);

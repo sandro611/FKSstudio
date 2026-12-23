@@ -828,6 +828,10 @@ public:
         posLabel.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
         posLabel.setJustificationType(juce::Justification::centred);
 
+        timeLabel.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::bold)));
+        timeLabel.setJustificationType(juce::Justification::centred);
+        timeLabel.setTooltip("Playhead time / Arrangement duration");
+
         laneBox.onChange = [this]
         {
             const int idx = laneBox.getSelectedId() - 1;
@@ -903,7 +907,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &posLabel,
+                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &posLabel, &timeLabel,
                  &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
@@ -1044,6 +1048,8 @@ public:
         metronomeDivBox.setBounds(top.removeFromLeft(56));
         top.removeFromLeft(6);
         posLabel.setBounds(top.removeFromLeft(68));
+        top.removeFromLeft(4);
+        timeLabel.setBounds(top.removeFromLeft(196));
         top.removeFromLeft(6);
         tempoSlider.setBounds(top.removeFromLeft(152));
 
@@ -1177,6 +1183,11 @@ private:
         const int bar = static_cast<int>(totalBeats / studio::beatsPerBar) + 1;
         const int beat = static_cast<int>(std::floor(totalBeats)) % studio::beatsPerBar + 1;
         posLabel.setText(juce::String(bar).paddedLeft('0', 3) + ":" + juce::String(beat), juce::dontSendNotification);
+        const double bpmNow = engine.getTempo();
+        timeLabel.setText(studio::StudioEngine::formatTimeHMSM(totalBeats, bpmNow)
+                          + " / "
+                          + studio::StudioEngine::formatTimeHMSM(engine.getArrangementEndBeat(), bpmNow),
+                          juce::dontSendNotification);
 
         undoBtn.setEnabled(engine.canUndo());
         redoBtn.setEnabled(engine.canRedo());
@@ -1450,6 +1461,7 @@ private:
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         posLabel.setColour(juce::Label::textColourId, accent);
+        timeLabel.setColour(juce::Label::textColourId, textColour);
         scaleBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         scaleBox.setColour(juce::ComboBox::textColourId, textColour);
         scaleBox.setColour(juce::ComboBox::outlineColourId, lineColour);
@@ -1503,6 +1515,7 @@ private:
     SymbolButton metronomeBtn { "METRONOME", SymbolButton::Symbol::metronome, true };
     juce::ComboBox metronomeDivBox;
     juce::Label posLabel;
+    juce::Label timeLabel;
     juce::Slider tempoSlider;
     SymbolButton undoBtn     { "UNDO", SymbolButton::Symbol::undo };
     SymbolButton redoBtn     { "REDO", SymbolButton::Symbol::redo };

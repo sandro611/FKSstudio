@@ -112,7 +112,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
             {
                 Clip dup = c;
                 dup.id = lane->nextClipId++;
-                dup.startBeat = juce::jmin(timelineBeats - 1, c.endBeat());
+                dup.startBeat = juce::jmin(maxTimelineBeats - 1, c.endBeat());
                 list.push_back(dup);
                 lane->setClips(std::move(list));
                 if (onClipChanged)

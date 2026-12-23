@@ -27,7 +27,7 @@ class AutomationCurveCanvas final : public juce::Component
 public:
     explicit AutomationCurveCanvas(StudioEngine& e) : engine(e)
     {
-        setSize(static_cast<int>(timelineBeats * kPixelsPerBeat), 200);
+        setSize(static_cast<int>(engine.getEffectiveTimelineBeats() * kPixelsPerBeat), 200);
     }
 
     void setSelectedAutoId(int id)
@@ -64,7 +64,7 @@ public:
         // Bar / beat grid.
         const auto clip = g.getClipBounds();
         const int firstBeat = juce::jmax(0, static_cast<int>(std::floor(clip.getX() / kPixelsPerBeat)));
-        const int lastBeat = juce::jmin(timelineBeats, static_cast<int>(std::ceil(clip.getRight() / kPixelsPerBeat)) + 1);
+        const int lastBeat = juce::jmin(maxTimelineBeats, static_cast<int>(std::ceil(clip.getRight() / kPixelsPerBeat)) + 1);
         g.setFont(juce::Font(juce::FontOptions(10.0f)));
         for (int b = firstBeat; b <= lastBeat; ++b)
         {
@@ -295,7 +295,7 @@ private:
 
     static double beatAtX(float x)
     {
-        return juce::jlimit(0.0, static_cast<double>(timelineBeats), static_cast<double>(x) / kPixelsPerBeat);
+        return juce::jlimit(0.0, static_cast<double>(maxTimelineBeats), static_cast<double>(x) / kPixelsPerBeat);
     }
 
     std::vector<AutomationPoint> copyActivePoints() const
@@ -849,7 +849,7 @@ void AutomationPanel::resized()
     laneList.setBounds(body.removeFromLeft(listW));
     viewport.setBounds(body);
     if (canvas != nullptr)
-        canvas->setSize(juce::jmax(body.getWidth(), static_cast<int>(timelineBeats * kPixelsPerBeat)),
+        canvas->setSize(juce::jmax(body.getWidth(), static_cast<int>(engine.getEffectiveTimelineBeats() * kPixelsPerBeat)),
                         juce::jmax(100, body.getHeight() - viewport.getScrollBarThickness()));
 }
 } // namespace studio

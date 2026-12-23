@@ -39,6 +39,7 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     void refreshSize();                       // after lanes or the zoom changed
+    int currentTimelineBeats() const;
 
     //  A clip was double-clicked: open its lane in the tracker with that clip selected.
     std::function<void(int lane, int pattern, int iteration)> onOpenClip;

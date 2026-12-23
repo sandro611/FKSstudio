@@ -19,6 +19,7 @@ constexpr int maxLanes = 99;                // up to 99 lanes
 constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
+constexpr int maxTimelineBeats = 1048576; // effectively infinite timeline ceiling (262,144 bars)
 constexpr int defaultSequenceScenes = 8;
 constexpr int maxSequenceSlots = 99;
 
@@ -357,6 +358,9 @@ public:
     double getLoopEndBeat() const { return loopEndBeat.load(); }
     double getPositionBeats() const { return position.load(); }
     void setPositionBeats(double beats);
+    double getArrangementEndBeat() const;
+    double getEffectiveTimelineBeats() const;
+    static juce::String formatTimeHMSM(double beats, double bpm);
     double getTempo() const;                // the tempo in use (the external one while following a clock)
     void setTempo(double bpm);
 

@@ -27,6 +27,18 @@ bool patternHasContent(FrankensteinAudioProcessor& processor, int pattern)
 
 //  ---- Timeline ---------------------------------------------------------------------------------
 
+int TimelineCanvas::currentTimelineBeats() const
+{
+    double maxBeat = engine.getEffectiveTimelineBeats();
+    if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+    {
+        const double viewRightBeat = beatAtX(viewport->getViewArea().getRight());
+        if (viewRightBeat + 64.0 > maxBeat)
+            maxBeat = std::ceil((viewRightBeat + 128.0) / 64.0) * 64.0;
+    }
+    return juce::jlimit(timelineBeats, maxTimelineBeats, static_cast<int>(std::ceil(maxBeat)));
+}
+
 TimelineCanvas::TimelineCanvas(StudioEngine& engineToUse) : engine(engineToUse)
 {
     setWantsKeyboardFocus(true);
@@ -37,7 +49,11 @@ TimelineCanvas::TimelineCanvas(StudioEngine& engineToUse) : engine(engineToUse)
 void TimelineCanvas::refreshSize()
 {
     const auto lanes = juce::jmax(1, engine.getNumLanes());
-    setSize(juce::roundToInt(timelineBeats * pixelsPerBeat), rulerHeight + lanes * laneHeight + 48);
+    const int totalBeats = currentTimelineBeats();
+    const int targetW = juce::roundToInt(totalBeats * pixelsPerBeat);
+    const int targetH = rulerHeight + lanes * laneHeight + 48;
+    if (getWidth() != targetW || getHeight() != targetH)
+        setSize(targetW, targetH);
     repaint();
 }
 
@@ -52,11 +68,19 @@ void TimelineCanvas::timerCallback()
         return;
     }
 
+    // Auto-expand infinite timeline as user scrolls or playhead advances right.
+    const int desiredW = juce::roundToInt(currentTimelineBeats() * pixelsPerBeat);
+    if (desiredW > getWidth())
+        setSize(desiredW, getHeight());
+
     const auto x = xForBeat(engine.getPositionBeats());
     if (x != shownPlayheadX)
     {
+        // Repaint vertical playhead line plus ruler area wide enough for the hh:mm:ss.mmm badge.
         repaint(juce::jmax(0, shownPlayheadX - 2), 0, 5, getHeight());
+        repaint(juce::jmax(0, shownPlayheadX - 96), 0, 196, rulerHeight);
         repaint(juce::jmax(0, x - 2), 0, 5, getHeight());
+        repaint(juce::jmax(0, x - 96), 0, 196, rulerHeight);
         shownPlayheadX = x;
 
         if (engine.isPlaying())
@@ -78,7 +102,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
 
     const auto laneCount = engine.getNumLanes();
     const auto firstBeat = juce::jmax(0, static_cast<int>(std::floor(beatAtX(clip.getX()))));
-    const auto lastBeat = juce::jmin(timelineBeats, static_cast<int>(std::ceil(beatAtX(clip.getRight()))) + 1);
+    const auto lastBeat = juce::jmin(currentTimelineBeats(), static_cast<int>(std::ceil(beatAtX(clip.getRight()))) + 1);
 
     // Ruler.
     g.setColour(panel);
@@ -389,14 +413,29 @@ void TimelineCanvas::paint(juce::Graphics& g)
                    band.toNearestInt().reduced(8, 0), juce::Justification::centredLeft, true);
     }
 
-    // Playhead.
-    const auto playhead = xForBeat(engine.getPositionBeats());
+    // Playhead + real-time hh:mm:ss.mmm badge in ruler.
+    const double playBeat = engine.getPositionBeats();
+    const auto playhead = xForBeat(playBeat);
     g.setColour(accent);
     g.drawVerticalLine(playhead, 0.0f, static_cast<float>(getHeight()));
     juce::Path marker;
     marker.addTriangle(static_cast<float>(playhead - 6), 0.0f, static_cast<float>(playhead + 6), 0.0f,
                        static_cast<float>(playhead), 9.0f);
     g.fillPath(marker);
+
+    const auto timeText = StudioEngine::formatTimeHMSM(playBeat, engine.getTempo());
+    const int badgeW = 84;
+    const int badgeH = 15;
+    int badgeX = playhead + 6;
+    if (badgeX + badgeW > getWidth() - 2)
+        badgeX = juce::jmax(0, playhead - badgeW - 6);
+    const juce::Rectangle<float> badge(static_cast<float>(badgeX), static_cast<float>(rulerHeight - badgeH - 2),
+                                       static_cast<float>(badgeW), static_cast<float>(badgeH));
+    g.setColour(accent);
+    g.fillRoundedRectangle(badge, 3.0f);
+    g.setColour(background);
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    g.drawText(timeText, badge.toNearestInt(), juce::Justification::centred, false);
 }
 
 
@@ -621,10 +660,10 @@ void TimelineCanvas::addClipAt(int laneIndex, int startBeat, int pattern)
     if (lane->type == LaneType::tracker && lane->processor == nullptr)
         return;
 
-    startBeat = juce::jlimit(0, timelineBeats - 1, startBeat);
+    startBeat = juce::jlimit(0, maxTimelineBeats - 1, startBeat);
     auto list = *lane->getClips();
 
-    int maxLength = timelineBeats - startBeat;
+    int maxLength = maxTimelineBeats - startBeat;
     for (const auto& c : list)
     {
         if (startBeat >= c.startBeat && startBeat < c.endBeat())
@@ -844,7 +883,7 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
             {
                 auto copy = *it;
                 copy.startBeat = it->endBeat();
-                if (copy.endBeat() <= timelineBeats && !overlaps(list, copy, -1))
+                if (copy.endBeat() <= maxTimelineBeats && !overlaps(list, copy, -1))
                 {
                     if (auto* laneObj = safe->engine.getLane(laneIndex))
                         copy.id = laneObj->nextClipId++;
@@ -918,7 +957,7 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
             {
                 auto copy = *it;
                 copy.startBeat = it->endBeat();
-                if (copy.endBeat() <= timelineBeats && !overlaps(list, copy, -1))
+                if (copy.endBeat() <= maxTimelineBeats && !overlaps(list, copy, -1))
                 {
                     if (auto* laneObject = safe->engine.getLane(laneIndex))
                         copy.id = laneObject->nextClipId++;
@@ -1040,7 +1079,7 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
         if (event.mods.isPopupMenu())
         {
             const int snap = event.mods.isAltDown() ? 1 : beatsPerBar;
-            int startBeat = juce::jlimit(0, timelineBeats - 1,
+            int startBeat = juce::jlimit(0, maxTimelineBeats - 1,
                                          static_cast<int>(std::floor(beatAtX(event.x) / snap)) * snap);
             if (auto* lane = engine.getLane(hit.lane))
             {
@@ -1053,7 +1092,7 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
                     return false;
                 };
                 if (insideAny(startBeat))
-                    startBeat = juce::jlimit(0, timelineBeats - 1, static_cast<int>(std::floor(beatAtX(event.x))));
+                    startBeat = juce::jlimit(0, maxTimelineBeats - 1, static_cast<int>(std::floor(beatAtX(event.x))));
             }
             showPlaceClipMenu(hit.lane, startBeat);
         }
@@ -1119,7 +1158,7 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
     }
     if (drag == Drag::loopEnd)
     {
-        const double snapped = juce::jlimit(1.0, static_cast<double>(timelineBeats), std::round(beat / snap) * snap);
+        const double snapped = juce::jlimit(1.0, static_cast<double>(maxTimelineBeats), std::round(beat / snap) * snap);
         const double startB = engine.getLoopStartBeat();
         engine.setLoopRange(startB, juce::jmax(snapped, startB + 1.0));
         repaint();
@@ -1136,12 +1175,12 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
         if (drag == Drag::move)
         {
             const auto start = static_cast<int>(std::round((beat - grabOffsetBeats) / snap)) * snap;
-            candidate.startBeat = juce::jlimit(0, timelineBeats - candidate.lengthBeats, start);
+            candidate.startBeat = juce::jlimit(0, maxTimelineBeats - candidate.lengthBeats, start);
         }
         else
         {
             const auto end = static_cast<int>(std::round(beat / snap)) * snap;
-            candidate.lengthBeats = juce::jlimit(snap, timelineBeats - candidate.startBeat, end - candidate.startBeat);
+            candidate.lengthBeats = juce::jlimit(snap, maxTimelineBeats - candidate.startBeat, end - candidate.startBeat);
         }
 
         if (!overlaps(list, candidate, candidate.id))
