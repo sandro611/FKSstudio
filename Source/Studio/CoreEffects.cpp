@@ -134,6 +134,8 @@ struct Biquad
         const float y = b0 * x + z1;
         z1 = b1 * x - a1 * y + z2;
         z2 = b2 * x - a2 * y;
+        if (std::abs(z1) < 1.0e-18f) z1 = 0.0f;
+        if (std::abs(z2) < 1.0e-18f) z2 = 0.0f;
         return std::isfinite(y) ? y : 0.0f;
     }
 };
@@ -168,14 +170,24 @@ struct DelayLine
     float read(float delaySamples) const
     {
         const int sz = static_cast<int>(buf.size());
-        if (sz <= 1) return 0.0f;
-        const float d = clampF(delaySamples, 1.0f, static_cast<float>(sz - 2));
+        if (sz <= 4) return 0.0f;
+        const float d = clampF(delaySamples, 1.0f, static_cast<float>(sz - 3));
         float r = static_cast<float>(writePos) - d;
         while (r < 0.0f) r += static_cast<float>(sz);
-        const int i0 = static_cast<int>(r) % sz;
-        const int i1 = (i0 + 1) % sz;
-        const float frac = r - std::floor(r);
-        return buf[static_cast<size_t>(i0)] + frac * (buf[static_cast<size_t>(i1)] - buf[static_cast<size_t>(i0)]);
+        const int i1 = static_cast<int>(r) % sz;
+        const int i0 = (i1 - 1 + sz) % sz;
+        const int i2 = (i1 + 1) % sz;
+        const int i3 = (i1 + 2) % sz;
+        const float t = r - std::floor(r);
+        const float y0 = buf[static_cast<size_t>(i0)];
+        const float y1 = buf[static_cast<size_t>(i1)];
+        const float y2 = buf[static_cast<size_t>(i2)];
+        const float y3 = buf[static_cast<size_t>(i3)];
+        const float c0 = y1;
+        const float c1 = 0.5f * (y2 - y0);
+        const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+        const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        return ((c3 * t + c2) * t + c1) * t + c0;
     }
 };
 
@@ -1146,9 +1158,12 @@ private:
                 std::max(std::abs(hiL), std::abs(hiR))
             };
             std::array<float, 3> g {};
+            const float attC = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sr) * 0.008f));
+            const float relC = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sr) * 0.090f));
             for (int b = 0; b < 3; ++b)
             {
-                envBands[static_cast<size_t>(b)] = 0.995f * envBands[static_cast<size_t>(b)] + 0.005f * det[static_cast<size_t>(b)];
+                const float c = det[static_cast<size_t>(b)] > envBands[static_cast<size_t>(b)] ? attC : relC;
+                envBands[static_cast<size_t>(b)] = c * envBands[static_cast<size_t>(b)] + (1.0f - c) * det[static_cast<size_t>(b)];
                 const float db = linToDb(envBands[static_cast<size_t>(b)]);
                 const float thresh = -24.0f + (1.0f - p[static_cast<size_t>(2 + b)] * 0.01f) * 20.0f;
                 const float gr = db > thresh ? (db - thresh) * 0.65f : 0.0f;
@@ -1172,7 +1187,10 @@ private:
             const float sibL = filtersL[0].process(L[i]);
             const float sibR = filtersR[0].process(R[i]);
             const float det = std::max(std::abs(sibL), std::abs(sibR));
-            env = 0.985f * env + 0.015f * det;
+            const float attC = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sr) * 0.0015f));
+            const float relC = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sr) * 0.045f));
+            const float ec = det > env ? attC : relC;
+            env = ec * env + (1.0f - ec) * det;
             const float db = linToDb(env);
             const float gr = db > thresh ? std::min(maxRed, (db - thresh) * 1.2f) : 0.0f;
             const float red = 1.0f - dbToLin(-gr);
@@ -1206,7 +1224,10 @@ private:
             a = mid + side;
             b = mid - side;
             const float det = std::max(std::abs(a), std::abs(b));
-            env = 0.996f * env + 0.004f * det;
+            const float attC = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sr) * 0.012f));
+            const float relC = std::exp(-1.0f / std::max(1.0f, static_cast<float>(sr) * 0.140f));
+            const float ec = det > env ? attC : relC;
+            env = ec * env + (1.0f - ec) * det;
             const float db = linToDb(env);
             const float thresh = -12.0f - glue * 18.0f;
             const float gr = db > thresh ? (db - thresh) * (0.25f + glue * 0.55f) : 0.0f;
@@ -1254,6 +1275,10 @@ private:
         const float preSamp = std::max(1.0f, static_cast<float>(sr * preDelayMs * 0.001));
         const std::array<float, 4> combLen { 1116.0f, 1188.0f, 1277.0f, 1356.0f };
         const float scale = static_cast<float>(sr / 44100.0);
+        const float modInc = kTwoPi * 0.42f / static_cast<float>(std::max(1.0, sr));
+        const float modDepth = 4.5f * scale;
+        const float wetG = std::sin(mix * kPi * 0.5f);
+        const float dryG = std::cos(mix * kPi * 0.5f);
 
         for (int i = 0; i < n; ++i)
         {
@@ -1262,17 +1287,26 @@ private:
             delayR.push(inR);
             const float preL = delayL.read(preSamp);
             const float preR = delayR.read(preSamp);
-            const float mono = (preL + preR) * 0.5f;
+            const float feedL = preL * 0.72f + preR * 0.28f;
+            const float feedR = preR * 0.72f + preL * 0.28f;
+
+            const float mSin = std::sin(lfoPhase);
+            const float mCos = std::cos(lfoPhase);
+            lfoPhase += modInc;
+            if (lfoPhase >= kTwoPi) lfoPhase -= kTwoPi;
 
             float accL = 0.0f, accR = 0.0f;
             for (size_t c = 0; c < 4; ++c)
             {
-                const float dl = combL[c].read(combLen[c] * scale);
-                const float dr = combR[c].read((combLen[c] + 23.0f) * scale);
+                const float mod = ((c & 1) == 0 ? mSin : mCos) * modDepth;
+                const float dl = combL[c].read(combLen[c] * scale + mod);
+                const float dr = combR[c].read((combLen[c] + 23.0f) * scale - mod);
                 combFilterStateL[c] = dl * (1.0f - damp) + combFilterStateL[c] * damp;
                 combFilterStateR[c] = dr * (1.0f - damp) + combFilterStateR[c] * damp;
-                combL[c].push(mono + combFilterStateL[c] * fb);
-                combR[c].push(mono + combFilterStateR[c] * fb);
+                if (std::abs(combFilterStateL[c]) < 1.0e-18f) combFilterStateL[c] = 0.0f;
+                if (std::abs(combFilterStateR[c]) < 1.0e-18f) combFilterStateR[c] = 0.0f;
+                combL[c].push(softClip(feedL + combFilterStateL[c] * fb));
+                combR[c].push(softClip(feedR + combFilterStateR[c] * fb));
                 accL += dl;
                 accR += dr;
             }
@@ -1290,8 +1324,8 @@ private:
                 accL = nl;
                 accR = nr;
             }
-            L[i] = inL * (1.0f - mix) + accL * mix;
-            R[i] = inR * (1.0f - mix) + accR * mix;
+            L[i] = inL * dryG + accL * wetG;
+            R[i] = inR * dryG + accR * wetG;
         }
     }
 
@@ -1320,21 +1354,32 @@ private:
 
         filtersL[0].setCoeffs(BiquadType::lowPass, sr, hc, 0.707f);
         filtersR[0].setCoeffs(BiquadType::lowPass, sr, hc, 0.707f);
+        filtersL[1].setCoeffs(BiquadType::highPass, sr, 110.0f, 0.707f);
+        filtersR[1].setCoeffs(BiquadType::highPass, sr, 110.0f, 0.707f);
         const float lfoInc = kTwoPi * 0.85f / static_cast<float>(sr);
+        const float targetSampL = static_cast<float>(sr * timeLms * 0.001);
+        const float targetSampR = static_cast<float>(sr * timeRms * 0.001);
+        if (smoothDelayL <= 1.0f) smoothDelayL = targetSampL;
+        if (smoothDelayR <= 1.0f) smoothDelayR = targetSampR;
 
         for (int i = 0; i < n; ++i)
         {
-            const float mod = std::sin(lfoPhase) * wow * static_cast<float>(sr * 0.004);
+            smoothDelayL += (targetSampL - smoothDelayL) * 0.002f;
+            smoothDelayR += (targetSampR - smoothDelayR) * 0.002f;
+            const float flutter = std::sin(lfoPhase * 2.3f) * 0.25f;
+            const float mod = (std::sin(lfoPhase) + flutter) * wow * static_cast<float>(sr * 0.0035);
             lfoPhase += lfoInc;
             if (lfoPhase >= kTwoPi) lfoPhase -= kTwoPi;
 
-            const float dl = delayL.read(static_cast<float>(sr * timeLms * 0.001) + mod);
-            const float dr = delayR.read(static_cast<float>(sr * timeRms * 0.001) - mod);
-            float fl = filtersL[0].process(dl);
-            float fr = filtersR[0].process(dr);
-            if (drive > 0.01f) { fl = softClip(fl * (1.0f + drive * 2.0f)); fr = softClip(fr * (1.0f + drive * 2.0f)); }
-            delayL.push(L[i] + fl * fb);
-            delayR.push(R[i] + fr * fb);
+            const float dl = delayL.read(smoothDelayL + mod);
+            const float dr = delayR.read(smoothDelayR - mod);
+            float fl = filtersL[1].process(filtersL[0].process(dl));
+            float fr = filtersR[1].process(filtersR[0].process(dr));
+            const float satDrive = 1.0f + drive * 2.2f;
+            fl = softClip(fl * satDrive) / (1.0f + drive * 0.35f);
+            fr = softClip(fr * satDrive) / (1.0f + drive * 0.35f);
+            delayL.push(softClip(L[i] + fl * fb));
+            delayR.push(softClip(R[i] + fr * fb));
             L[i] = L[i] * (1.0f - mix) + fl * mix;
             R[i] = R[i] * (1.0f - mix) + fr * mix;
         }
@@ -1448,8 +1493,14 @@ private:
             const float gR = 1.0f - depth * 0.45f * (0.5f + 0.5f * sR);
             float a = L[i], b = R[i];
             if (drive > 0.01f) { a = softClip(a * (1.0f + drive * 2.0f)); b = softClip(b * (1.0f + drive * 2.0f)); }
-            L[i] = L[i] * (1.0f - mix) + (a * gL) * mix;
-            R[i] = R[i] * (1.0f - mix) + (b * gR) * mix;
+            modDelayL.push(a);
+            modDelayR.push(b);
+            const float dopplerBase = static_cast<float>(sr * 0.0028);
+            const float dopplerMod = depth * static_cast<float>(sr * 0.00095);
+            const float dL = modDelayL.read(dopplerBase + sL * dopplerMod) * gL;
+            const float dR = modDelayR.read(dopplerBase + sR * dopplerMod) * gR;
+            L[i] = L[i] * (1.0f - mix) + dL * mix;
+            R[i] = R[i] * (1.0f - mix) + dR * mix;
         }
     }
 
@@ -1933,6 +1984,7 @@ private:
     float tapeStopRate = 1.0f;
     int lastZeroCrossSample = 0, sampleCounter = 0;
     float prevTunerSample = 0.0f, smoothedFreq = 0.0f;
+    float smoothDelayL = 0.0f, smoothDelayR = 0.0f;
 
     std::atomic<float> meterPeakL { 0.0f }, meterPeakR { 0.0f };
     std::atomic<float> meterRmsL { 0.0f }, meterRmsR { 0.0f };
