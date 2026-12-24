@@ -1020,18 +1020,18 @@ void ChannelStrip::showPluginMenu(juce::Component& target, int replaceSlotIndex)
                                                "Scanned " + juce::String(count) + " plugin file(s).");
     };
 
-    if (auto* topLevel = target.getTopLevelComponent())
+    // Launch as its own top-level desktop window (parent = nullptr) so it always
+    // renders cleanly above DocumentWindow, docked Mixer, OpenGL, and AlwaysOnTop.
+    const auto screenArea = target.getScreenBounds();
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), screenArea, nullptr);
+    box.setArrowSize(6.0f);
+    box.setAlwaysOnTop(true);
+    box.toFront(true);
+    juce::MessageManager::callAsync([safePicker = juce::Component::SafePointer<FxPickerPopup>(pickerRaw)]
     {
-        const auto targetArea = topLevel->getLocalArea(&target, target.getLocalBounds());
-        auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), targetArea, topLevel);
-        box.setArrowSize(6.0f);
-        box.setLookAndFeel(&getFxPopupLookAndFeel());
-        juce::MessageManager::callAsync([safePicker = juce::Component::SafePointer<FxPickerPopup>(pickerRaw)]
-        {
-            if (safePicker != nullptr)
-                safePicker->focusSearch();
-        });
-    }
+        if (safePicker != nullptr)
+            safePicker->focusSearch();
+    });
 }
 
 void ChannelStrip::browseVst3AndAdd(int replaceSlotIndex)
