@@ -1,5 +1,6 @@
 #include "MixerView.h"
 #include "../Shared.h"
+#include <algorithm>
 #include <cstring>
 
 namespace studio
@@ -20,6 +21,390 @@ juce::String formatDb(float linearGain)
         return "+" + juce::String(db, 1) + "dB";
     return juce::String(db, 1) + "dB";
 }
+
+// Isolated compact PopupMenu LookAndFeel synced live to the active FKSstudio theme.
+class FxPopupLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void syncTheme()
+    {
+        setColour(juce::PopupMenu::backgroundColourId, panel);
+        setColour(juce::PopupMenu::textColourId, textColour);
+        setColour(juce::PopupMenu::headerTextColourId, accent);
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, panelRaised.interpolatedWith(accent, 0.28f));
+        setColour(juce::PopupMenu::highlightedTextColourId, textColour);
+    }
+
+    juce::Font getPopupMenuFont() override
+    {
+        return juce::Font(juce::FontOptions(11.5f));
+    }
+
+    void drawPopupMenuBackground(juce::Graphics& g, int width, int height) override
+    {
+        const auto r = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
+        g.setColour(panel);
+        g.fillRoundedRectangle(r, 4.0f);
+        g.setColour(lineColour.brighter(0.18f));
+        g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 1.0f);
+    }
+
+    void drawPopupMenuSectionHeader(juce::Graphics& g, const juce::Rectangle<int>& area,
+                                    const juce::String& sectionName) override
+    {
+        g.setColour(accent);
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.drawFittedText(sectionName, area.reduced(10, 0), juce::Justification::bottomLeft, 1);
+    }
+
+    void drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area,
+                           bool isSeparator, bool isActive, bool isHighlighted,
+                           bool isTicked, bool hasSubMenu,
+                           const juce::String& text, const juce::String& shortcutKeyText,
+                           const juce::Drawable* icon, const juce::Colour* textColourToUse) override
+    {
+        juce::ignoreUnused(icon, shortcutKeyText);
+        if (isSeparator)
+        {
+            const auto r = area.reduced(8, 0).toFloat();
+            g.setColour(lineColour.brighter(0.12f));
+            g.fillRect(r.getX(), r.getCentreY(), r.getWidth(), 1.0f);
+            return;
+        }
+
+        auto r = area.reduced(3, 1);
+        if (isHighlighted && isActive)
+        {
+            g.setColour(panelRaised.interpolatedWith(accent, 0.28f));
+            g.fillRoundedRectangle(r.toFloat(), 3.0f);
+        }
+
+        const auto fg = textColourToUse != nullptr
+                            ? *textColourToUse
+                            : (isActive ? (isHighlighted ? textColour : textColour.withAlpha(0.92f)) : dimText.withAlpha(0.55f));
+        g.setColour(fg);
+        g.setFont(getPopupMenuFont());
+
+        auto textArea = r.reduced(8, 0);
+        if (hasSubMenu)
+        {
+            const auto arrow = textArea.removeFromRight(10).toFloat();
+            juce::Path p;
+            p.addTriangle(arrow.getX() + 2.0f, arrow.getCentreY() - 3.5f,
+                          arrow.getX() + 2.0f, arrow.getCentreY() + 3.5f,
+                          arrow.getX() + 6.5f, arrow.getCentreY());
+            g.setColour(isHighlighted ? accent : dimText);
+            g.fillPath(p);
+            g.setColour(fg);
+        }
+
+        if (isTicked)
+        {
+            g.setColour(accent);
+            g.fillEllipse(static_cast<float>(textArea.getX()), textArea.toFloat().getCentreY() - 2.5f, 5.0f, 5.0f);
+            textArea.removeFromLeft(9);
+            g.setColour(fg);
+        }
+
+        g.drawFittedText(text, textArea, juce::Justification::centredLeft, 1);
+    }
+
+    void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator,
+                                   int standardMenuItemHeight, int& idealWidth, int& idealHeight) override
+    {
+        juce::ignoreUnused(standardMenuItemHeight);
+        if (isSeparator)
+        {
+            idealWidth = 50;
+            idealHeight = 6;
+            return;
+        }
+        const auto font = getPopupMenuFont();
+        juce::GlyphArrangement ga;
+        ga.addLineOfText(font, text, 0.0f, 0.0f);
+        idealWidth = juce::jlimit(128, 280, static_cast<int>(ga.getBoundingBox(0, -1, true).getWidth()) + 34);
+        idealHeight = 20;
+    }
+
+    int getMenuWindowFlags() override { return 0; }
+};
+
+FxPopupLookAndFeel& getFxPopupLookAndFeel()
+{
+    static FxPopupLookAndFeel lnf;
+    lnf.syncTheme();
+    return lnf;
+}
+
+struct FxPickerEntry
+{
+    enum class Kind { CoreInstrument, CoreEffect, Vst3 };
+    Kind kind = Kind::CoreEffect;
+    juce::String id;
+    juce::String name;
+    juce::String category;
+    juce::PluginDescription vstDesc;
+};
+
+class FxPickerPopup final : public juce::Component,
+                            private juce::ListBoxModel,
+                            private juce::TextEditor::Listener
+{
+public:
+    std::function<void(const FxPickerEntry&)> onPick;
+    std::function<void()> onBrowseFile;
+    std::function<void()> onScanVst3;
+
+    FxPickerPopup(std::vector<FxPickerEntry> allEntries,
+                  const juce::String& headerTitle,
+                  bool isSwapMode)
+        : entries(std::move(allEntries)), swapMode(isSwapMode)
+    {
+        setSize(276, 360);
+
+        titleLabel.setText(headerTitle, juce::dontSendNotification);
+        titleLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        titleLabel.setColour(juce::Label::textColourId, accent);
+        addAndMakeVisible(titleLabel);
+
+        searchBox.setTextToShowWhenEmpty("Search effects, instruments, VST3...", dimText);
+        searchBox.setFont(juce::Font(juce::FontOptions(12.0f)));
+        searchBox.setColour(juce::TextEditor::backgroundColourId, panelRaised);
+        searchBox.setColour(juce::TextEditor::textColourId, textColour);
+        searchBox.setColour(juce::TextEditor::outlineColourId, lineColour.brighter(0.2f));
+        searchBox.setColour(juce::TextEditor::focusedOutlineColourId, accent);
+        searchBox.setColour(juce::CaretComponent::caretColourId, accent);
+        searchBox.setSelectAllWhenFocused(true);
+        searchBox.addListener(this);
+        searchBox.onReturnKey = [this] { pickSelected(); };
+        searchBox.onEscapeKey = [this] { dismissCallOut(); };
+        addAndMakeVisible(searchBox);
+
+        clearSearchBtn.setButtonText("x");
+        clearSearchBtn.setTooltip("Clear search");
+        clearSearchBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        clearSearchBtn.setColour(juce::TextButton::textColourOffId, dimText);
+        clearSearchBtn.onClick = [this]
+        {
+            searchBox.clear();
+            searchBox.grabKeyboardFocus();
+        };
+        addAndMakeVisible(clearSearchBtn);
+
+        listBox.setModel(this);
+        listBox.setRowHeight(22);
+        listBox.setColour(juce::ListBox::backgroundColourId, background);
+        listBox.setColour(juce::ListBox::outlineColourId, lineColour);
+        listBox.setOutlineThickness(1);
+        addAndMakeVisible(listBox);
+
+        countLabel.setFont(juce::Font(juce::FontOptions(9.5f)));
+        countLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(countLabel);
+
+        browseBtn.setButtonText(swapMode ? "Swap .vst3..." : "Load .vst3...");
+        browseBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        browseBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        browseBtn.onClick = [this]
+        {
+            auto cb = onBrowseFile;
+            dismissCallOut();
+            if (cb) cb();
+        };
+        addAndMakeVisible(browseBtn);
+
+        if (!swapMode)
+        {
+            scanBtn.setButtonText("Scan VST3");
+            scanBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            scanBtn.setColour(juce::TextButton::textColourOffId, textColour);
+            scanBtn.onClick = [this]
+            {
+                auto cb = onScanVst3;
+                dismissCallOut();
+                if (cb) cb();
+            };
+            addAndMakeVisible(scanBtn);
+        }
+
+        rebuildFilter();
+    }
+
+    void focusSearch()
+    {
+        searchBox.grabKeyboardFocus();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(panel);
+        g.setColour(lineColour.brighter(0.18f));
+        g.drawRect(getLocalBounds(), 1);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(8);
+        titleLabel.setBounds(area.removeFromTop(16));
+        area.removeFromTop(4);
+
+        auto searchRow = area.removeFromTop(24);
+        clearSearchBtn.setBounds(searchRow.removeFromRight(22));
+        searchRow.removeFromRight(3);
+        searchBox.setBounds(searchRow);
+        area.removeFromTop(6);
+
+        auto footer = area.removeFromBottom(24);
+        if (!swapMode)
+        {
+            scanBtn.setBounds(footer.removeFromRight(74));
+            footer.removeFromRight(4);
+        }
+        browseBtn.setBounds(footer.removeFromRight(86));
+        countLabel.setBounds(footer);
+
+        area.removeFromBottom(5);
+        listBox.setBounds(area);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::downKey)
+        {
+            const int n = static_cast<int>(filteredIndices.size());
+            if (n > 0)
+                listBox.selectRow(juce::jlimit(0, n - 1, listBox.getSelectedRow() + 1));
+            return true;
+        }
+        if (key == juce::KeyPress::upKey)
+        {
+            const int n = static_cast<int>(filteredIndices.size());
+            if (n > 0)
+                listBox.selectRow(juce::jlimit(0, n - 1, listBox.getSelectedRow() - 1));
+            return true;
+        }
+        if (key == juce::KeyPress::returnKey)
+        {
+            pickSelected();
+            return true;
+        }
+        if (key == juce::KeyPress::escapeKey)
+        {
+            dismissCallOut();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    void textEditorTextChanged(juce::TextEditor&) override
+    {
+        rebuildFilter();
+    }
+
+    void rebuildFilter()
+    {
+        filteredIndices.clear();
+        const juce::String q = searchBox.getText().trim().toLowerCase();
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            if (q.isEmpty()
+                || entries[i].name.toLowerCase().contains(q)
+                || entries[i].category.toLowerCase().contains(q))
+            {
+                filteredIndices.push_back(i);
+            }
+        }
+        listBox.updateContent();
+        if (!filteredIndices.empty())
+            listBox.selectRow(0, false, false);
+        countLabel.setText(juce::String(static_cast<int>(filteredIndices.size())) + " items",
+                           juce::dontSendNotification);
+        repaint();
+    }
+
+    int getNumRows() override
+    {
+        return static_cast<int>(filteredIndices.size());
+    }
+
+    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override
+    {
+        if (row < 0 || row >= static_cast<int>(filteredIndices.size()))
+            return;
+        const auto& e = entries[filteredIndices[static_cast<size_t>(row)]];
+
+        if (selected)
+        {
+            g.setColour(panelRaised.interpolatedWith(accent, 0.30f));
+            g.fillRoundedRectangle(2.0f, 1.0f, static_cast<float>(width - 4), static_cast<float>(height - 2), 3.0f);
+        }
+
+        juce::Colour badgeCol = dimText;
+        const char* badgeText = "VST3";
+        if (e.kind == FxPickerEntry::Kind::CoreInstrument)
+        {
+            badgeCol = accent;
+            badgeText = "INST";
+        }
+        else if (e.kind == FxPickerEntry::Kind::CoreEffect)
+        {
+            badgeCol = accent.brighter(0.20f);
+            badgeText = "CORE";
+        }
+
+        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+        g.setColour(badgeCol.withAlpha(0.90f));
+        g.drawText(badgeText, width - 38, 0, 32, height, juce::Justification::centredRight, false);
+
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
+        g.setColour(selected ? textColour : textColour.withAlpha(0.92f));
+        g.drawFittedText(e.name, 8, 0, width - 48, height, juce::Justification::centredLeft, 1);
+    }
+
+    void listBoxItemClicked(int row, const juce::MouseEvent&) override
+    {
+        pickRow(row);
+    }
+
+    void returnKeyPressed(int lastRowSelected) override
+    {
+        pickRow(lastRowSelected);
+    }
+
+    void pickSelected()
+    {
+        pickRow(listBox.getSelectedRow());
+    }
+
+    void pickRow(int row)
+    {
+        if (row < 0 || row >= static_cast<int>(filteredIndices.size()))
+            return;
+        const FxPickerEntry chosen = entries[filteredIndices[static_cast<size_t>(row)]];
+        auto cb = onPick;
+        dismissCallOut();
+        if (cb) cb(chosen);
+    }
+
+    void dismissCallOut()
+    {
+        if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+            box->dismiss();
+    }
+
+    std::vector<FxPickerEntry> entries;
+    std::vector<size_t> filteredIndices;
+    bool swapMode = false;
+
+    juce::Label titleLabel;
+    juce::TextEditor searchBox;
+    juce::TextButton clearSearchBtn;
+    juce::ListBox listBox;
+    juce::Label countLabel;
+    juce::TextButton browseBtn;
+    juce::TextButton scanBtn;
+};
 } // namespace
 
 //  ---- LevelMeter --------------------------------------------------------------------------------
@@ -436,6 +821,15 @@ void ChannelStrip::rebuildSlots()
                 r->openEditor(i);
         };
 
+        row->swapBtn.setTooltip("Swap effect (keep slot)");
+        row->swapBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        row->swapBtn.setColour(juce::TextButton::textColourOffId, accent);
+        row->swapBtn.onClick = [this, i]
+        {
+            if (i >= 0 && i < static_cast<int>(slotRows.size()))
+                showPluginMenu(slotRows[static_cast<size_t>(i)]->swapBtn, i);
+        };
+
         row->upBtn.setTooltip("Move effect up");
         row->upBtn.setEnabled(i > 0);
         row->upBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
@@ -477,12 +871,14 @@ void ChannelStrip::rebuildSlots()
         const int y = i * (slotRowHeight + slotRowGap);
         row->bypassBtn.setBounds(0, y, 16, slotRowHeight);
         row->removeBtn.setBounds(contentW - 15, y, 15, slotRowHeight);
-        row->downBtn.setBounds(contentW - 30, y, 14, slotRowHeight);
-        row->upBtn.setBounds(contentW - 45, y, 14, slotRowHeight);
-        row->nameBtn.setBounds(17, y, juce::jmax(20, contentW - 63), slotRowHeight);
+        row->downBtn.setBounds(contentW - 29, y, 13, slotRowHeight);
+        row->upBtn.setBounds(contentW - 43, y, 13, slotRowHeight);
+        row->swapBtn.setBounds(contentW - 62, y, 18, slotRowHeight);
+        row->nameBtn.setBounds(17, y, juce::jmax(20, contentW - 80), slotRowHeight);
 
         fxListContent.addAndMakeVisible(row->bypassBtn);
         fxListContent.addAndMakeVisible(row->nameBtn);
+        fxListContent.addAndMakeVisible(row->swapBtn);
         fxListContent.addAndMakeVisible(row->upBtn);
         fxListContent.addAndMakeVisible(row->downBtn);
         fxListContent.addAndMakeVisible(row->removeBtn);
@@ -494,162 +890,160 @@ void ChannelStrip::rebuildSlots()
 
 void ChannelStrip::showAddEffectMenu()
 {
-    juce::PopupMenu menu;
+    showPluginMenu(addFxBtn, -1);
+}
 
-    // ---- Section 0: Built-in Core Instruments (lane racks only) ----
-    const int coreInstIdBase = 2001;
-    std::vector<juce::String> coreInstIds;
+void ChannelStrip::showPluginMenu(juce::Component& target, int replaceSlotIndex)
+{
+    const bool isSwap = (replaceSlotIndex >= 0);
+    std::vector<FxPickerEntry> entries;
+
+    // 1. Built-in Core Instruments (lane racks only)
     if (!isMaster())
     {
         const auto& instCatalog = getCoreInstrumentCatalog();
-        const auto& instCats = getCoreInstrumentCategories();
-        juce::PopupMenu instMenu;
-        for (const char* catName : instCats)
+        for (const auto& inst : instCatalog)
         {
-            juce::PopupMenu catMenu;
-            for (const auto& inst : instCatalog)
-            {
-                if (std::strcmp(inst.category, catName) != 0)
-                    continue;
-                const int itemId = coreInstIdBase + static_cast<int>(coreInstIds.size());
-                coreInstIds.emplace_back(inst.id);
-                catMenu.addItem(itemId, inst.name);
-            }
-            if (catMenu.getNumItems() > 0)
-                instMenu.addSubMenu(catName, catMenu);
+            FxPickerEntry e;
+            e.kind = FxPickerEntry::Kind::CoreInstrument;
+            e.id = inst.id;
+            e.name = inst.name;
+            e.category = inst.category;
+            entries.push_back(std::move(e));
         }
-        menu.addSectionHeader("CORE INSTRUMENTS");
-        menu.addSubMenu("Core Instruments", instMenu);
-        menu.addSeparator();
     }
 
-    // ---- Section 1: Built-in Core Effects (grouped into 7 categories) ----
-    const int coreIdBase = 1;
-    std::vector<juce::String> coreIds;
+    // 2. Built-in Core Effects
     const auto& catalog = getCoreEffectCatalog();
-    const auto& categories = getCoreEffectCategories();
-
-    juce::PopupMenu coreMenu;
-    for (const char* catName : categories)
+    for (const auto& fx : catalog)
     {
-        juce::PopupMenu catMenu;
-        for (const auto& fx : catalog)
-        {
-            if (std::strcmp(fx.category, catName) != 0)
-                continue;
-            const int itemId = coreIdBase + static_cast<int>(coreIds.size());
-            coreIds.emplace_back(fx.id);
-            catMenu.addItem(itemId, fx.name);
-        }
-        if (catMenu.getNumItems() > 0)
-            coreMenu.addSubMenu(catName, catMenu);
+        FxPickerEntry e;
+        e.kind = FxPickerEntry::Kind::CoreEffect;
+        e.id = fx.id;
+        e.name = fx.name;
+        e.category = fx.category;
+        entries.push_back(std::move(e));
     }
-    menu.addSectionHeader("CORE EFFECTS");
-    menu.addSubMenu("Core Effects", coreMenu);
 
-    menu.addSeparator();
-
-    // ---- Section 2: External VST3 Effects ----
-    menu.addSectionHeader("VST3 EFFECTS");
-    const int vstIdBase = 5001;
-    std::vector<juce::PluginDescription> selectable;
-    juce::PopupMenu vstMenu;
+    // 3. External VST3 Plugins (sorted alphabetically)
+    std::vector<FxPickerEntry> vstEntries;
     const auto types = engine.getKnownPlugins().getTypes();
     for (const auto& desc : types)
     {
         if (desc.isInstrument || isCoreEffectDescription(desc))
             continue;
-        const int itemId = vstIdBase + static_cast<int>(selectable.size());
-        vstMenu.addItem(itemId, desc.name);
-        selectable.push_back(desc);
+        FxPickerEntry e;
+        e.kind = FxPickerEntry::Kind::Vst3;
+        e.name = desc.name;
+        e.category = desc.category.isNotEmpty() ? desc.category : "VST3";
+        e.vstDesc = desc;
+        vstEntries.push_back(std::move(e));
     }
-    if (selectable.empty())
-        vstMenu.addItem(-1, "(No VST3 plugins scanned)", false);
-    menu.addSubMenu("VST3 Effects", vstMenu);
+    std::sort(vstEntries.begin(), vstEntries.end(),
+              [](const FxPickerEntry& a, const FxPickerEntry& b)
+              { return a.name.compareIgnoreCase(b.name) < 0; });
+    for (auto& ve : vstEntries)
+        entries.push_back(std::move(ve));
 
-    const int loadFileId = 10001;
-    const int scanId = 10002;
-    menu.addItem(loadFileId, "Load .vst3 File...");
-    menu.addItem(scanId, "Scan VST3 Folders");
-
-    juce::Component::SafePointer<ChannelStrip> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addFxBtn),
-                       [safe,
-                        coreInstIds = std::move(coreInstIds),
-                        coreIds = std::move(coreIds),
-                        selectable = std::move(selectable),
-                        coreInstIdBase,
-                        coreIdBase,
-                        vstIdBase,
-                        loadFileId,
-                        scanId](int result)
+    juce::String headerTitle = "ADD EFFECT / INSTRUMENT";
+    if (isSwap)
     {
-        if (safe == nullptr || result <= 0)
-            return;
+        juce::String curName;
+        if (auto* r = getRack())
+            curName = r->getPluginName(replaceSlotIndex);
+        headerTitle = "SWAP: " + curName.toUpperCase();
+    }
 
-        if (result == loadFileId)
-        {
-            safe->browseVst3AndAdd();
-            return;
-        }
-        if (result == scanId)
-        {
-            const int count = safe->engine.scanDefaultVst3Plugins();
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
-                                                   "VST3 Scan Complete",
-                                                   "Scanned " + juce::String(count) + " plugin file(s).");
-            return;
-        }
+    auto picker = std::make_unique<FxPickerPopup>(std::move(entries), headerTitle, isSwap);
+    auto* pickerRaw = picker.get();
+    juce::Component::SafePointer<ChannelStrip> safe(this);
 
-        if (result >= coreInstIdBase && result < coreInstIdBase + static_cast<int>(coreInstIds.size()))
+    picker->onPick = [safe, replaceSlotIndex, isSwap](const FxPickerEntry& chosen)
+    {
+        if (safe == nullptr)
+            return;
+        juce::String err;
+        bool ok = false;
+        if (chosen.kind == FxPickerEntry::Kind::CoreInstrument)
         {
-            const auto& instId = coreInstIds[static_cast<size_t>(result - coreInstIdBase)];
-            juce::String err;
-            const bool ok = safe->engine.addLaneCoreInstrument(safe->laneIndex, instId, err);
+            ok = isSwap
+                ? safe->engine.replaceLaneCoreInstrument(safe->laneIndex, replaceSlotIndex, chosen.id, err)
+                : safe->engine.addLaneCoreInstrument(safe->laneIndex, chosen.id, err);
             if (!ok)
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                                                       "Core Instrument Load Failed", err);
-            safe->rebuildSlots();
-            return;
+                                                       isSwap ? "Core Instrument Swap Failed" : "Core Instrument Load Failed", err);
         }
-
-        if (result >= coreIdBase && result < coreIdBase + static_cast<int>(coreIds.size()))
+        else if (chosen.kind == FxPickerEntry::Kind::CoreEffect)
         {
-            const auto& coreId = coreIds[static_cast<size_t>(result - coreIdBase)];
-            juce::String err;
-            const bool ok = safe->isMaster()
-                ? safe->engine.addMasterCoreEffect(coreId, err)
-                : safe->engine.addLaneCoreEffect(safe->laneIndex, coreId, err);
+            if (isSwap)
+                ok = safe->isMaster()
+                    ? safe->engine.replaceMasterCoreEffect(replaceSlotIndex, chosen.id, err)
+                    : safe->engine.replaceLaneCoreEffect(safe->laneIndex, replaceSlotIndex, chosen.id, err);
+            else
+                ok = safe->isMaster()
+                    ? safe->engine.addMasterCoreEffect(chosen.id, err)
+                    : safe->engine.addLaneCoreEffect(safe->laneIndex, chosen.id, err);
             if (!ok)
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                                                       "Core Effect Load Failed", err);
-            safe->rebuildSlots();
-            return;
+                                                       isSwap ? "Core Effect Swap Failed" : "Core Effect Load Failed", err);
         }
-
-        if (result >= vstIdBase && result < vstIdBase + static_cast<int>(selectable.size()))
+        else
         {
-            const int idx = result - vstIdBase;
-            juce::String err;
-            const bool ok = safe->isMaster()
-                ? safe->engine.addMasterEffect(selectable[static_cast<size_t>(idx)], err)
-                : safe->engine.addLaneEffect(safe->laneIndex, selectable[static_cast<size_t>(idx)], err);
+            if (isSwap)
+                ok = safe->isMaster()
+                    ? safe->engine.replaceMasterEffect(replaceSlotIndex, chosen.vstDesc, err)
+                    : safe->engine.replaceLaneEffect(safe->laneIndex, replaceSlotIndex, chosen.vstDesc, err);
+            else
+                ok = safe->isMaster()
+                    ? safe->engine.addMasterEffect(chosen.vstDesc, err)
+                    : safe->engine.addLaneEffect(safe->laneIndex, chosen.vstDesc, err);
             if (!ok)
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                                                       "VST3 Load Failed", err);
-            safe->rebuildSlots();
+                                                       isSwap ? "VST3 Swap Failed" : "VST3 Load Failed", err);
         }
-    });
+        safe->rebuildSlots();
+    };
+
+    picker->onBrowseFile = [safe, replaceSlotIndex]
+    {
+        if (safe != nullptr)
+            safe->browseVst3AndAdd(replaceSlotIndex);
+    };
+
+    picker->onScanVst3 = [safe]
+    {
+        if (safe == nullptr)
+            return;
+        const int count = safe->engine.scanDefaultVst3Plugins();
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                                               "VST3 Scan Complete",
+                                               "Scanned " + juce::String(count) + " plugin file(s).");
+    };
+
+    if (auto* topLevel = target.getTopLevelComponent())
+    {
+        const auto targetArea = topLevel->getLocalArea(&target, target.getLocalBounds());
+        auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), targetArea, topLevel);
+        box.setArrowSize(6.0f);
+        box.setLookAndFeel(&getFxPopupLookAndFeel());
+        juce::MessageManager::callAsync([safePicker = juce::Component::SafePointer<FxPickerPopup>(pickerRaw)]
+        {
+            if (safePicker != nullptr)
+                safePicker->focusSearch();
+        });
+    }
 }
 
-void ChannelStrip::browseVst3AndAdd()
+void ChannelStrip::browseVst3AndAdd(int replaceSlotIndex)
 {
-    fileChooser = std::make_unique<juce::FileChooser>("Select VST3 Effect", juce::File(), "*.vst3");
+    fileChooser = std::make_unique<juce::FileChooser>(
+        replaceSlotIndex >= 0 ? "Swap with VST3 Effect" : "Select VST3 Effect",
+        juce::File(), "*.vst3");
     juce::Component::SafePointer<ChannelStrip> safe(this);
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode
                                  | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::canSelectDirectories,
-                             [safe](const juce::FileChooser& fc)
+                             [safe, replaceSlotIndex](const juce::FileChooser& fc)
     {
         if (safe == nullptr)
             return;
@@ -671,9 +1065,13 @@ void ChannelStrip::browseVst3AndAdd()
             if (types[i].fileOrIdentifier == file.getFullPathName())
             {
                 juce::String loadErr;
-                const bool ok = safe->isMaster()
-                    ? safe->engine.addMasterEffect(types[i], loadErr)
-                    : safe->engine.addLaneEffect(safe->laneIndex, types[i], loadErr);
+                const bool ok = (replaceSlotIndex >= 0)
+                    ? (safe->isMaster()
+                        ? safe->engine.replaceMasterEffect(replaceSlotIndex, types[i], loadErr)
+                        : safe->engine.replaceLaneEffect(safe->laneIndex, replaceSlotIndex, types[i], loadErr))
+                    : (safe->isMaster()
+                        ? safe->engine.addMasterEffect(types[i], loadErr)
+                        : safe->engine.addLaneEffect(safe->laneIndex, types[i], loadErr));
                 if (!ok)
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                            "VST3 Load Failed", loadErr);

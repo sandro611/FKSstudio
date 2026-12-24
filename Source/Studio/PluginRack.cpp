@@ -392,6 +392,121 @@ bool PluginRack::addCoreInstrument(const juce::String& nameOrId,
     return addPlugin(makeCoreInstrumentDescription(*info), unusedFm, sampleRate, maxBlockSize, errorOut);
 }
 
+bool PluginRack::replacePlugin(int index,
+                               const juce::PluginDescription& description,
+                               juce::AudioPluginFormatManager& formatManager,
+                               double sampleRate,
+                               int maxBlockSize,
+                               juce::String& errorOut)
+{
+    if (index < 0 || index >= getNumSlots())
+    {
+        errorOut = "Invalid slot index.";
+        return false;
+    }
+
+    const double sr = sampleRate > 0.0 ? sampleRate : (currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
+    const int bs = maxBlockSize > 0 ? maxBlockSize : (currentBlockSize > 0 ? currentBlockSize : 512);
+
+    std::unique_ptr<juce::AudioPluginInstance> instance;
+    if (isCoreEffectDescription(description))
+    {
+        instance = createCoreEffectInstance(description.fileOrIdentifier.isNotEmpty()
+                                                ? description.fileOrIdentifier
+                                                : description.name);
+        if (instance == nullptr)
+            instance = createCoreEffectInstance(description.name);
+        if (instance == nullptr)
+        {
+            errorOut = "Unknown Core Effect: " + description.name;
+            return false;
+        }
+    }
+    else if (isCoreInstrumentDescription(description))
+    {
+        instance = createCoreInstrumentInstance(description.fileOrIdentifier.isNotEmpty()
+                                                    ? description.fileOrIdentifier
+                                                    : description.name);
+        if (instance == nullptr)
+            instance = createCoreInstrumentInstance(description.name);
+        if (instance == nullptr)
+        {
+            errorOut = "Unknown Core Instrument: " + description.name;
+            return false;
+        }
+    }
+    else
+    {
+        instance = formatManager.createPluginInstance(description, sr, bs, errorOut);
+        if (instance == nullptr)
+            return false;
+    }
+
+    configurePluginBuses(*instance, description.isInstrument);
+    instance->setPlayHead(playHead);
+    instance->setRateAndBufferSizeDetails(sr, bs);
+    instance->prepareToPlay(sr, bs);
+
+    auto newSlot = std::make_unique<PluginSlot>();
+    newSlot->description = description;
+    newSlot->instance = std::move(instance);
+    prepareSlotBuffers(*newSlot, bs);
+
+    std::unique_ptr<PluginSlot> oldSlot;
+    {
+        const juce::ScopedLock scoped(lock);
+        if (index < 0 || index >= static_cast<int>(slots.size()))
+        {
+            errorOut = "Invalid slot index.";
+            return false;
+        }
+        newSlot->bypassed.store(slots[static_cast<size_t>(index)]->bypassed.load());
+        oldSlot = std::move(slots[static_cast<size_t>(index)]);
+        slots[static_cast<size_t>(index)] = std::move(newSlot);
+    }
+
+    // Close and destroy old editor/plugin safely outside the lock
+    if (oldSlot != nullptr)
+    {
+        oldSlot->editorWindow.reset();
+        if (oldSlot->instance != nullptr)
+            oldSlot->instance->releaseResources();
+    }
+    return true;
+}
+
+bool PluginRack::replaceCoreEffect(int index,
+                                   const juce::String& nameOrId,
+                                   double sampleRate,
+                                   int maxBlockSize,
+                                   juce::String& errorOut)
+{
+    const auto* info = findCoreEffect(nameOrId);
+    if (info == nullptr)
+    {
+        errorOut = "Unknown Core Effect: " + nameOrId;
+        return false;
+    }
+    juce::AudioPluginFormatManager unusedFm;
+    return replacePlugin(index, makeCoreEffectDescription(*info), unusedFm, sampleRate, maxBlockSize, errorOut);
+}
+
+bool PluginRack::replaceCoreInstrument(int index,
+                                       const juce::String& nameOrId,
+                                       double sampleRate,
+                                       int maxBlockSize,
+                                       juce::String& errorOut)
+{
+    const auto* info = findCoreInstrument(nameOrId);
+    if (info == nullptr)
+    {
+        errorOut = "Unknown Core Instrument: " + nameOrId;
+        return false;
+    }
+    juce::AudioPluginFormatManager unusedFm;
+    return replacePlugin(index, makeCoreInstrumentDescription(*info), unusedFm, sampleRate, maxBlockSize, errorOut);
+}
+
 void PluginRack::removePlugin(int index)
 {
     std::unique_ptr<PluginSlot> removed;

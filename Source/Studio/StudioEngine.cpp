@@ -435,6 +435,49 @@ bool StudioEngine::addLaneCoreInstrument(int laneIndex, const juce::String& name
     return lane->fxRack.addCoreInstrument(nameOrId, sampleRate, maxChunk, errorOut);
 }
 
+bool StudioEngine::replaceLaneEffect(int laneIndex, int slotIndex, const juce::PluginDescription& desc, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+    {
+        errorOut = "Lane not found.";
+        return false;
+    }
+    return lane->fxRack.replacePlugin(slotIndex, desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceMasterEffect(int slotIndex, const juce::PluginDescription& desc, juce::String& errorOut)
+{
+    return masterRack.replacePlugin(slotIndex, desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceLaneCoreEffect(int laneIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+    {
+        errorOut = "Lane not found.";
+        return false;
+    }
+    return lane->fxRack.replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceMasterCoreEffect(int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    return masterRack.replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceLaneCoreInstrument(int laneIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+    {
+        errorOut = "Invalid lane index.";
+        return false;
+    }
+    return lane->fxRack.replaceCoreInstrument(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+}
+
 void StudioEngine::loadSettings()
 {
     std::unique_ptr<juce::XmlElement> xml;

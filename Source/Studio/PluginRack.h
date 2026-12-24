@@ -78,6 +78,26 @@ public:
                            int maxBlockSize,
                            juce::String& errorOut);
 
+    //  Replaces the plugin at index in-place without deleting the slot first.
+    bool replacePlugin(int index,
+                       const juce::PluginDescription& description,
+                       juce::AudioPluginFormatManager& formatManager,
+                       double sampleRate,
+                       int maxBlockSize,
+                       juce::String& errorOut);
+
+    bool replaceCoreEffect(int index,
+                           const juce::String& nameOrId,
+                           double sampleRate,
+                           int maxBlockSize,
+                           juce::String& errorOut);
+
+    bool replaceCoreInstrument(int index,
+                               const juce::String& nameOrId,
+                               double sampleRate,
+                               int maxBlockSize,
+                               juce::String& errorOut);
+
     void removePlugin(int index);
     void movePlugin(int fromIndex, int toIndex);
     void clear();

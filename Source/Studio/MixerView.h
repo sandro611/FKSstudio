@@ -46,7 +46,8 @@ public:
 private:
     PluginRack* getRack() const;
     void showAddEffectMenu();
-    void browseVst3AndAdd();
+    void showPluginMenu(juce::Component& target, int replaceSlotIndex);
+    void browseVst3AndAdd(int replaceSlotIndex = -1);
     void updateGainLabel();
     void rebuildIoControls();
 
@@ -54,6 +55,7 @@ private:
     {
         juce::TextButton bypassBtn { "B" };
         juce::TextButton nameBtn;
+        juce::TextButton swapBtn { "<>" };
         juce::TextButton upBtn { "^" };
         juce::TextButton downBtn { "v" };
         juce::TextButton removeBtn { "x" };
