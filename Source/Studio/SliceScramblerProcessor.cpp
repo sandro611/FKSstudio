@@ -244,7 +244,7 @@ bool SliceScramblerAudioProcessor::loadSampleFile(const juce::File& file)
     if (!reader || reader->lengthInSamples <= 0)
         return false;
 
-    const int maxLoadSamples = static_cast<int>(juce::jmin<juce::int64>(reader->lengthInSamples, 44100 * 120));
+    const int maxLoadSamples = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(44100) * 120));
     auto newSample = std::make_shared<SampleData>();
     newSample->sampleRate = reader->sampleRate;
     newSample->filePath = file.getFullPathName();
