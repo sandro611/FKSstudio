@@ -1563,7 +1563,7 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<SymbolButton*> {
-                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &autoBtn,
+                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &plasticGenBtn, &autoBtn,
                  &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn, &metronomeBtn,
                  &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn })
         {
@@ -1594,10 +1594,6 @@ private:
         sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         plasticGenView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
-        plasticGenBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-        plasticGenBtn.setColour(juce::TextButton::buttonOnColourId, accent);
-        plasticGenBtn.setColour(juce::TextButton::textColourOffId, textColour);
-        plasticGenBtn.setColour(juce::TextButton::textColourOnId, accent.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
         for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox, &timeSigBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
@@ -1627,7 +1623,7 @@ private:
     SymbolButton seqBtn      { "SEQ", SymbolButton::Symbol::seq, true };
     SymbolButton trackerBtn  { "TRACKER", SymbolButton::Symbol::tracker, true };
     SymbolButton bakeBtn     { "BAKE", SymbolButton::Symbol::bake, true };
-    juce::TextButton plasticGenBtn { "PG" };
+    SymbolButton plasticGenBtn { "PG", SymbolButton::Symbol::plasticGen, true };
     SymbolButton mixerBtn    { "MIXER", SymbolButton::Symbol::mixer, true };
     SymbolButton autoBtn     { "AUTO", SymbolButton::Symbol::autoCurve, true };
     juce::ComboBox laneBox;
