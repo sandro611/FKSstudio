@@ -1,21 +1,32 @@
-MIT License
+FKS Studio Custom License (No Redistribution / No Sale)
 
-Copyright (c) 2026
+Copyright (c) 2026 FKS Studio (sandro611)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person obtaining a legal
+copy of this software and associated documentation files (the "Software"), to
+use and modify the Software for personal or internal purposes, subject to the
+following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. No Copying or Redistribution: You may not copy, redistribute, republish,
+   mirror, or sublicense the Software or its source code, in whole or in part,
+   except as strictly necessary for personal backup or running the Software on
+   your own device.
+2. No Selling: You may not sell, rent, lease, or otherwise commercially
+   distribute the Software or any modified version of it without prior written
+   permission from the copyright holder.
+3. Notice Preservation: The above copyright notice and this permission notice
+   shall be included in all authorized copies or substantial portions of the
+   Software.
+4. Music and Output Ownership: All audio, MIDI, samples, arrangements, stems,
+   songs, and other creative works created with the Software belong solely to
+   the musician who created them, provided the Software was legally acquired in
+   compliance with this license. The copyright holder claims no ownership or
+   royalty rights over such works, including for commercial release.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
