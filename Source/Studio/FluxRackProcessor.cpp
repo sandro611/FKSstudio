@@ -1,6 +1,6 @@
 #include "FluxRackProcessor.h"
 #include "FluxRackEditor.h"
-#include "../CoreEffects.h"
+#include "CoreEffects.h"
 #include <algorithm>
 #include <cmath>
 

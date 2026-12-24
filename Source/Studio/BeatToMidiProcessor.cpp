@@ -1,6 +1,6 @@
 #include "BeatToMidiProcessor.h"
 #include "BeatToMidiEditor.h"
-#include "../CoreInstruments.h"
+#include "CoreInstruments.h"
 
 namespace studio::beattomidi
 {

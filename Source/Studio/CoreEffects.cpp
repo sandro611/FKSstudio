@@ -1,5 +1,5 @@
 #include "CoreEffects.h"
-#include "FluxRack/FluxRackProcessor.h"
+#include "FluxRackProcessor.h"
 #include "../Shared.h"
 
 #include <algorithm>

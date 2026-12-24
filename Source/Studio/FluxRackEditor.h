@@ -1,6 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
-#include "../../Shared.h"
+#include "../Shared.h"
 #include "FluxRackProcessor.h"
 
 namespace studio::fluxrack

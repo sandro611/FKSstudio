@@ -1,6 +1,6 @@
 #include "SliceScramblerProcessor.h"
 #include "SliceScramblerEditor.h"
-#include "../CoreInstruments.h"
+#include "CoreInstruments.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>

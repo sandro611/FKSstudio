@@ -1,6 +1,6 @@
 #include "CoreInstruments.h"
-#include "SliceScrambler/SliceScramblerProcessor.h"
-#include "BeatToMidi/BeatToMidiProcessor.h"
+#include "SliceScramblerProcessor.h"
+#include "BeatToMidiProcessor.h"
 
 namespace studio
 {
