@@ -349,7 +349,9 @@ public:
         refresh,
         plus,
         minus,
-        themeMode
+        themeMode,
+        plasticGen,
+        cellection
     };
 
     SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
@@ -876,6 +878,37 @@ public:
                     moon.closeSubPath();
                     g.fillPath(moon);
                 }
+                break;
+            }
+            case Symbol::plasticGen:
+            {
+                // Central hub connected diagonally to 4 corner nodes
+                const float d = 5.4f;
+                const float rOuter = 1.8f;
+                const float rCenter = 3.6f;
+                g.drawLine(cx - d, cy - d, cx + d, cy + d, 1.6f);
+                g.drawLine(cx + d, cy - d, cx - d, cy + d, 1.6f);
+                g.fillEllipse(cx - rCenter, cy - rCenter, rCenter * 2.0f, rCenter * 2.0f);
+                g.fillEllipse(cx - d - rOuter, cy - d - rOuter, rOuter * 2.0f, rOuter * 2.0f);
+                g.fillEllipse(cx + d - rOuter, cy - d - rOuter, rOuter * 2.0f, rOuter * 2.0f);
+                g.fillEllipse(cx - d - rOuter, cy + d - rOuter, rOuter * 2.0f, rOuter * 2.0f);
+                g.fillEllipse(cx + d - rOuter, cy + d - rOuter, rOuter * 2.0f, rOuter * 2.0f);
+                break;
+            }
+            case Symbol::cellection:
+            {
+                // Top full bar + 3 bottom blocks (two left, one right)
+                const float wTotal = 16.0f;
+                const float left = cx - wTotal * 0.5f;
+                const float hBar = 4.6f;
+                const float topY = cy - 4.9f;
+                const float botY = topY + hBar + 0.9f;
+                const float blkW = 3.7f;
+                const float smallGap = 0.6f;
+                g.fillRect(left, topY, wTotal, hBar);
+                g.fillRect(left, botY, blkW, hBar);
+                g.fillRect(left + blkW + smallGap, botY, blkW, hBar);
+                g.fillRect(left + wTotal - blkW, botY, blkW, hBar);
                 break;
             }
         }

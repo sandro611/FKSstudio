@@ -360,7 +360,7 @@ private:
                FrankensteinAudioProcessor::patternCount> clipIterButtons;
     juce::TextButton muteMemoButton   { "MMO" };
     juce::TextButton sampleMemoButton { "SMO" };
-    juce::TextButton cellectionButton { "Cellection" };
+    SymbolButton cellectionButton { "Cellection", SymbolButton::Symbol::cellection, true };
     juce::ComboBox cellectionModeBox;
     int previousClipForMemo = 0;
     juce::ComboBox lengthBox;

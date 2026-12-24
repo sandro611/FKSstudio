@@ -1068,7 +1068,9 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     sampleMemoButton.onClick = [this] { processor.setSampleMemoEnabled(sampleMemoButton.getToggleState()); };
     addAndMakeVisible(sampleMemoButton);
 
-    styleMemoBtn(cellectionButton, "Cellection: cycle cell iterations on/off");
+    cellectionButton.setTooltip("Cellection: cycle cell iterations on/off");
+    cellectionButton.setClickingTogglesState(true);
+    cellectionButton.setColours(panelRaised, accent.darker(0.40f), dimText, accent);
     cellectionButton.setToggleState(processor.isIterationAutoCycleEnabled(), juce::dontSendNotification);
     cellectionButton.onClick = [this]
     {
@@ -2096,10 +2098,7 @@ void FrankensteinAudioProcessorEditor::remapColours()
     {
         sb->setColours(panelRaised, activeBg, textColour, themeAccent);
     }
-    cellectionButton.setColour(juce::TextButton::buttonColourId, panelRaised);
-    cellectionButton.setColour(juce::TextButton::buttonOnColourId, activeBg);
-    cellectionButton.setColour(juce::TextButton::textColourOffId, dimText);
-    cellectionButton.setColour(juce::TextButton::textColourOnId, lightMode ? textColour : themeAccent);
+    cellectionButton.setColours(panelRaised, activeBg, dimText, lightMode ? textColour : themeAccent);
     cellectionModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
     cellectionModeBox.setColour(juce::ComboBox::textColourId, textColour);
     cellectionModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
