@@ -149,6 +149,7 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
         static const int secs[] = { 0, 90, 150, 210, 300, 390, 480 };
         const int idx = juce::jlimit(0, 6, durationBox.getSelectedId() - 1);
         engine.getPlasticGen().setTargetDurationSec(secs[idx]);
+        refreshBlueprint();
     };
     addAndMakeVisible(durationBox);
 
@@ -157,9 +158,10 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     templateBox.addItem("Club Extended (96 Bars)", 3);
     templateBox.setSelectedId(2, juce::dontSendNotification);
     templateBox.setTooltip("Song structure template");
+    templateBox.onChange = [this] { refreshBlueprint(); };
     addAndMakeVisible(templateBox);
 
-    composeBtn.setTooltip("Arrange lanes into full song");
+    composeBtn.setTooltip("Arrange lanes using blueprint below");
     composeBtn.onClick = [this]
     {
         const auto genre = engine.getPlasticGen().getGenre();
@@ -168,7 +170,7 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
         const bool ok = engine.getPlasticGen().composeArrangement(engine, genre, tmpl);
         if (ok)
         {
-            composerStatusLabel.setText("Composed onto Arranger (Ctrl+Z to undo).", juce::dontSendNotification);
+            composerStatusLabel.setText("Composed with transitions (Ctrl+Z to undo).", juce::dontSendNotification);
             if (onArrangementComposed)
                 onArrangementComposed();
         }
@@ -179,12 +181,13 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     };
     addAndMakeVisible(composeBtn);
 
-    composerStatusLabel.setText("Uses each lane's first cell (or SEQ slot) to build a full song on the Arranger.",
+    composerStatusLabel.setText("Click blueprint sections to cycle type; right-click to change bars.",
                                 juce::dontSendNotification);
-    composerStatusLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
+    composerStatusLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
     addAndMakeVisible(composerStatusLabel);
 
     cachedTimeline.fill(0.0f);
+    refreshBlueprint();
     rebuildLaneRows();
     startTimer(350);
 }
@@ -194,9 +197,20 @@ PlasticGenView::~PlasticGenView()
     stopTimer();
 }
 
+void PlasticGenView::refreshBlueprint()
+{
+    const auto tmpl = static_cast<plasticgen::ComposeTemplate>(
+        juce::jlimit(0, 2, templateBox.getSelectedId() - 1));
+    const int bpb = juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
+    engine.getPlasticGen().rebuildEditablePlan(tmpl, engine.getTempo(), bpb);
+    cachedBlueprint = engine.getPlasticGen().getEditablePlan();
+    repaint();
+}
+
 void PlasticGenView::refreshLanes()
 {
     rebuildLaneRows();
+    cachedBlueprint = engine.getPlasticGen().getEditablePlan();
     repaint();
 }
 
@@ -233,11 +247,11 @@ void PlasticGenView::rebuildLaneRows()
         };
         row->addAndMakeVisible(row->roleBox);
 
-        row->statsLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
+        row->statsLabel.setFont(juce::Font(juce::FontOptions(10.2f)));
         row->statsLabel.setColour(juce::Label::textColourId, dimColour);
         row->addAndMakeVisible(row->statsLabel);
 
-        row->cmdLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
+        row->cmdLabel.setFont(juce::Font(juce::FontOptions(10.2f)));
         row->cmdLabel.setColour(juce::Label::textColourId, accentColour);
         row->addAndMakeVisible(row->cmdLabel);
 
@@ -338,7 +352,7 @@ void PlasticGenView::timerCallback()
         auto& row = *laneRows[i];
 
         const juce::String stats = (s.rmsDb <= -89.0f)
-            ? "RMS -- | PK -- | CORR --"
+            ? "RMS -- | PK -- | C -- | W --"
             : ("RMS " + juce::String(s.rmsDb, 1)
                + " | PK " + juce::String(s.peakDb, 1)
                + " | C " + juce::String(s.stereoCorrelation, 2)
@@ -361,9 +375,45 @@ void PlasticGenView::timerCallback()
     cachedTimeline = pg.getAggregatedTimeline();
     cachedMaxSection = pg.getMaxSectionSeen();
     cachedMaster = pg.getMasterSnapshot();
-    cachedComposePlan = pg.getLastComposePlan();
+    cachedBlueprint = pg.getEditablePlan();
 
     repaint();
+}
+
+void PlasticGenView::mouseDown(const juce::MouseEvent& event)
+{
+    const auto pos = event.getPosition();
+
+    // Check interactive section blueprint hits
+    for (const auto& h : blueprintHits)
+    {
+        if (h.rect.contains(pos))
+        {
+            if (event.mods.isPopupMenu() || event.mods.isShiftDown())
+                engine.getPlasticGen().adjustPlanSectionBars(h.index, event.mods.isShiftDown() ? -4 : 4);
+            else
+                engine.getPlasticGen().cyclePlanSectionType(h.index);
+            cachedBlueprint = engine.getPlasticGen().getEditablePlan();
+            repaint();
+            return;
+        }
+    }
+
+    // Check one-click suggestion APPLY button hits
+    for (const auto& h : applyHits)
+    {
+        if (h.rect.contains(pos))
+        {
+            if (engine.getPlasticGen().applySuggestion(engine, static_cast<size_t>(h.index)))
+            {
+                composerStatusLabel.setText("Applied suggestion.", juce::dontSendNotification);
+                engine.getPlasticGen().runAnalysis(engine);
+                cachedSuggestions = engine.getPlasticGen().getSuggestions();
+                repaint();
+            }
+            return;
+        }
+    }
 }
 
 void PlasticGenView::drawMeterBar(juce::Graphics& g, juce::Rectangle<int> r, float db,
@@ -394,6 +444,7 @@ void PlasticGenView::drawMeterBar(juce::Graphics& g, juce::Rectangle<int> r, flo
 
 void PlasticGenView::drawTimelinePanel(juce::Graphics& g, juce::Rectangle<int> area)
 {
+    blueprintHits.clear();
     g.setColour(panelColour);
     g.fillRoundedRectangle(area.toFloat(), 6.0f);
     g.setColour(lineColour);
@@ -402,40 +453,55 @@ void PlasticGenView::drawTimelinePanel(juce::Graphics& g, juce::Rectangle<int> a
     auto inner = area.reduced(12, 8);
     g.setColour(textColour);
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    g.drawText("4-BAR SECTION ENERGY TIMELINE", inner.removeFromTop(18), juce::Justification::centredLeft);
+    g.drawText("4-BAR ENERGY TIMELINE  &  EDITABLE BLUEPRINT", inner.removeFromTop(16), juce::Justification::centredLeft);
 
-    inner.removeFromTop(6);
-    if (!cachedComposePlan.empty())
+    inner.removeFromTop(4);
+
+    // Interactive section blueprint strip
+    if (!cachedBlueprint.empty())
     {
-        auto planStrip = inner.removeFromBottom(16);
-        inner.removeFromBottom(3);
+        auto planStrip = inner.removeFromBottom(22);
+        inner.removeFromBottom(4);
         int totalBars = 0;
-        for (const auto& sec : cachedComposePlan)
-            totalBars += sec.lengthBars;
+        for (const auto& sec : cachedBlueprint)
+            totalBars += juce::jmax(2, sec.lengthBars);
+
         if (totalBars > 0)
         {
             int x = planStrip.getX();
-            for (size_t i = 0; i < cachedComposePlan.size(); ++i)
+            for (size_t i = 0; i < cachedBlueprint.size(); ++i)
             {
-                const auto& sec = cachedComposePlan[i];
-                const int w = (i + 1 == cachedComposePlan.size())
+                const auto& sec = cachedBlueprint[i];
+                const int w = (i + 1 == cachedBlueprint.size())
                     ? (planStrip.getRight() - x)
-                    : juce::jmax(18, planStrip.getWidth() * sec.lengthBars / totalBars);
-                juce::Rectangle<int> seg(x, planStrip.getY(), w - 2, planStrip.getHeight());
-                g.setColour(raisedColour);
-                g.fillRoundedRectangle(seg.toFloat(), 2.0f);
-                g.setColour(dimColour);
+                    : juce::jmax(26, planStrip.getWidth() * sec.lengthBars / totalBars);
+                juce::Rectangle<int> seg(x, planStrip.getY(), juce::jmax(20, w - 2), planStrip.getHeight());
+                blueprintHits.push_back({ seg, static_cast<int>(i) });
+
+                const juce::Colour segCol = (sec.type == plasticgen::ComposeSectionType::DropChorus)
+                    ? accentColour.withAlpha(0.32f)
+                    : (sec.type == plasticgen::ComposeSectionType::Build)
+                        ? accentColour.withAlpha(0.18f)
+                        : raisedColour;
+                g.setColour(segCol);
+                g.fillRoundedRectangle(seg.toFloat(), 3.0f);
+                g.setColour(lineColour);
+                g.drawRoundedRectangle(seg.toFloat(), 3.0f, 1.0f);
+                g.setColour(textColour);
                 g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-                g.drawText(plasticgen::getSectionName(sec.type), seg, juce::Justification::centred, true);
+                const juce::String label = juce::String(plasticgen::getSectionName(sec.type)).substring(0, 5)
+                                         + " " + juce::String(sec.lengthBars) + "b";
+                g.drawText(label, seg, juce::Justification::centred, true);
                 x += w;
             }
         }
     }
+
     if (cachedMaxSection < 0)
     {
         g.setColour(dimColour);
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.drawText("Press Play to populate the 4-bar section energy chart.", inner, juce::Justification::centred);
+        g.setFont(juce::Font(juce::FontOptions(10.5f)));
+        g.drawText("Press Play to populate energy chart.", inner, juce::Justification::centred);
         return;
     }
 
@@ -448,9 +514,9 @@ void PlasticGenView::drawTimelinePanel(juce::Graphics& g, juce::Rectangle<int> a
     for (int i = 0; i < barsToShow; ++i)
     {
         const float norm = juce::jlimit(0.04f, 1.0f, cachedTimeline[static_cast<size_t>(i)] / maxVal);
-        const float h = static_cast<float>(inner.getHeight() - 14) * norm;
+        const float h = static_cast<float>(inner.getHeight() - 4) * norm;
         const float x = static_cast<float>(inner.getX()) + static_cast<float>(i) * barW + 1.0f;
-        const float y = static_cast<float>(inner.getBottom() - 14) - h;
+        const float y = static_cast<float>(inner.getBottom() - 2) - h;
         g.setColour(accentColour.withAlpha(0.35f + 0.65f * norm));
         g.fillRoundedRectangle(x, y, juce::jmax(2.0f, barW - 2.0f), h, 2.0f);
     }
@@ -480,17 +546,20 @@ void PlasticGenView::drawMasterPanel(juce::Graphics& g, juce::Rectangle<int> are
 
     inner.removeFromTop(4);
     g.setColour(dimColour);
-    g.setFont(juce::Font(juce::FontOptions(10.5f)));
-    const juce::String summary = "RMS " + (cachedMaster.rmsDb <= -89.0f ? "--" : juce::String(cachedMaster.rmsDb, 1))
-        + " dB   |   PK " + (cachedMaster.peakDb <= -89.0f ? "--" : juce::String(cachedMaster.peakDb, 1))
-        + " dB   |   CREST " + juce::String(cachedMaster.crestDb, 1)
-        + " dB   |   CORR " + juce::String(cachedMaster.stereoCorrelation, 2)
-        + "   |   WIDTH " + juce::String(cachedMaster.stereoWidth, 2);
+    g.setFont(juce::Font(juce::FontOptions(10.2f)));
+    const juce::String summary =
+        "LUFS " + (cachedMaster.shortTermLufs <= -69.0f ? "--" : juce::String(cachedMaster.shortTermLufs, 1))
+        + "  |  RMS " + (cachedMaster.rmsDb <= -89.0f ? "--" : juce::String(cachedMaster.rmsDb, 1))
+        + "  |  PK " + (cachedMaster.peakDb <= -89.0f ? "--" : juce::String(cachedMaster.peakDb, 1))
+        + "  |  CREST " + juce::String(cachedMaster.crestDb, 1)
+        + "  |  C " + juce::String(cachedMaster.stereoCorrelation, 2)
+        + "  |  W " + juce::String(cachedMaster.stereoWidth, 2);
     g.drawText(summary, inner.removeFromTop(16), juce::Justification::centredLeft);
 }
 
 void PlasticGenView::drawSuggestionsPanel(juce::Graphics& g, juce::Rectangle<int> area)
 {
+    applyHits.clear();
     g.setColour(panelColour);
     g.fillRoundedRectangle(area.toFloat(), 6.0f);
     g.setColour(lineColour);
@@ -510,11 +579,12 @@ void PlasticGenView::drawSuggestionsPanel(juce::Graphics& g, juce::Rectangle<int
         return;
     }
 
-    for (const auto& item : cachedSuggestions)
+    for (size_t idx = 0; idx < cachedSuggestions.size(); ++idx)
     {
         if (inner.getHeight() < 34)
             break;
 
+        const auto& item = cachedSuggestions[idx];
         auto card = inner.removeFromTop(44);
         inner.removeFromTop(5);
 
@@ -538,6 +608,17 @@ void PlasticGenView::drawSuggestionsPanel(juce::Graphics& g, juce::Rectangle<int
         g.setColour(tagCol);
         g.fillRoundedRectangle(stripe.toFloat(), 2.0f);
 
+        if (item.action != plasticgen::SuggestionItem::ActionKind::None)
+        {
+            auto btnRect = card.removeFromRight(60).reduced(6, 10);
+            applyHits.push_back({ btnRect, static_cast<int>(idx) });
+            g.setColour(accentColour.withAlpha(0.85f));
+            g.fillRoundedRectangle(btnRect.toFloat(), 3.0f);
+            g.setColour(accentColour.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
+            g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+            g.drawText("APPLY", btnRect, juce::Justification::centred, false);
+        }
+
         auto textArea = card.reduced(8, 4);
         auto topLine = textArea.removeFromTop(16);
         g.setColour(tagCol);
@@ -558,13 +639,11 @@ void PlasticGenView::paint(juce::Graphics& g)
 {
     g.fillAll(bgColour);
 
-    // Header bar background
     g.setColour(panelColour);
     g.fillRect(0, 0, getWidth(), 44);
     g.setColour(lineColour);
     g.fillRect(0, 43, getWidth(), 1);
 
-    // Left lane panel frame
     if (!laneHeaderRect.isEmpty())
     {
         auto laneFrame = laneHeaderRect.withBottom(laneViewport.getBottom() + 4);
@@ -583,7 +662,6 @@ void PlasticGenView::paint(juce::Graphics& g)
     drawMasterPanel(g, masterRect);
     drawSuggestionsPanel(g, suggestionsRect);
 
-    // Bottom composer bar
     g.setColour(panelColour);
     g.fillRoundedRectangle(composerBarRect.toFloat(), 6.0f);
     g.setColour(lineColour);
@@ -640,8 +718,7 @@ void PlasticGenView::resized()
     for (size_t i = 0; i < laneRows.size(); ++i)
         laneRows[i]->setBounds(0, static_cast<int>(i) * rowH, holderW, rowH);
 
-    // Right column: Timeline, Master Bus, Suggestions
-    timelineRect = body.removeFromTop(108);
+    timelineRect = body.removeFromTop(120);
     body.removeFromTop(8);
     masterRect = body.removeFromTop(126);
     body.removeFromTop(8);

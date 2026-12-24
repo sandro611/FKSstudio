@@ -5,6 +5,8 @@
 #include <atomic>
 #include <vector>
 
+#include "Loudness.h"
+
 namespace studio
 {
 class StudioEngine;
@@ -14,7 +16,7 @@ namespace plasticgen
 
 constexpr int kMaxLanes = 99;
 constexpr int kMaxSections = 64; // 64 x 4-bar blocks = 256 bars
-constexpr int kMaxComposeSections = 12;
+constexpr int kMaxComposeSections = 16;
 
 enum class Genre : int
 {
@@ -85,9 +87,23 @@ struct PurposeTarget
 struct SuggestionItem
 {
     enum class Category { Arrangement, Mixing, Mastering };
+    enum class ActionKind
+    {
+        None = 0,
+        ApplyLaneGain,
+        ApplyLaneWidth,
+        ApplyLaneMudCut,
+        ApplyLaneAir,
+        TransposeMidiUp,
+        ApplyMasterLoudness
+    };
+
     Category category = Category::Mixing;
     juce::String title;
     juce::String detail;
+    ActionKind action = ActionKind::None;
+    int targetLane = -1;
+    float actionValue = 0.0f;
 };
 
 struct ComposeSectionInfo
@@ -105,6 +121,7 @@ struct LaneTelemetrySnapshot
     bool allowAutoCorrect = true;
     float rmsDb = -90.0f;
     float peakDb = -90.0f;
+    float crestDb = 0.0f;
     float stereoCorrelation = 1.0f;
     float stereoWidth = 0.0f;
     float bandSubDb = -90.0f;
@@ -121,6 +138,7 @@ struct MasterTelemetrySnapshot
 {
     float rmsDb = -90.0f;
     float peakDb = -90.0f;
+    float shortTermLufs = -70.0f;
     float crestDb = 0.0f;
     float stereoCorrelation = 1.0f;
     float stereoWidth = 0.0f;
@@ -143,8 +161,8 @@ juce::StringArray getPurposeNames();
 juce::StringArray getRoleNames();
 const char* getSectionName(ComposeSectionType t);
 
-//  Native in-process replacement for PlasticGen's Master/Slave shared-memory engine.
-//  Hooks directly into StudioEngine's per-lane and master audio callbacks with zero IPC.
+//  Native in-process PlasticGen engine hooked directly into StudioEngine.
+//  Zero shared memory, zero temp files, lock-free on the audio thread.
 class PlasticGenEngine
 {
 public:
@@ -166,7 +184,6 @@ public:
     void setMood(Mood m) { selectedMood.store(static_cast<int>(m)); }
     Mood getMood() const { return static_cast<Mood>(selectedMood.load()); }
 
-    //  0 = use template bar count; > 0 = scale blueprint to fit target seconds at project BPM.
     void setTargetDurationSec(int seconds) { targetDurationSec.store(juce::jlimit(0, 1200, seconds)); }
     int getTargetDurationSec() const { return targetDurationSec.load(); }
 
@@ -185,9 +202,16 @@ public:
     void setLaneAllowAutoCorrect(int laneIndex, bool allow);
     bool getLaneAllowAutoCorrect(int laneIndex) const;
 
-    //  Analysis (message thread; called from timer when liveAnalysis is on, or manually).
+    //  Analysis (message thread).
     void runAnalysis(const StudioEngine& engine);
     void resetTimeline();
+    bool applySuggestion(StudioEngine& engine, size_t suggestionIndex);
+
+    //  Editable section blueprint (message thread).
+    void rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int beatsPerBar);
+    void cyclePlanSectionType(int index);
+    void adjustPlanSectionBars(int index, int deltaBars);
+    std::vector<ComposeSectionInfo> getEditablePlan() const;
 
     //  Snapshots for PlasticGenView.
     std::vector<SuggestionItem> getSuggestions() const;
@@ -197,7 +221,8 @@ public:
     MasterTelemetrySnapshot getMasterSnapshot() const;
     std::vector<ComposeSectionInfo> getLastComposePlan() const;
 
-    //  Native Whole-Song Composer: arranges existing lanes/cells directly onto the Arranger timeline.
+    //  Native Whole-Song Composer: uses multiple cells/SEQ slots, tracker iterations,
+    //  BuildHPF automation sweeps, MIDI velocity ramps, and the editable blueprint.
     bool composeArrangement(StudioEngine& engine, Genre genre, ComposeTemplate tmpl);
 
 private:
@@ -209,9 +234,9 @@ private:
         // Telemetry (written by audio thread, read by analysis)
         std::atomic<float> rmsDb { -90.0f };
         std::atomic<float> peakDb { -90.0f };
+        std::atomic<float> crestDb { 0.0f };
         std::atomic<float> stereoCorrelation { 1.0f };
         std::atomic<float> stereoWidth { 0.0f };
-        std::atomic<float> midiAvgVelocity { 0.0f };
         std::atomic<float> bandSubDb { -90.0f };
         std::atomic<float> bandLowMidDb { -90.0f };
         std::atomic<float> bandHighMidDb { -90.0f };
@@ -220,6 +245,7 @@ private:
         std::atomic<float> midiAvgPitch { 60.0f };
         std::atomic<float> midiPolyphony { 0.0f };
         std::atomic<float> midiNotesPerSec { 0.0f };
+        std::atomic<float> midiAvgVelocity { 0.0f };
         std::atomic<int> highestSectionSeen { -1 };
         std::array<std::atomic<float>, kMaxSections> sectionEnergy {};
         std::array<std::atomic<float>, kMaxSections> sectionMidiDensity {};
@@ -244,6 +270,7 @@ private:
         juce::SmoothedValue<float> smoothedWidth;
         float lastAppliedMudDb = 0.0f;
         float lastAppliedAirDb = 0.0f;
+        float dynamicMudEnv = 0.0f;
         int activeMidiNotes = 0;
         float smoothedNotesPerSec = 0.0f;
         float lastMidiPitchAvg = 60.0f;
@@ -260,9 +287,10 @@ private:
                              float& highMidDbOut, float& highDbOut);
     };
 
-    TrackRole inferRole(const LaneSlot& s) const;
+    TrackRole inferRole(const LaneSlot& s, const juce::String& laneName) const;
     static uint8_t computeMaskForRole(Genre genre, Mood mood, TrackRole role,
                                       ComposeSectionType sec, int occurrenceIndex);
+    static void recomputePlanStartBars(std::vector<ComposeSectionInfo>& plan);
 
     double currentSampleRate = 48000.0;
     std::atomic<int> selectedGenre { static_cast<int>(Genre::Electronic) };
@@ -275,9 +303,10 @@ private:
     std::array<LaneSlot, kMaxLanes> laneSlots;
     std::array<BandSplitState, kMaxLanes> laneDsp;
 
-    // Master bus state
+    // Master bus state + true K-weighted short-term LUFS (ITU-R BS.1770-4 via Loudness.h)
     std::atomic<float> masterRmsDb { -90.0f };
     std::atomic<float> masterPeakDb { -90.0f };
+    std::atomic<float> masterShortTermLufs { -70.0f };
     std::atomic<float> masterCorr { 1.0f };
     std::atomic<float> masterWidth { 0.0f };
     std::atomic<float> masterSubDb { -90.0f };
@@ -292,11 +321,17 @@ private:
     BandSplitState masterDsp;
     juce::dsp::Limiter<float> masterLimiter;
 
-    // Analysis results (guarded by analysisLock)
+    loudness::KWeightingFilters kWeights;
+    std::array<loudness::BiquadState, 2> kPreState;
+    std::array<loudness::BiquadState, 2> kRlbState;
+    double lufsPowerEma = 0.0;
+
+    // Analysis results & editable blueprint (guarded by analysisLock)
     mutable juce::CriticalSection analysisLock;
     std::vector<SuggestionItem> suggestions;
     std::array<float, kMaxSections> aggregatedTimeline {};
     int maxSectionSeen = -1;
+    std::vector<ComposeSectionInfo> editablePlan;
     std::vector<ComposeSectionInfo> lastComposePlan;
 };
 

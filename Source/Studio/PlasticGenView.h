@@ -10,8 +10,8 @@
 namespace studio
 {
 
-//  PlasticGen page: native whole-song analysis, Auto-Correct DSP hub,
-//  and Arranger-integrated Song Composer.
+//  PlasticGen page: native whole-song analysis (true LUFS), dynamic Auto-Correct DSP hub,
+//  one-click suggestion Apply buttons, interactive section blueprint strip, and Song Composer.
 class PlasticGenView final : public juce::Component, private juce::Timer
 {
 public:
@@ -25,6 +25,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent& event) override;
 
     //  Called after Song Composer writes a new arrangement onto the lanes.
     std::function<void()> onArrangementComposed;
@@ -32,6 +33,7 @@ public:
 private:
     void timerCallback() override;
     void rebuildLaneRows();
+    void refreshBlueprint();
     void drawTimelinePanel(juce::Graphics& g, juce::Rectangle<int> area);
     void drawMasterPanel(juce::Graphics& g, juce::Rectangle<int> area);
     void drawSuggestionsPanel(juce::Graphics& g, juce::Rectangle<int> area);
@@ -86,19 +88,23 @@ private:
     juce::TextButton composeBtn { "COMPOSE TO ARRANGER" };
     juce::Label composerStatusLabel;
 
-    // Cached layout rectangles for paint()
+    // Cached layout rectangles for paint() & mouseDown()
     juce::Rectangle<int> laneHeaderRect;
     juce::Rectangle<int> timelineRect;
     juce::Rectangle<int> masterRect;
     juce::Rectangle<int> suggestionsRect;
     juce::Rectangle<int> composerBarRect;
 
+    struct HitRect { juce::Rectangle<int> rect; int index = -1; };
+    std::vector<HitRect> blueprintHits;
+    std::vector<HitRect> applyHits;
+
     // Cached snapshots
     std::vector<plasticgen::SuggestionItem> cachedSuggestions;
     std::array<float, plasticgen::kMaxSections> cachedTimeline {};
     int cachedMaxSection = -1;
     plasticgen::MasterTelemetrySnapshot cachedMaster {};
-    std::vector<plasticgen::ComposeSectionInfo> cachedComposePlan;
+    std::vector<plasticgen::ComposeSectionInfo> cachedBlueprint;
 };
 
 } // namespace studio
