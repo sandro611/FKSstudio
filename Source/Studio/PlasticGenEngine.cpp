@@ -28,6 +28,61 @@ inline bool containsAny(const juce::String& lower, std::initializer_list<const c
             return true;
     return false;
 }
+
+const char* roleKeyFromEnum(TrackRole r)
+{
+    switch (r)
+    {
+        case TrackRole::KickDrums:  return "KickDrums";
+        case TrackRole::BassSub:    return "BassSub";
+        case TrackRole::ChordsKeys: return "ChordsKeys";
+        case TrackRole::LeadSynth:  return "LeadSynth";
+        case TrackRole::Vocals:     return "Vocals";
+        case TrackRole::FXAmbience: return "FXAmbience";
+        case TrackRole::MasterBus:  return "MasterBus";
+        case TrackRole::Auto:
+        default:                    return "Auto";
+    }
+}
+
+TrackRole parseRoleKey(const juce::String& s)
+{
+    const auto k = s.trim().toLowerCase();
+    if (k.contains("kick") || k.contains("drum")) return TrackRole::KickDrums;
+    if (k.contains("bass") || k.contains("sub"))  return TrackRole::BassSub;
+    if (k.contains("chord") || k.contains("key") || k.contains("pad")) return TrackRole::ChordsKeys;
+    if (k.contains("lead") || k.contains("synth") || k.contains("arp")) return TrackRole::LeadSynth;
+    if (k.contains("vocal") || k.contains("vox")) return TrackRole::Vocals;
+    if (k.contains("fx") || k.contains("amb"))    return TrackRole::FXAmbience;
+    if (k.contains("master"))                     return TrackRole::MasterBus;
+    return TrackRole::Auto;
+}
+
+const char* sectionKeyFromEnum(ComposeSectionType t)
+{
+    switch (t)
+    {
+        case ComposeSectionType::Intro:      return "Intro";
+        case ComposeSectionType::Verse:      return "Verse";
+        case ComposeSectionType::Build:      return "Build";
+        case ComposeSectionType::DropChorus: return "DropChorus";
+        case ComposeSectionType::Breakdown:  return "Breakdown";
+        case ComposeSectionType::Outro:      return "Outro";
+        default:                             return "Intro";
+    }
+}
+
+ComposeSectionType parseSectionKey(const juce::String& s)
+{
+    const auto k = s.trim().toLowerCase();
+    if (k.contains("intro"))     return ComposeSectionType::Intro;
+    if (k.contains("verse"))     return ComposeSectionType::Verse;
+    if (k.contains("build"))     return ComposeSectionType::Build;
+    if (k.contains("drop") || k.contains("chorus")) return ComposeSectionType::DropChorus;
+    if (k.contains("break"))     return ComposeSectionType::Breakdown;
+    if (k.contains("outro"))     return ComposeSectionType::Outro;
+    return ComposeSectionType::Verse;
+}
 } // namespace
 
 GenreTargetProfile getGenreProfile(Genre g)
@@ -597,7 +652,16 @@ void PlasticGenEngine::recomputePlanStartBars(std::vector<ComposeSectionInfo>& p
 void PlasticGenEngine::rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int beatsPerBar)
 {
     std::vector<ComposeSectionInfo> plan;
-    if (tmpl == ComposeTemplate::QuickSketch)
+    {
+        const juce::ScopedLock sl(analysisLock);
+        if (loadedBrain.valid && !loadedBrain.arrangement.empty())
+            plan = loadedBrain.arrangement;
+    }
+    if (!plan.empty())
+    {
+        // Use loaded brain arrangement as the starting blueprint.
+    }
+    else if (tmpl == ComposeTemplate::QuickSketch)
     {
         plan = {
             { ComposeSectionType::Intro, 0, 4 },
@@ -715,7 +779,23 @@ void PlasticGenEngine::runAnalysis(const StudioEngine& engine)
     const auto genre = getGenre();
     const auto mood = getMood();
     const auto purpose = getPurpose();
-    const auto profile = getGenreProfile(genre);
+    auto profile = getGenreProfile(genre);
+    juce::String brainProfileName;
+    {
+        const juce::ScopedLock sl(analysisLock);
+        if (loadedBrain.valid && loadedBrain.hasTarget)
+        {
+            brainProfileName = loadedBrain.name;
+            profile.name = brainProfileName.toRawUTF8();
+            profile.targetSubRatio = loadedBrain.targetSubRatio;
+            profile.targetLowMidRatio = loadedBrain.targetLowMidRatio;
+            profile.targetHighMidRatio = loadedBrain.targetHighMidRatio;
+            profile.targetAirRatio = loadedBrain.targetAirRatio;
+            profile.idealCrestDb = loadedBrain.idealCrestDb;
+            profile.maxLowMidMudDb = loadedBrain.maxLowMidMudDb;
+            profile.requiresTightMonoSub = loadedBrain.requiresTightMonoSub;
+        }
+    }
     const auto pTarget = getPurposeTarget(purpose);
 
     const int numLanes = juce::jmin(engine.getNumLanes(), kMaxLanes);
@@ -1271,6 +1351,294 @@ uint8_t PlasticGenEngine::computeMaskForRole(Genre genre, Mood mood, TrackRole r
     return flags;
 }
 
+bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& errorOut)
+{
+    errorOut.clear();
+    if (!file.existsAsFile())
+    {
+        errorOut = "Brain file not found.";
+        return false;
+    }
+
+    juce::var parsed;
+    const auto parseResult = juce::JSON::parse(file.loadFileAsString(), parsed);
+    if (parseResult.failed() || !parsed.isObject())
+    {
+        errorOut = "Invalid JSON: " + parseResult.getErrorMessage();
+        return false;
+    }
+
+    auto* obj = parsed.getDynamicObject();
+    if (obj == nullptr)
+    {
+        errorOut = "Root JSON element must be an object.";
+        return false;
+    }
+
+    const juce::String fmt = obj->getProperty("format").toString();
+    if (fmt.isNotEmpty() && fmt != "pgbrain")
+    {
+        errorOut = "Unsupported format '" + fmt + "' (expected 'pgbrain').";
+        return false;
+    }
+
+    GenreBrain b;
+    b.valid = true;
+    b.version = juce::jmax(1, static_cast<int>(obj->getProperty("version")));
+    b.name = obj->getProperty("name").toString().trim();
+    if (b.name.isEmpty())
+        b.name = file.getFileNameWithoutExtension();
+    b.genreName = obj->getProperty("genre").toString().trim();
+    b.author = obj->getProperty("author").toString().trim();
+
+    if (const auto bpmVar = obj->getProperty("bpmRange"); bpmVar.isArray() && bpmVar.size() >= 2)
+    {
+        b.bpmMin = juce::jlimit(40, 240, static_cast<int>(bpmVar[0]));
+        b.bpmMax = juce::jlimit(b.bpmMin, 240, static_cast<int>(bpmVar[1]));
+    }
+
+    if (const auto tgtVar = obj->getProperty("target"); tgtVar.isObject())
+    {
+        if (auto* t = tgtVar.getDynamicObject())
+        {
+            b.hasTarget = true;
+            b.targetSubRatio = juce::jlimit(0.05f, 0.80f, static_cast<float>(static_cast<double>(t->getProperty("subRatio"))));
+            b.targetLowMidRatio = juce::jlimit(0.05f, 0.80f, static_cast<float>(static_cast<double>(t->getProperty("lowMidRatio"))));
+            b.targetHighMidRatio = juce::jlimit(0.05f, 0.80f, static_cast<float>(static_cast<double>(t->getProperty("highMidRatio"))));
+            b.targetAirRatio = juce::jlimit(0.05f, 0.80f, static_cast<float>(static_cast<double>(t->getProperty("airRatio"))));
+            b.idealCrestDb = juce::jlimit(2.0f, 24.0f, static_cast<float>(static_cast<double>(t->getProperty("idealCrestDb"))));
+            b.maxLowMidMudDb = juce::jlimit(-40.0f, -6.0f, static_cast<float>(static_cast<double>(t->getProperty("maxLowMidMudDb"))));
+            b.requiresTightMonoSub = static_cast<bool>(t->getProperty("requiresTightMonoSub"));
+        }
+    }
+
+    if (const auto arrVar = obj->getProperty("arrangement"); arrVar.isArray())
+    {
+        for (int i = 0; i < arrVar.size() && static_cast<int>(b.arrangement.size()) < kMaxComposeSections; ++i)
+        {
+            if (auto* sObj = arrVar[i].getDynamicObject())
+            {
+                ComposeSectionInfo info;
+                info.type = parseSectionKey(sObj->getProperty("section").toString());
+                info.lengthBars = juce::jlimit(2, 64, static_cast<int>(sObj->getProperty("bars")));
+                b.arrangement.push_back(info);
+            }
+        }
+        recomputePlanStartBars(b.arrangement);
+    }
+
+    if (const auto rrVar = obj->getProperty("roleRules"); rrVar.isObject())
+    {
+        if (auto* rr = rrVar.getDynamicObject())
+        {
+            for (const auto& prop : rr->getProperties())
+            {
+                const int rIdx = juce::jlimit(0, 6, static_cast<int>(parseRoleKey(prop.name.toString())));
+                if (auto* secMap = prop.value.getDynamicObject())
+                {
+                    for (const auto& sProp : secMap->getProperties())
+                    {
+                        const int sIdx = juce::jlimit(0, 5, static_cast<int>(parseSectionKey(sProp.name.toString())));
+                        if (auto* ruleObj = sProp.value.getDynamicObject())
+                        {
+                            BrainRoleRule rule;
+                            rule.active = ruleObj->hasProperty("active") ? static_cast<bool>(ruleObj->getProperty("active")) : true;
+                            rule.buildHpf = ruleObj->hasProperty("buildHpf") ? static_cast<bool>(ruleObj->getProperty("buildHpf")) : false;
+                            rule.octaveLift = ruleObj->hasProperty("octaveLift") ? static_cast<bool>(ruleObj->getProperty("octaveLift")) : false;
+                            rule.preDropMute = ruleObj->hasProperty("preDropMute") ? static_cast<bool>(ruleObj->getProperty("preDropMute")) : false;
+                            rule.gainScale = ruleObj->hasProperty("gainScale")
+                                                 ? juce::jlimit(0.0f, 2.0f, static_cast<float>(static_cast<double>(ruleObj->getProperty("gainScale"))))
+                                                 : 1.0f;
+                            rule.sourceSlot = ruleObj->hasProperty("sourceSlot")
+                                                  ? juce::jlimit(-1, 7, static_cast<int>(ruleObj->getProperty("sourceSlot")))
+                                                  : -1;
+                            b.roleRules[static_cast<size_t>(rIdx)][static_cast<size_t>(sIdx)] = rule;
+                            b.hasRoleRule[static_cast<size_t>(rIdx)][static_cast<size_t>(sIdx)] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (b.arrangement.empty() && !b.hasTarget)
+    {
+        errorOut = "Brain file contains neither arrangement nor target data.";
+        return false;
+    }
+
+    {
+        const juce::ScopedLock sl(analysisLock);
+        loadedBrain = std::move(b);
+        if (!loadedBrain.arrangement.empty())
+            editablePlan = loadedBrain.arrangement;
+    }
+    return true;
+}
+
+bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const juce::File& file,
+                                            const juce::String& brainName, juce::String& errorOut) const
+{
+    errorOut.clear();
+    const auto genre = getGenre();
+    const auto prof = getGenreProfile(genre);
+    const int bpb = juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
+    const double bpm = juce::jmax(40.0, engine.getTempo());
+
+    std::vector<ComposeSectionInfo> plan;
+    {
+        const juce::ScopedLock sl(analysisLock);
+        plan = editablePlan;
+    }
+    if (plan.empty())
+        return false;
+    recomputePlanStartBars(plan);
+
+    auto root = new juce::DynamicObject();
+    root->setProperty("format", "pgbrain");
+    root->setProperty("version", 1);
+    root->setProperty("name", brainName.isNotEmpty() ? brainName : file.getFileNameWithoutExtension());
+    root->setProperty("genre", prof.name);
+    root->setProperty("author", "FKSstudio User");
+
+    juce::Array<juce::var> bpmArr;
+    bpmArr.add(juce::jlimit(40, 240, static_cast<int>(std::round(bpm - 4.0))));
+    bpmArr.add(juce::jlimit(40, 240, static_cast<int>(std::round(bpm + 4.0))));
+    root->setProperty("bpmRange", bpmArr);
+
+    auto tgt = new juce::DynamicObject();
+    const float subDb = masterSubDb.load();
+    const float lmDb = masterLowMidDb.load();
+    const float hmDb = masterHighMidDb.load();
+    const float hiDb = masterHighDb.load();
+    const float subLin = dbToLin(subDb), lmLin = dbToLin(lmDb), hmLin = dbToLin(hmDb), hiLin = dbToLin(hiDb);
+    const float sumLin = subLin + lmLin + hmLin + hiLin;
+    if (sumLin > 0.001f)
+    {
+        tgt->setProperty("subRatio", static_cast<double>(subLin / sumLin));
+        tgt->setProperty("lowMidRatio", static_cast<double>(lmLin / sumLin));
+        tgt->setProperty("highMidRatio", static_cast<double>(hmLin / sumLin));
+        tgt->setProperty("airRatio", static_cast<double>(hiLin / sumLin));
+    }
+    else
+    {
+        tgt->setProperty("subRatio", static_cast<double>(prof.targetSubRatio));
+        tgt->setProperty("lowMidRatio", static_cast<double>(prof.targetLowMidRatio));
+        tgt->setProperty("highMidRatio", static_cast<double>(prof.targetHighMidRatio));
+        tgt->setProperty("airRatio", static_cast<double>(prof.targetAirRatio));
+    }
+    tgt->setProperty("idealCrestDb", static_cast<double>(prof.idealCrestDb));
+    tgt->setProperty("maxLowMidMudDb", static_cast<double>(prof.maxLowMidMudDb));
+    tgt->setProperty("requiresTightMonoSub", prof.requiresTightMonoSub);
+    root->setProperty("target", juce::var(tgt));
+
+    juce::Array<juce::var> arr;
+    for (const auto& sec : plan)
+    {
+        auto sObj = new juce::DynamicObject();
+        sObj->setProperty("section", sectionKeyFromEnum(sec.type));
+        sObj->setProperty("bars", sec.lengthBars);
+        arr.add(juce::var(sObj));
+    }
+    root->setProperty("arrangement", arr);
+
+    // Infer roleRules directly from where cells actually exist on each lane
+    auto rr = new juce::DynamicObject();
+    const int numLanes = juce::jmin(engine.getNumLanes(), kMaxLanes);
+    const int roles[] = {
+        static_cast<int>(TrackRole::KickDrums),
+        static_cast<int>(TrackRole::BassSub),
+        static_cast<int>(TrackRole::ChordsKeys),
+        static_cast<int>(TrackRole::LeadSynth),
+        static_cast<int>(TrackRole::Vocals),
+        static_cast<int>(TrackRole::FXAmbience)
+    };
+    for (int rInt : roles)
+    {
+        const auto role = static_cast<TrackRole>(rInt);
+        auto secMap = new juce::DynamicObject();
+        for (int sInt = 0; sInt < 6; ++sInt)
+        {
+            const auto secType = static_cast<ComposeSectionType>(sInt);
+            int seen = 0;
+            int activeCount = 0;
+            for (const auto& spec : plan)
+            {
+                if (spec.type != secType) continue;
+                const int secStart = spec.startBar * bpb;
+                const int secEnd = (spec.startBar + spec.lengthBars) * bpb;
+                for (int i = 0; i < numLanes; ++i)
+                {
+                    const auto* lane = engine.getLane(i);
+                    if (lane == nullptr) continue;
+                    if (inferRole(laneSlots[static_cast<size_t>(i)], lane->name) != role) continue;
+                    ++seen;
+                    if (auto clips = lane->getClips(); clips != nullptr)
+                    {
+                        for (const auto& c : *clips)
+                        {
+                            if (c.startBeat < secEnd && (c.startBeat + c.lengthBeats) > secStart)
+                            {
+                                ++activeCount;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (seen > 0)
+            {
+                const bool isActive = (activeCount * 2 >= seen);
+                auto ruleObj = new juce::DynamicObject();
+                ruleObj->setProperty("active", isActive);
+                ruleObj->setProperty("buildHpf", isActive && (secType == ComposeSectionType::Build));
+                ruleObj->setProperty("octaveLift", false);
+                ruleObj->setProperty("preDropMute", isActive && secType == ComposeSectionType::Build && role == TrackRole::KickDrums);
+                ruleObj->setProperty("gainScale", isActive ? 1.0 : 0.0);
+                ruleObj->setProperty("sourceSlot", -1);
+                secMap->setProperty(sectionKeyFromEnum(secType), juce::var(ruleObj));
+            }
+        }
+        if (secMap->getProperties().size() > 0)
+            rr->setProperty(roleKeyFromEnum(role), juce::var(secMap));
+        else
+            delete secMap;
+    }
+    root->setProperty("roleRules", juce::var(rr));
+
+    const juce::String jsonText = juce::JSON::toString(juce::var(root), false);
+    if (!file.replaceWithText(jsonText))
+    {
+        errorOut = "Could not write file: " + file.getFullPathName();
+        return false;
+    }
+    return true;
+}
+
+void PlasticGenEngine::clearLoadedBrain()
+{
+    const juce::ScopedLock sl(analysisLock);
+    loadedBrain = GenreBrain {};
+}
+
+bool PlasticGenEngine::hasLoadedBrain() const
+{
+    const juce::ScopedLock sl(analysisLock);
+    return loadedBrain.valid;
+}
+
+juce::String PlasticGenEngine::getLoadedBrainName() const
+{
+    const juce::ScopedLock sl(analysisLock);
+    return loadedBrain.valid ? loadedBrain.name : juce::String();
+}
+
+GenreBrain PlasticGenEngine::getLoadedBrain() const
+{
+    const juce::ScopedLock sl(analysisLock);
+    return loadedBrain;
+}
+
 bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, ComposeTemplate tmpl)
 {
     const int numLanes = juce::jmin(engine.getNumLanes(), kMaxLanes);
@@ -1294,6 +1662,11 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
     engine.pushUndoSnapshot();
     bool composedAny = false;
     const Mood mood = getMood();
+    GenreBrain activeBrain;
+    {
+        const juce::ScopedLock sl(analysisLock);
+        activeBrain = loadedBrain;
+    }
 
     for (int i = 0; i < numLanes; ++i)
     {
@@ -1339,7 +1712,25 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
         for (const auto& spec : blueprint)
         {
             const int occ = (spec.type == ComposeSectionType::DropChorus) ? dropCount++ : 0;
-            const uint8_t flags = computeMaskForRole(genre, mood, role, spec.type, occ);
+            uint8_t flags = computeMaskForRole(genre, mood, role, spec.type, occ);
+            float brainGainScale = 1.0f;
+            int brainSourceSlot = -1;
+            if (activeBrain.valid)
+            {
+                const int rIdx = juce::jlimit(0, 6, static_cast<int>(role));
+                const int sIdx = juce::jlimit(0, 5, static_cast<int>(spec.type));
+                if (activeBrain.hasRoleRule[static_cast<size_t>(rIdx)][static_cast<size_t>(sIdx)])
+                {
+                    const auto& rule = activeBrain.roleRules[static_cast<size_t>(rIdx)][static_cast<size_t>(sIdx)];
+                    flags = 0;
+                    if (rule.active)      flags |= SectionFlags::Active;
+                    if (rule.buildHpf)    flags |= SectionFlags::BuildHPF;
+                    if (rule.octaveLift)  flags |= SectionFlags::OctaveLift;
+                    if (rule.preDropMute) flags |= SectionFlags::PreDropMute;
+                    brainGainScale = juce::jlimit(0.0f, 2.0f, rule.gainScale);
+                    brainSourceSlot = rule.sourceSlot;
+                }
+            }
             const int secStartBeat = spec.startBar * bpb;
             const int secFullEndBeat = (spec.startBar + spec.lengthBars) * bpb;
 
@@ -1353,7 +1744,9 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
 
                 // Pick source variation based on section type when multiple cells/SEQ slots exist.
                 size_t srcIdx = 0;
-                if (sources.size() >= 2 && spec.type == ComposeSectionType::DropChorus)
+                if (brainSourceSlot >= 0 && !sources.empty())
+                    srcIdx = static_cast<size_t>(brainSourceSlot) % sources.size();
+                else if (sources.size() >= 2 && spec.type == ComposeSectionType::DropChorus)
                     srcIdx = 1;
                 else if (sources.size() >= 3 && spec.type == ComposeSectionType::Breakdown)
                     srcIdx = 2;
@@ -1362,7 +1755,7 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
 
                 const Clip& chosen = sources[srcIdx];
                 const int srcLen = juce::jmax(bpb, chosen.lengthBeats);
-                const float laneGainNorm = juce::jlimit(0.0f, 1.0f, lane->gain.load() * 0.5f);
+                const float laneGainNorm = juce::jlimit(0.0f, 1.0f, lane->gain.load() * 0.5f * brainGainScale);
 
                 // Transition automation curves for Intro fade-in, Build swell, Outro fade-out
                 if ((flags & SectionFlags::BuildHPF) != 0)

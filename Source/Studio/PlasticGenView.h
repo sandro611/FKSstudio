@@ -87,6 +87,12 @@ private:
     juce::ComboBox templateBox;
     juce::TextButton composeBtn { "COMPOSE TO ARRANGER" };
     juce::Label composerStatusLabel;
+    juce::Label brainLabel;
+    juce::TextButton loadBrainBtn { "LOAD BRAIN" };
+    juce::TextButton saveBrainBtn { "SAVE BRAIN" };
+    juce::TextButton clearBrainBtn { "CLEAR BRAIN" };
+    juce::Label brainStatusLabel;
+    std::unique_ptr<juce::FileChooser> brainChooser;
 
     // Cached layout rectangles for paint() & mouseDown()
     juce::Rectangle<int> laneHeaderRect;

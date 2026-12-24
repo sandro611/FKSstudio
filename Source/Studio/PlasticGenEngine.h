@@ -113,6 +113,42 @@ struct ComposeSectionInfo
     int lengthBars = 4;
 };
 
+struct BrainRoleRule
+{
+    bool active = true;
+    bool buildHpf = false;
+    bool octaveLift = false;
+    bool preDropMute = false;
+    float gainScale = 1.0f;
+    int sourceSlot = -1; // -1 = automatic variation pick
+};
+
+struct GenreBrain
+{
+    bool valid = false;
+    int version = 1;
+    juce::String name;
+    juce::String genreName;
+    juce::String author;
+    int bpmMin = 110;
+    int bpmMax = 140;
+
+    bool hasTarget = false;
+    float targetSubRatio = 0.32f;
+    float targetLowMidRatio = 0.18f;
+    float targetHighMidRatio = 0.25f;
+    float targetAirRatio = 0.25f;
+    float idealCrestDb = 7.5f;
+    float maxLowMidMudDb = -21.0f;
+    bool requiresTightMonoSub = true;
+
+    std::vector<ComposeSectionInfo> arrangement;
+    // roleRules[roleIndex 0..6][sectionIndex 0..5]
+    std::array<std::array<BrainRoleRule, 6>, 7> roleRules {};
+    std::array<std::array<bool, 6>, 7> hasRoleRule {};
+};
+
+
 struct LaneTelemetrySnapshot
 {
     int laneIndex = 0;
@@ -220,6 +256,15 @@ public:
     std::vector<LaneTelemetrySnapshot> getLaneSnapshots(int numLanes) const;
     MasterTelemetrySnapshot getMasterSnapshot() const;
     std::vector<ComposeSectionInfo> getLastComposePlan() const;
+
+    //  Genre Brain (.pgbrain JSON) loader & saver (message thread).
+    bool loadBrainFromFile(const juce::File& file, juce::String& errorOut);
+    bool saveBrainFromProject(const StudioEngine& engine, const juce::File& file,
+                              const juce::String& brainName, juce::String& errorOut) const;
+    void clearLoadedBrain();
+    bool hasLoadedBrain() const;
+    juce::String getLoadedBrainName() const;
+    GenreBrain getLoadedBrain() const;
 
     //  Native Whole-Song Composer: uses multiple cells/SEQ slots, tracker iterations,
     //  BuildHPF automation sweeps, MIDI velocity ramps, and the editable blueprint.
@@ -333,6 +378,7 @@ private:
     int maxSectionSeen = -1;
     std::vector<ComposeSectionInfo> editablePlan;
     std::vector<ComposeSectionInfo> lastComposePlan;
+    GenreBrain loadedBrain;
 };
 
 } // namespace plasticgen

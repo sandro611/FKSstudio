@@ -186,6 +186,85 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     composerStatusLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
     addAndMakeVisible(composerStatusLabel);
 
+    brainLabel.setText("BRAIN", juce::dontSendNotification);
+    brainLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    addAndMakeVisible(brainLabel);
+
+    loadBrainBtn.setTooltip("Load a .pgbrain genre model JSON file");
+    loadBrainBtn.onClick = [this]
+    {
+        brainChooser = std::make_unique<juce::FileChooser>(
+            "Load PlasticGen Brain (.pgbrain)",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+            "*.pgbrain;*.json");
+        brainChooser->launchAsync(juce::FileBrowserComponent::openMode
+                                      | juce::FileBrowserComponent::canSelectFiles,
+            [this](const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (!f.existsAsFile()) return;
+                juce::String err;
+                if (engine.getPlasticGen().loadBrainFromFile(f, err))
+                {
+                    cachedBlueprint = engine.getPlasticGen().getEditablePlan();
+                    engine.getPlasticGen().runAnalysis(engine);
+                    brainStatusLabel.setText("Loaded: " + engine.getPlasticGen().getLoadedBrainName(),
+                                             juce::dontSendNotification);
+                    clearBrainBtn.setEnabled(true);
+                    repaint();
+                }
+                else
+                {
+                    brainStatusLabel.setText("Error: " + err, juce::dontSendNotification);
+                }
+            });
+    };
+    addAndMakeVisible(loadBrainBtn);
+
+    saveBrainBtn.setTooltip("Save current project structure as a .pgbrain file");
+    saveBrainBtn.onClick = [this]
+    {
+        brainChooser = std::make_unique<juce::FileChooser>(
+            "Save PlasticGen Brain (.pgbrain)",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                .getChildFile("my_genre.pgbrain"),
+            "*.pgbrain");
+        brainChooser->launchAsync(juce::FileBrowserComponent::saveMode
+                                      | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+            [this](const juce::FileChooser& fc)
+            {
+                auto f = fc.getResult();
+                if (f == juce::File{}) return;
+                if (!f.hasFileExtension(".pgbrain"))
+                    f = f.withFileExtension(".pgbrain");
+                juce::String err;
+                if (engine.getPlasticGen().saveBrainFromProject(engine, f, f.getFileNameWithoutExtension(), err))
+                    brainStatusLabel.setText("Saved: " + f.getFileName(), juce::dontSendNotification);
+                else
+                    brainStatusLabel.setText("Error: " + err, juce::dontSendNotification);
+            });
+    };
+    addAndMakeVisible(saveBrainBtn);
+
+    clearBrainBtn.setTooltip("Revert to built-in genre rules");
+    clearBrainBtn.setEnabled(pg.hasLoadedBrain());
+    clearBrainBtn.onClick = [this]
+    {
+        engine.getPlasticGen().clearLoadedBrain();
+        clearBrainBtn.setEnabled(false);
+        refreshBlueprint();
+        engine.getPlasticGen().runAnalysis(engine);
+        brainStatusLabel.setText("Built-in rules active", juce::dontSendNotification);
+        repaint();
+    };
+    addAndMakeVisible(clearBrainBtn);
+
+    brainStatusLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
+    brainStatusLabel.setText(pg.hasLoadedBrain() ? ("Loaded: " + pg.getLoadedBrainName()) : "Built-in rules active",
+                             juce::dontSendNotification);
+    addAndMakeVisible(brainStatusLabel);
+
     cachedTimeline.fill(0.0f);
     refreshBlueprint();
     rebuildLaneRows();
@@ -289,7 +368,7 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
 
     for (auto* lbl : { &titleLabel, &composerLabel })
         lbl->setColour(juce::Label::textColourId, textColour);
-    for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel })
+    for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel, &brainLabel, &brainStatusLabel })
         lbl->setColour(juce::Label::textColourId, dimColour);
 
     for (auto* box : { &genreBox, &purposeBox, &moodBox, &durationBox, &templateBox })
@@ -307,7 +386,7 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
         tg->setColour(juce::ToggleButton::tickDisabledColourId, dimColour);
     }
 
-    for (auto* btn : { &analyzeBtn, &resetTimelineBtn })
+    for (auto* btn : { &analyzeBtn, &resetTimelineBtn, &loadBrainBtn, &saveBrainBtn, &clearBrainBtn })
     {
         btn->setColour(juce::TextButton::buttonColourId, raisedColour);
         btn->setColour(juce::TextButton::textColourOffId, textColour);
@@ -688,10 +767,11 @@ void PlasticGenView::resized()
     analyzeBtn.setBounds(topBar.removeFromRight(108));
 
     auto body = bounds.reduced(12, 10);
-    composerBarRect = body.removeFromBottom(48);
+    composerBarRect = body.removeFromBottom(82);
     body.removeFromBottom(10);
 
-    auto cb = composerBarRect.reduced(12, 8);
+    auto cbAll = composerBarRect.reduced(12, 8);
+    auto cb = cbAll.removeFromTop(30);
     composerLabel.setBounds(cb.removeFromLeft(84));
     moodLabel.setBounds(cb.removeFromLeft(42));
     moodBox.setBounds(cb.removeFromLeft(110));
@@ -704,6 +784,17 @@ void PlasticGenView::resized()
     composeBtn.setBounds(cb.removeFromLeft(168));
     cb.removeFromLeft(12);
     composerStatusLabel.setBounds(cb);
+
+    cbAll.removeFromTop(6);
+    auto bb = cbAll.removeFromTop(28);
+    brainLabel.setBounds(bb.removeFromLeft(84));
+    loadBrainBtn.setBounds(bb.removeFromLeft(108));
+    bb.removeFromLeft(6);
+    saveBrainBtn.setBounds(bb.removeFromLeft(108));
+    bb.removeFromLeft(6);
+    clearBrainBtn.setBounds(bb.removeFromLeft(108));
+    bb.removeFromLeft(12);
+    brainStatusLabel.setBounds(bb);
 
     const int leftW = juce::jlimit(440, 620, body.getWidth() * 48 / 100);
     auto leftCol = body.removeFromLeft(leftW);
