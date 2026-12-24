@@ -83,6 +83,13 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/SequencesView.cpp
     Source/Studio/PluginRack.cpp
     Source/Studio/CoreEffects.cpp
+    Source/Studio/CoreInstruments.cpp
+    Source/Studio/SliceScrambler/SliceScramblerProcessor.cpp
+    Source/Studio/SliceScrambler/SliceScramblerEditor.cpp
+    Source/Studio/FluxRack/FluxRackProcessor.cpp
+    Source/Studio/FluxRack/FluxRackEditor.cpp
+    Source/Studio/BeatToMidi/BeatToMidiProcessor.cpp
+    Source/Studio/BeatToMidi/BeatToMidiEditor.cpp
     Source/Studio/MixerView.cpp
     Source/Studio/PianoRollView.cpp
     Source/Studio/AudioClipPanel.cpp
