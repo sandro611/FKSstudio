@@ -1683,6 +1683,7 @@ void StudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     maxChunk = juce::jmax(4096, device->getCurrentBufferSizeSamples());
     masterBuffer.setSize(2, maxChunk, false, true, false);
     masterRack.prepare(sampleRate, maxChunk);
+    plasticGen.prepare(sampleRate, maxChunk);
     for (auto& lane : lanes)
         prepareLane(*lane);
 }
@@ -1816,6 +1817,19 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
         masterRack.process(masterSlice);
     }
 
+    if (numOut >= 2)
+    {
+        float* pgPtrs[2] = { out[0], out[1] };
+        juce::AudioBuffer<float> pgSlice(pgPtrs, 2, numSamples);
+        plasticGen.processMaster(pgSlice);
+    }
+    else if (numOut == 1)
+    {
+        float* pgPtrs[1] = { out[0] };
+        juce::AudioBuffer<float> pgSlice(pgPtrs, 1, numSamples);
+        plasticGen.processMaster(pgSlice);
+    }
+
     if (masterMono.load() && numOut >= 2)
     {
         for (int s = 0; s < numSamples; ++s)
@@ -1944,8 +1958,9 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
     for (auto& lane : lanes)
         anySolo = anySolo || lane->solo.load();
 
-    for (auto& lane : lanes)
+    for (size_t pgLaneIdx = 0; pgLaneIdx < lanes.size(); ++pgLaneIdx)
     {
+        auto& lane = lanes[pgLaneIdx];
         if (lane == nullptr)
             continue;
         const auto clips = lane->getClips();
@@ -2495,6 +2510,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
             lane->fxRack.process(part);
+            plasticGen.processLane(static_cast<int>(pgLaneIdx), part, lane->midi, startBeat, getBeatsPerBar(), isPlaying);
 
             if (audible)
             {
@@ -2730,6 +2746,23 @@ bool StudioEngine::saveProject(const juce::File& file)
         }
     }
 
+    {
+        auto* pgXml = root.createNewChildElement("PLASTICGEN");
+        pgXml->setAttribute("genre", static_cast<int>(plasticGen.getGenre()));
+        pgXml->setAttribute("mood", static_cast<int>(plasticGen.getMood()));
+        pgXml->setAttribute("durationSec", plasticGen.getTargetDurationSec());
+        pgXml->setAttribute("purpose", static_cast<int>(plasticGen.getPurpose()));
+        pgXml->setAttribute("autoCorrect", plasticGen.isGlobalAutoCorrectEnabled());
+        pgXml->setAttribute("liveAnalysis", plasticGen.isLiveAnalysisEnabled());
+        for (int i = 0; i < static_cast<int>(lanes.size()); ++i)
+        {
+            auto* lp = pgXml->createNewChildElement("LANE");
+            lp->setAttribute("index", i);
+            lp->setAttribute("role", static_cast<int>(plasticGen.getLaneRoleOverride(i)));
+            lp->setAttribute("allowAuto", plasticGen.getLaneAllowAutoCorrect(i));
+        }
+    }
+
     const bool ok = root.writeTo(file);
     if (ok)
         dirty.store(false);
@@ -2959,6 +2992,25 @@ bool StudioEngine::loadProject(const juce::File& file)
     {
         AutomationLaneList loaded;
         int maxId = 0;
+        if (auto* pgXml = xml->getChildByName("PLASTICGEN"))
+        {
+            plasticGen.setGenre(static_cast<plasticgen::Genre>(juce::jlimit(0, 11, pgXml->getIntAttribute("genre", 2))));
+            plasticGen.setMood(static_cast<plasticgen::Mood>(juce::jlimit(0, 5, pgXml->getIntAttribute("mood", 0))));
+            plasticGen.setTargetDurationSec(pgXml->getIntAttribute("durationSec", 0));
+            plasticGen.setPurpose(static_cast<plasticgen::UsePurpose>(juce::jlimit(0, 3, pgXml->getIntAttribute("purpose", 0))));
+            plasticGen.setGlobalAutoCorrect(pgXml->getBoolAttribute("autoCorrect", false));
+            plasticGen.setLiveAnalysis(pgXml->getBoolAttribute("liveAnalysis", true));
+            for (auto* lp : pgXml->getChildWithTagNameIterator("LANE"))
+            {
+                const int idx = lp->getIntAttribute("index", -1);
+                if (idx >= 0 && idx < plasticgen::kMaxLanes)
+                {
+                    plasticGen.setLaneRoleOverride(idx, static_cast<plasticgen::TrackRole>(juce::jlimit(0, 6, lp->getIntAttribute("role", 0))));
+                    plasticGen.setLaneAllowAutoCorrect(idx, lp->getBoolAttribute("allowAuto", true));
+                }
+            }
+        }
+
         if (auto* autoRoot = xml->getChildByName("AUTOMATION"))
         {
             for (auto* ae : autoRoot->getChildWithTagNameIterator("AUTOLANE"))

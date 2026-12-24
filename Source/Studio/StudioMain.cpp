@@ -10,6 +10,7 @@
 #include "PianoRollView.h"
 #include "AudioClipPanel.h"
 #include "BakeView.h"
+#include "PlasticGenView.h"
 #include "AutomationPanel.h"
 #include "../Editor.h"
 #include "../Shared.h"
@@ -707,7 +708,7 @@ class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
     StudioMainComponent()
-        : arranger(engine), sequencesView(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), bakeView(engine)
+        : arranger(engine), sequencesView(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), bakeView(engine), plasticGenView(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -736,11 +737,16 @@ public:
         seqBtn.setRadioGroupId(1);
         trackerBtn.setRadioGroupId(1);
         bakeBtn.setRadioGroupId(1);
+        plasticGenBtn.setRadioGroupId(1);
+        plasticGenBtn.setClickingTogglesState(true);
+        plasticGenBtn.setTooltip("PlasticGen");
         trackerBtn.setToggleState(true, juce::dontSendNotification);
         arrangerBtn.onClick = [this] { showPage(ActivePage::arranger); };
         seqBtn.onClick      = [this] { showPage(ActivePage::sequences); };
         trackerBtn.onClick  = [this] { showPage(ActivePage::tracker); };
         bakeBtn.onClick     = [this] { showPage(ActivePage::bake); };
+        plasticGenBtn.onClick = [this] { showPage(ActivePage::plasticgen); };
+        plasticGenView.onArrangementComposed = [this] { refreshLanes(); showPage(ActivePage::arranger); };
 
         mixerBtn.setToggleState(showingMixer, juce::dontSendNotification);
         mixerBtn.onClick = [this]
@@ -983,6 +989,8 @@ public:
         addChildComponent(trackerViewport);
         addChildComponent(sequencesView);
         addChildComponent(bakeView);
+        addAndMakeVisible(plasticGenBtn);
+        addChildComponent(plasticGenView);
 
         arranger.onEditLane = [this](int lane)
         {
@@ -1060,6 +1068,8 @@ public:
         mixerBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
         bakeBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        plasticGenBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
         autoBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(8);
@@ -1155,6 +1165,7 @@ public:
         sequencesView.setBounds(seqBody);
         trackerViewport.setBounds(fullBody);
         bakeView.setBounds(fullBody);
+        plasticGenView.setBounds(fullBody);
         if (trackerEditor != nullptr)
             trackerEditor->setSize(juce::jmax(1100, fullBody.getWidth()), juce::jmax(640, fullBody.getHeight()));
     }
@@ -1190,7 +1201,7 @@ public:
     }
 
 private:
-    enum class ActivePage { arranger, sequences, tracker, bake };
+    enum class ActivePage { arranger, sequences, tracker, bake, plasticgen };
     ActivePage activePage = ActivePage::tracker;
 
     bool performUndo()
@@ -1293,18 +1304,22 @@ private:
         const bool isSequences = (page == ActivePage::sequences);
         const bool isTracker   = (page == ActivePage::tracker);
         const bool isBake      = (page == ActivePage::bake);
+        const bool isPG        = (page == ActivePage::plasticgen);
         showingTracker = isTracker;
 
         arrangerBtn.setToggleState(isArranger, juce::dontSendNotification);
         seqBtn.setToggleState(isSequences, juce::dontSendNotification);
         trackerBtn.setToggleState(isTracker, juce::dontSendNotification);
         bakeBtn.setToggleState(isBake, juce::dontSendNotification);
+        plasticGenBtn.setToggleState(isPG, juce::dontSendNotification);
 
         arranger.setVisible(isArranger);
         sequencesView.setVisible(isSequences);
         syncBottomDocks();
         trackerViewport.setVisible(isTracker);
         bakeView.setVisible(isBake);
+        plasticGenView.setVisible(isPG);
+        if (isPG) plasticGenView.refreshLanes();
 
         if (isSequences)
             sequencesView.lanesChanged();
@@ -1313,6 +1328,7 @@ private:
             openLane(juce::jlimit(0, engine.getNumLanes() - 1, currentLane), -1);
         if (isBake)
             bakeView.refreshInfo();
+        plasticGenView.refreshLanes();
         resized();
     }
 
@@ -1564,6 +1580,11 @@ private:
         audioClipPanel.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        plasticGenView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        plasticGenBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        plasticGenBtn.setColour(juce::TextButton::buttonOnColourId, accent);
+        plasticGenBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        plasticGenBtn.setColour(juce::TextButton::textColourOnId, accent.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
         for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox, &timeSigBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
@@ -1584,6 +1605,7 @@ private:
     studio::AudioClipPanel audioClipPanel;
     studio::AutomationPanel automationPanel;
     studio::BakeView bakeView;
+    studio::PlasticGenView plasticGenView;
     juce::Viewport trackerViewport;
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -1592,6 +1614,7 @@ private:
     SymbolButton seqBtn      { "SEQ", SymbolButton::Symbol::seq, true };
     SymbolButton trackerBtn  { "TRACKER", SymbolButton::Symbol::tracker, true };
     SymbolButton bakeBtn     { "BAKE", SymbolButton::Symbol::bake, true };
+    juce::TextButton plasticGenBtn { "PG" };
     SymbolButton mixerBtn    { "MIXER", SymbolButton::Symbol::mixer, true };
     SymbolButton autoBtn     { "AUTO", SymbolButton::Symbol::autoCurve, true };
     juce::ComboBox laneBox;

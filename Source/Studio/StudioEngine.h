@@ -10,6 +10,7 @@
 #include "../Processor.h"
 #include "PluginRack.h"
 #include "Loudness.h"
+#include "PlasticGenEngine.h"
 
 //  FKStracker Studio: the engine behind the arranger. Every tracker lane is a complete FKStracker
 //  (8 tracks, 16 clips, all its effects) and the arranger decides when each of its clips plays.
@@ -378,6 +379,8 @@ public:
 
     //  ---- VST3 effects -----------------------------------------------------------------------
     PluginRack& getMasterRack() { return masterRack; }
+    plasticgen::PlasticGenEngine& getPlasticGen() { return plasticGen; }
+    const plasticgen::PlasticGenEngine& getPlasticGen() const { return plasticGen; }
     void setPluginsAlwaysOnTop(bool onTop);
     juce::AudioPluginFormatManager& getPluginFormatManager() { return pluginFormatManager; }
     juce::KnownPluginList& getKnownPlugins() { return knownPlugins; }
@@ -481,6 +484,7 @@ private:
 
     juce::CriticalSection lanesLock;
     std::vector<std::unique_ptr<Lane>> lanes;
+    plasticgen::PlasticGenEngine plasticGen;
 
     std::atomic<bool> playing { false };
     std::atomic<int> numScenes { defaultSequenceScenes };
