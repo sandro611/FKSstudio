@@ -311,6 +311,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
         layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "reverbPreDelay"), 1 }, tName + " Reverb Pre-Delay", NormalisableRange<float>(0.0f, 150.0f, 1.0f), 10.0f));
         layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "reverbWidth"), 1 }, tName + " Reverb Width", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f));
         layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "reverbMix"), 1 }, tName + " Reverb Mix", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 25.0f));
+
+        layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { trkParamId(channel, "delayOn"), 1 }, tName + " Delay On", false));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "delayTime"), 1 }, tName + " Delay Time", NormalisableRange<float>(10.0f, 2000.0f, 1.0f), 250.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "delayFeedback"), 1 }, tName + " Delay Feedback", NormalisableRange<float>(0.0f, 92.0f, 1.0f), 35.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "delaySpread"), 1 }, tName + " Delay Spread", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 20.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "delayMix"), 1 }, tName + " Delay Mix", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 30.0f));
+
+        layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { trkParamId(channel, "chorusOn"), 1 }, tName + " Chorus On", false));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "chorusRate"), 1 }, tName + " Chorus Rate", NormalisableRange<float>(0.05f, 5.0f, 0.01f), 0.6f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "chorusDepth"), 1 }, tName + " Chorus Depth", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 50.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "chorusDelay"), 1 }, tName + " Chorus Delay", NormalisableRange<float>(2.0f, 30.0f, 0.1f), 12.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "chorusMix"), 1 }, tName + " Chorus Mix", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 35.0f));
+
+        layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { trkParamId(channel, "phaserOn"), 1 }, tName + " Phaser On", false));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "phaserRate"), 1 }, tName + " Phaser Rate", NormalisableRange<float>(0.05f, 5.0f, 0.01f), 0.5f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "phaserDepth"), 1 }, tName + " Phaser Depth", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 70.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "phaserFeedback"), 1 }, tName + " Phaser Feedback", NormalisableRange<float>(-90.0f, 90.0f, 1.0f), 40.0f));
+        layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "phaserMix"), 1 }, tName + " Phaser Mix", NormalisableRange<float>(0.0f, 100.0f, 1.0f), 40.0f));
     }
 
     return { layout.begin(), layout.end() };
@@ -412,6 +430,24 @@ void FrankensteinAudioProcessor::cacheParameterPointers()
         fp.reverbPreDelay = parameters.getRawParameterValue(trkParamId(channel, "reverbPreDelay"));
         fp.reverbWidth = parameters.getRawParameterValue(trkParamId(channel, "reverbWidth"));
         fp.reverbMix = parameters.getRawParameterValue(trkParamId(channel, "reverbMix"));
+
+        fp.delayOn = parameters.getRawParameterValue(trkParamId(channel, "delayOn"));
+        fp.delayTime = parameters.getRawParameterValue(trkParamId(channel, "delayTime"));
+        fp.delayFeedback = parameters.getRawParameterValue(trkParamId(channel, "delayFeedback"));
+        fp.delaySpread = parameters.getRawParameterValue(trkParamId(channel, "delaySpread"));
+        fp.delayMix = parameters.getRawParameterValue(trkParamId(channel, "delayMix"));
+
+        fp.chorusOn = parameters.getRawParameterValue(trkParamId(channel, "chorusOn"));
+        fp.chorusRate = parameters.getRawParameterValue(trkParamId(channel, "chorusRate"));
+        fp.chorusDepth = parameters.getRawParameterValue(trkParamId(channel, "chorusDepth"));
+        fp.chorusDelay = parameters.getRawParameterValue(trkParamId(channel, "chorusDelay"));
+        fp.chorusMix = parameters.getRawParameterValue(trkParamId(channel, "chorusMix"));
+
+        fp.phaserOn = parameters.getRawParameterValue(trkParamId(channel, "phaserOn"));
+        fp.phaserRate = parameters.getRawParameterValue(trkParamId(channel, "phaserRate"));
+        fp.phaserDepth = parameters.getRawParameterValue(trkParamId(channel, "phaserDepth"));
+        fp.phaserFeedback = parameters.getRawParameterValue(trkParamId(channel, "phaserFeedback"));
+        fp.phaserMix = parameters.getRawParameterValue(trkParamId(channel, "phaserMix"));
     }
 }
 
@@ -433,7 +469,10 @@ void FrankensteinAudioProcessor::registerParameterListeners()
                                "xover1", "xover2", "xover3",
                                "satOn", "satDrive", "satWarmth", "satTone", "satMix", "satOutput",
                                "echoOn", "echoSync", "echoTime", "echoLines", "echoFeedback", "echoTone", "echoPingPong", "echoMix",
-                               "reverbOn", "reverbSize", "reverbDamping", "reverbPreDelay", "reverbWidth", "reverbMix" })
+                               "reverbOn", "reverbSize", "reverbDamping", "reverbPreDelay", "reverbWidth", "reverbMix",
+                               "delayOn", "delayTime", "delayFeedback", "delaySpread", "delayMix",
+                               "chorusOn", "chorusRate", "chorusDepth", "chorusDelay", "chorusMix",
+                               "phaserOn", "phaserRate", "phaserDepth", "phaserFeedback", "phaserMix" })
             add(trkParamId(channel, s));
 
         for (int b = 0; b < fx::kEqBands; ++b)
@@ -644,6 +683,31 @@ fx::TrackFxSettings FrankensteinAudioProcessor::readTrackFxFromParameters(int ch
     s.reverb.width = fp.reverbWidth->load();
     s.reverb.mix = fp.reverbMix->load();
 
+    if (fp.delayOn != nullptr)
+    {
+        s.delay.on = fp.delayOn->load() > 0.5f;
+        s.delay.timeMs = fp.delayTime->load();
+        s.delay.feedback = fp.delayFeedback->load();
+        s.delay.spread = fp.delaySpread->load();
+        s.delay.mix = fp.delayMix->load();
+    }
+    if (fp.chorusOn != nullptr)
+    {
+        s.chorus.on = fp.chorusOn->load() > 0.5f;
+        s.chorus.rate = fp.chorusRate->load();
+        s.chorus.depth = fp.chorusDepth->load();
+        s.chorus.delayMs = fp.chorusDelay->load();
+        s.chorus.mix = fp.chorusMix->load();
+    }
+    if (fp.phaserOn != nullptr)
+    {
+        s.phaser.on = fp.phaserOn->load() > 0.5f;
+        s.phaser.rate = fp.phaserRate->load();
+        s.phaser.depth = fp.phaserDepth->load();
+        s.phaser.feedback = fp.phaserFeedback->load();
+        s.phaser.mix = fp.phaserMix->load();
+    }
+
     s.sanitize();
     return s;
 }
@@ -710,6 +774,24 @@ void FrankensteinAudioProcessor::pushTrackFxToParameters(int channel, const fx::
     setParamPlain(parameters, trkParamId(channel, "reverbPreDelay"), s.reverb.preDelay);
     setParamPlain(parameters, trkParamId(channel, "reverbWidth"), s.reverb.width);
     setParamPlain(parameters, trkParamId(channel, "reverbMix"), s.reverb.mix);
+
+    setParamPlain(parameters, trkParamId(channel, "delayOn"), s.delay.on ? 1.0f : 0.0f);
+    setParamPlain(parameters, trkParamId(channel, "delayTime"), s.delay.timeMs);
+    setParamPlain(parameters, trkParamId(channel, "delayFeedback"), s.delay.feedback);
+    setParamPlain(parameters, trkParamId(channel, "delaySpread"), s.delay.spread);
+    setParamPlain(parameters, trkParamId(channel, "delayMix"), s.delay.mix);
+
+    setParamPlain(parameters, trkParamId(channel, "chorusOn"), s.chorus.on ? 1.0f : 0.0f);
+    setParamPlain(parameters, trkParamId(channel, "chorusRate"), s.chorus.rate);
+    setParamPlain(parameters, trkParamId(channel, "chorusDepth"), s.chorus.depth);
+    setParamPlain(parameters, trkParamId(channel, "chorusDelay"), s.chorus.delayMs);
+    setParamPlain(parameters, trkParamId(channel, "chorusMix"), s.chorus.mix);
+
+    setParamPlain(parameters, trkParamId(channel, "phaserOn"), s.phaser.on ? 1.0f : 0.0f);
+    setParamPlain(parameters, trkParamId(channel, "phaserRate"), s.phaser.rate);
+    setParamPlain(parameters, trkParamId(channel, "phaserDepth"), s.phaser.depth);
+    setParamPlain(parameters, trkParamId(channel, "phaserFeedback"), s.phaser.feedback);
+    setParamPlain(parameters, trkParamId(channel, "phaserMix"), s.phaser.mix);
 
     gPushingParameters = false;
 }

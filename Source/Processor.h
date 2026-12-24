@@ -484,6 +484,24 @@ private:
         std::atomic<float>* reverbPreDelay = nullptr;
         std::atomic<float>* reverbWidth = nullptr;
         std::atomic<float>* reverbMix = nullptr;
+
+        std::atomic<float>* delayOn = nullptr;
+        std::atomic<float>* delayTime = nullptr;
+        std::atomic<float>* delayFeedback = nullptr;
+        std::atomic<float>* delaySpread = nullptr;
+        std::atomic<float>* delayMix = nullptr;
+
+        std::atomic<float>* chorusOn = nullptr;
+        std::atomic<float>* chorusRate = nullptr;
+        std::atomic<float>* chorusDepth = nullptr;
+        std::atomic<float>* chorusDelay = nullptr;
+        std::atomic<float>* chorusMix = nullptr;
+
+        std::atomic<float>* phaserOn = nullptr;
+        std::atomic<float>* phaserRate = nullptr;
+        std::atomic<float>* phaserDepth = nullptr;
+        std::atomic<float>* phaserFeedback = nullptr;
+        std::atomic<float>* phaserMix = nullptr;
     };
 
     struct ParameterPointers
