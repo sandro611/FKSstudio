@@ -207,7 +207,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 continue;
 
             const auto area = clipRectFor(lane, c);
-            const auto selected = lane == selectedLane && c.id == selectedClipId;
+            const auto selected = isCellSelected(lane, c.id);
 
             g.setColour(colour.withAlpha(selected ? 0.42f : 0.24f));
             g.fillRoundedRectangle(area, 3.0f);
@@ -444,6 +444,14 @@ void TimelineCanvas::paint(juce::Graphics& g)
     g.setColour(background);
     g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
     g.drawText(timeText, badge.toNearestInt(), juce::Justification::centred, false);
+
+    if (drag == Drag::marquee && !marqueeRect.isEmpty())
+    {
+        g.setColour(accent.withAlpha(0.16f));
+        g.fillRect(marqueeRect);
+        g.setColour(accent.withAlpha(0.85f));
+        g.drawRect(marqueeRect, 1);
+    }
 }
 
 
@@ -700,21 +708,132 @@ void TimelineCanvas::addClipAt(int laneIndex, int startBeat, int pattern)
     list.push_back(clip);
     lane->setClips(std::move(list));
 
-    selectedLane = laneIndex;
-    selectedClipId = clip.id;
+    selectSingleCell(laneIndex, clip.id);
     repaint();
+}
+
+bool TimelineCanvas::isCellSelected(int lane, int clipId) const
+{
+    for (const auto& s : multiSelection)
+        if (s.lane == lane && s.clipId == clipId)
+            return true;
+    return lane == selectedLane && clipId == selectedClipId;
+}
+
+void TimelineCanvas::clearSelection()
+{
+    selectedLane = -1;
+    selectedClipId = -1;
+    multiSelection.clear();
+}
+
+void TimelineCanvas::selectSingleCell(int lane, int clipId)
+{
+    selectedLane = lane;
+    selectedClipId = clipId;
+    multiSelection.clear();
+    if (lane >= 0 && clipId >= 0)
+        multiSelection.push_back({ lane, clipId });
+}
+
+void TimelineCanvas::toggleCellSelection(int lane, int clipId)
+{
+    for (auto it = multiSelection.begin(); it != multiSelection.end(); ++it)
+    {
+        if (it->lane == lane && it->clipId == clipId)
+        {
+            multiSelection.erase(it);
+            if (!multiSelection.empty())
+            {
+                selectedLane = multiSelection.back().lane;
+                selectedClipId = multiSelection.back().clipId;
+            }
+            else
+            {
+                selectedLane = -1;
+                selectedClipId = -1;
+            }
+            return;
+        }
+    }
+    multiSelection.push_back({ lane, clipId });
+    selectedLane = lane;
+    selectedClipId = clipId;
+}
+
+double TimelineCanvas::getSelectedCellStartBeat() const
+{
+    double earliest = -1.0;
+    auto consider = [&](int laneIdx, int clipId)
+    {
+        if (laneIdx < 0 || clipId < 0)
+            return;
+        if (auto* lane = engine.getLane(laneIdx))
+        {
+            if (auto clips = lane->getClips())
+            {
+                for (const auto& c : *clips)
+                {
+                    if (c.id == clipId)
+                    {
+                        if (earliest < 0.0 || static_cast<double>(c.startBeat) < earliest)
+                            earliest = static_cast<double>(c.startBeat);
+                        break;
+                    }
+                }
+            }
+        }
+    };
+
+    if (!multiSelection.empty())
+    {
+        for (const auto& s : multiSelection)
+            consider(s.lane, s.clipId);
+    }
+    else
+    {
+        consider(selectedLane, selectedClipId);
+    }
+    return earliest;
 }
 
 void TimelineCanvas::deleteSelected()
 {
-    if (selectedLane < 0 || selectedClipId < 0)
+    if (multiSelection.empty() && (selectedLane < 0 || selectedClipId < 0))
         return;
-    const auto id = selectedClipId;
-    modifyClips(selectedLane, [id](ClipList& list)
+
+    std::vector<SelectedCell> toDelete = multiSelection;
+    if (toDelete.empty())
+        toDelete.push_back({ selectedLane, selectedClipId });
+
+    engine.pushUndoSnapshot();
+    const int numLanes = engine.getNumLanes();
+    for (int l = 0; l < numLanes; ++l)
     {
-        list.erase(std::remove_if(list.begin(), list.end(), [id](const Clip& c) { return c.id == id; }), list.end());
-    });
-    selectedClipId = -1;
+        std::vector<int> ids;
+        for (const auto& s : toDelete)
+            if (s.lane == l && s.clipId >= 0)
+                ids.push_back(s.clipId);
+        if (ids.empty())
+            continue;
+        if (auto* lane = engine.getLane(l))
+        {
+            if (auto existing = lane->getClips())
+            {
+                ClipList next = *existing;
+                next.erase(std::remove_if(next.begin(), next.end(),
+                                          [&ids](const Clip& c)
+                                          {
+                                              return std::find(ids.begin(), ids.end(), c.id) != ids.end();
+                                          }),
+                           next.end());
+                lane->setClips(std::move(next));
+            }
+        }
+    }
+    engine.markDirty();
+    clearSelection();
+    repaint();
 }
 
 void TimelineCanvas::chooseAudioFileForLane(int laneIndex, int startBeat)
@@ -1069,20 +1188,29 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
     }
 
     const auto hit = hitTest(event.getPosition());
+    grabKeyboardFocus();
+    const bool additive = event.mods.isShiftDown() || event.mods.isCommandDown();
+
     if (hit.lane < 0)
     {
-        selectedLane = -1;
-        selectedClipId = -1;
+        if (!additive)
+            clearSelection();
+        if (!event.mods.isPopupMenu())
+        {
+            drag = Drag::marquee;
+            marqueeStart = event.getPosition();
+            marqueeRect = juce::Rectangle<int>();
+            marqueeAdditive = additive;
+            marqueeBaseSelection = multiSelection;
+        }
         repaint();
         return;
     }
 
-    grabKeyboardFocus();
-    selectedLane = hit.lane;
-    selectedClipId = hit.clipId;
-
     if (hit.clipId < 0)
     {
+        if (!additive)
+            clearSelection();
         repaint();
         if (event.mods.isPopupMenu())
         {
@@ -1104,8 +1232,21 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
             }
             showPlaceClipMenu(hit.lane, startBeat);
         }
+        else
+        {
+            drag = Drag::marquee;
+            marqueeStart = event.getPosition();
+            marqueeRect = juce::Rectangle<int>();
+            marqueeAdditive = additive;
+            marqueeBaseSelection = multiSelection;
+        }
         return;
     }
+
+    if (additive)
+        toggleCellSelection(hit.lane, hit.clipId);
+    else
+        selectSingleCell(hit.lane, hit.clipId);
 
     if (hit.iteration >= 0)
     {
@@ -1156,6 +1297,50 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
     const auto snap = event.mods.isAltDown() ? 1 : juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
     const auto beat = beatAtX(event.x);
 
+    if (drag == Drag::marquee)
+    {
+        const auto p = event.getPosition();
+        marqueeRect = juce::Rectangle<int>::leftTopRightBottom(
+            juce::jmin(marqueeStart.x, p.x),
+            juce::jmin(marqueeStart.y, p.y),
+            juce::jmax(marqueeStart.x, p.x),
+            juce::jmax(marqueeStart.y, p.y));
+
+        multiSelection = marqueeAdditive ? marqueeBaseSelection : std::vector<SelectedCell>{};
+        selectedLane = -1;
+        selectedClipId = -1;
+
+        const auto mr = marqueeRect.toFloat();
+        const int numLanes = engine.getNumLanes();
+        for (int l = 0; l < numLanes; ++l)
+        {
+            if (auto* lane = engine.getLane(l))
+            {
+                if (auto clips = lane->getClips())
+                {
+                    for (const auto& c : *clips)
+                    {
+                        if (clipRectFor(l, c).intersects(mr))
+                        {
+                            bool exists = false;
+                            for (const auto& s : multiSelection)
+                                if (s.lane == l && s.clipId == c.id) { exists = true; break; }
+                            if (!exists)
+                                multiSelection.push_back({ l, c.id });
+                        }
+                    }
+                }
+            }
+        }
+        if (!multiSelection.empty())
+        {
+            selectedLane = multiSelection.front().lane;
+            selectedClipId = multiSelection.front().clipId;
+        }
+        repaint();
+        return;
+    }
+
     if (drag == Drag::loopStart)
     {
         const double snapped = juce::jmax(0.0, std::round(beat / snap) * snap);
@@ -1198,7 +1383,11 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
 
 void TimelineCanvas::mouseUp(const juce::MouseEvent&)
 {
+    const bool wasMarquee = (drag == Drag::marquee);
     drag = Drag::none;
+    marqueeRect = juce::Rectangle<int>();
+    if (wasMarquee)
+        repaint();
 }
 
 void TimelineCanvas::mouseMove(const juce::MouseEvent& event)
@@ -1320,12 +1509,36 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
         deleteSelected();
         return true;
     }
+    if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0))
+    {
+        multiSelection.clear();
+        const int numLanes = engine.getNumLanes();
+        for (int l = 0; l < numLanes; ++l)
+            if (auto* lane = engine.getLane(l))
+                if (auto clips = lane->getClips())
+                    for (const auto& c : *clips)
+                        multiSelection.push_back({ l, c.id });
+        if (!multiSelection.empty())
+        {
+            selectedLane = multiSelection.front().lane;
+            selectedClipId = multiSelection.front().clipId;
+        }
+        repaint();
+        return true;
+    }
     if (key == juce::KeyPress::spaceKey)
     {
         if (engine.isPlaying())
+        {
             engine.stop();
+        }
         else
+        {
+            const double cellBeat = getSelectedCellStartBeat();
+            if (cellBeat >= 0.0)
+                engine.setPositionBeats(cellBeat);
             engine.play();
+        }
         return true;
     }
     return false;

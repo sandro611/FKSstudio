@@ -71,14 +71,27 @@ private:
     void chooseAudioFileForLane(int laneIndex, int startBeat);
     void addClipAt(int laneIndex, int startBeat, int pattern = -1);
     void deleteSelected();
+public:
+    double getSelectedCellStartBeat() const;
+private:
 
     StudioEngine& engine;
     double pixelsPerBeat = 12.0;
 
+    struct SelectedCell { int lane = -1; int clipId = -1; };
     int selectedLane = -1;
     int selectedClipId = -1;
+    std::vector<SelectedCell> multiSelection;
+    bool isCellSelected(int lane, int clipId) const;
+    void clearSelection();
+    void selectSingleCell(int lane, int clipId);
+    void toggleCellSelection(int lane, int clipId);
 
-    enum class Drag { none, move, resize, loopStart, loopEnd };
+    enum class Drag { none, move, resize, loopStart, loopEnd, marquee };
+    juce::Point<int> marqueeStart;
+    juce::Rectangle<int> marqueeRect;
+    bool marqueeAdditive = false;
+    std::vector<SelectedCell> marqueeBaseSelection;
     Drag drag = Drag::none;
     int dragLane = -1;
     int dragClipId = -1;
@@ -143,6 +156,7 @@ public:
     void resized() override;
     void paint(juce::Graphics& g) override;
     void lanesChanged();
+    double getSelectedCellStartBeat() const { return canvas.getSelectedCellStartBeat(); }
 
     std::function<void(int lane, int pattern, int iteration)> onOpenClip;
     std::function<void(int lane, int clipId)> onOpenMidiClip;

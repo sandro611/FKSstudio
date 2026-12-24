@@ -1189,7 +1189,20 @@ public:
             return performRedo();
         if (key == juce::KeyPress::spaceKey)
         {
-            if (engine.isPlaying()) engine.stop(); else engine.play();
+            if (engine.isPlaying())
+            {
+                engine.stop();
+            }
+            else
+            {
+                if (activePage == ActivePage::arranger)
+                {
+                    const double cellBeat = arranger.getSelectedCellStartBeat();
+                    if (cellBeat >= 0.0)
+                        engine.setPositionBeats(cellBeat);
+                }
+                engine.play();
+            }
             return true;
         }
         if (key.getKeyCode() == juce::KeyPress::numberPadDecimalPoint || key.getTextCharacter() == '.')
