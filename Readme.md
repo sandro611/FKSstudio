@@ -151,7 +151,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
   - **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio cell at the start beat.
   - **MIDI / VST lanes** record incoming `noteOn`/`noteOff` events with exact beat positions and velocities (`1..127`) into a new MIDI cell on stop.
 - **Keyboard shortcuts**:
-  - `Space` – Play / Stop
+  - `Space` – Play / Stop (when stopped on the **Arranger** with a cell selected, starts playback from that cell or the earliest selected cell)
   - **Numpad `.`** (or `.` when no text field is focused) – Jump playhead straight to **`001:1`**
   - `Ctrl+S` / `Cmd+S` – Save (overwrites current project file, or opens Save As if unsaved)
   - `Ctrl+Shift+S` / `Cmd+Shift+S` – Save As
@@ -161,6 +161,8 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 ### Lane types & external I/O
 
 Click the pinned **+ ADD LANE** button (top-left of the ruler strip, always visible when scrolling) on the Arrange page to add up to **99 total lanes** (left double-click empty space on Tracker, MIDI, or VST lanes to create a cell; scroll vertically with the mouse wheel or scrollbar, `Alt + Wheel` horizontally, `Ctrl/Cmd + Wheel` to zoom):
+
+On the **Arranger** timeline, left-drag on empty space to draw a **marquee selection box** around multiple cells (`Shift`/`Ctrl` toggles or adds to selection, `Ctrl+A` selects all cells, and `Delete`/`Backspace` removes all selected cells in one undo step). Pressing `Space` while stopped starts playback from the selected cell (or earliest selected cell).
 
 - **Tracker Lane** – A full 8-track, 16-cell FKStracker instance.
 - **Audio Lane** – Waveform audio cells on the timeline, with OS **drag-and-drop** audio file placement (`.wav`, `.aiff`, `.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `.wma`; bar snap, `Alt` for 1-beat snap), **audio interface input** selector, and **`MON`** live input monitoring toggle.
@@ -242,10 +244,14 @@ Open the **`BAKE`** page to render the arrangement offline:
 
 Open the **`PG`** page in the top bar for a native, in-process whole-song analyzer, Auto-Correct DSP hub, and Song Composer (ported directly into `StudioEngine` with no external Master/Slave VST3 pair or shared-memory bus required):
 
-- **Per-lane & Master telemetry**: Automatically monitors every lane in real time with a 4-band TPT spectral split (`<100 Hz`, `100–400 Hz`, `400 Hz–3 kHz`, `>3 kHz`), RMS, peak, stereo correlation, stereo width, MIDI note density/average pitch/polyphony/velocity (with `AllNotesOff`/`AllSoundOff` panic reset), and a 4-bar section energy timeline.
-- **Genre, Target & Analysis**: Choose from **12 genres** (`Rock`, `Pop`, `Electronic`, `Techno`, `House`, `Trance`, `R&B`, `Dubstep`, `Drum & Bass`, `Electro`, `Hip-Hop`, `Hardcore`) and **4 loudness/ceiling targets** (`Streaming -14 LUFS`, `Club / DJ -7 LUFS`, `Broadcast -23 LUFS`, `Rough Demo -12 LUFS`). Surfaces Arrangement, Mixing, and Mastering suggestions (clipping, headroom, 250 Hz masking, low-end phase/correlation, low-register MIDI clashes, overcrowding, flat energy contrast, low sub, dark top-end, and over-compression).
-- **Auto-Correct DSP**: Toggle **`AUTO-CORRECT`** globally (plus per-lane **`AUTO`** opt-in/out and manual **Role** overrides) to apply smoothed gain trim, stereo width scaling, a 250 Hz peaking mud cut, a 4 kHz air high shelf, and a Master Bus true-peak limiter (`80 ms` release).
-- **Whole-Song Composer (Mood, Duration & Genre)**: Pick a **Genre**, **Mood** (`Neutral`, `Dark`, `Uplifting`, `Aggressive`, `Minimal`, `Chill`), **Length** (`Auto (Template)`, `1:30`, `2:30`, `3:30`, `5:00`, `6:30`, `8:00`), and **Template** (`Quick Sketch 32 Bars`, `Standard Song 64 Bars`, `Club Extended 96 Bars`), then click **`COMPOSE TO ARRANGER`**. PlasticGen reads each lane's first Arranger cell (or first populated `SEQ` slot), scales section lengths proportionally to match the requested duration at the current project BPM, applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt), shows the resulting section blueprint strip (`Intro` / `Verse` / `Build` / `Drop/Chorus` / `Breakdown` / `Outro`), and writes the arrangement onto the timeline.
+- **Per-lane & Master telemetry**: Automatically monitors every lane in real time with a 4-band TPT spectral split (`<100 Hz`, `100–400 Hz`, `400 Hz–3 kHz`, `>3 kHz`), RMS, peak, transient **crest factor**, stereo correlation, stereo width, MIDI note density/average pitch/polyphony/velocity (with `AllNotesOff`/`AllSoundOff` panic reset), a 4-bar section energy timeline, and live **K-weighted short-term `LUFS`** (ITU-R BS.1770-4 via `Loudness.h`, `~1.5 s` EMA) on the Master Bus panel.
+- **Smarter `Auto` role detection**: Infers each lane's role from lane-name hints (such as `kick`, `drum`, `snare`, `hat`, `perc`, `clap`, `bass`, `sub`, `808`, `vox`, `vocal`, `fx`, `riser`, `lead`, `arp`, `chord`, `pad`, `key`, `piano`) and transient crest factor (`> 14.5 dB` routes to `KickDrums`) before falling back to MIDI and spectral heuristics.
+- **Genre, Target & One-Click Suggestions**: Choose from **12 genres** (`Rock`, `Pop`, `Electronic`, `Techno`, `House`, `Trance`, `R&B`, `Dubstep`, `Drum & Bass`, `Electro`, `Hip-Hop`, `Hardcore`) and **4 loudness/ceiling targets** (`Streaming -14 LUFS`, `Club / DJ -7 LUFS`, `Broadcast -23 LUFS`, `Rough Demo -12 LUFS`). Surfaces Arrangement, Mixing, and Mastering suggestions (clipping, headroom, 250 Hz masking, low-end phase/correlation, low-register MIDI clashes, overcrowding, flat energy contrast, low sub, dark top-end, and over-compression). Actionable cards include clickable **`APPLY`** buttons to apply lane gain, width/mono, dynamic mud cut, air shelf, `+12 st` MIDI transpose (with undo snapshot), or master loudness gain directly.
+- **Auto-Correct DSP**: Toggle **`AUTO-CORRECT`** globally (plus per-lane **`AUTO`** opt-in/out and manual **Role** overrides) to apply smoothed gain trim, stereo width scaling, a **dynamic 250 Hz peaking mud cut** (scaled proportionally to instantaneous low-mid energy above `-28 dBFS`), a 4 kHz air high shelf, K-weighted LUFS-driven master loudness targeting, and a Master Bus true-peak limiter (`80 ms` release).
+- **Whole-Song Composer & Interactive Blueprint**: Pick a **Genre**, **Mood** (`Neutral`, `Dark`, `Uplifting`, `Aggressive`, `Minimal`, `Chill`), **Length** (`Auto (Template)`, `1:30`, `2:30`, `3:30`, `5:00`, `6:30`, `8:00`), and **Template** (`Quick Sketch 32 Bars`, `Standard Song 64 Bars`, `Club Extended 96 Bars`), edit the **section blueprint strip** directly (**left-click** cycles section type, **right-click** adds 4 bars, **`Shift`-click** removes 4 bars; changing `Template` or `Length` refreshes the plan), then click **`COMPOSE TO ARRANGER`**. PlasticGen:
+  - Collects up to **8 source cell variations per lane** (Arranger cells first, then populated `SEQ` slots) and selects distinct variations across `Drop/Chorus`, `Breakdown`, and `Intro`/`Outro`.
+  - Scales section lengths proportionally to the requested duration at the current project BPM and applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt).
+  - Writes real transition automation: `laneGain` automation lanes for Intro fade-ins, Build swells, and Outro fade-outs, Build MIDI note velocity ramps (`0.60x` -> `1.00x`), and scaled audio cell gains across transitions.
 - **Project persistence**: Genre, mood, target duration, target purpose, `AUTO-CORRECT`, `LIVE ANALYSIS`, and per-lane role overrides / `AUTO` toggles save inside the project XML under `<PLASTICGEN>`.
 
 ### Preferences & GPU-accelerated OpenGL GUI
@@ -295,7 +301,9 @@ FKSstudio/
 │       ├── AudioClipPanel.h / AudioClipPanel.cpp
 │       ├── AutomationPanel.h / AutomationPanel.cpp
 │       ├── Loudness.h
-│       └── BakeView.h / BakeView.cpp
+│       ├── BakeView.h / BakeView.cpp
+│       ├── PlasticGenEngine.h / PlasticGenEngine.cpp
+│       └── PlasticGenView.h / PlasticGenView.cpp
 ├── Tests/
 │   ├── engine_test.cpp
 │   ├── fx_test.cpp
