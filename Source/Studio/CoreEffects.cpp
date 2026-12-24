@@ -1,4 +1,5 @@
 #include "CoreEffects.h"
+#include "FluxRack/FluxRackProcessor.h"
 #include "../Shared.h"
 
 #include <algorithm>
@@ -2206,15 +2207,24 @@ juce::AudioProcessorEditor* CoreEffectProcessor::createEditor()
 
 //  ---- Public API --------------------------------------------------------------------------------
 
+static const CoreEffectInfo kFluxRackInfo {
+    "core_fluxrack",
+    "FluxRack",
+    "Multi-Effects",
+    "8-module serial multi-FX (grain, phaser, drive/ring, delay, reverb, flange, mod, echo).",
+    0x464B0505
+};
+
 const std::vector<CoreEffectInfo>& getCoreEffectCatalog()
 {
     static const std::vector<CoreEffectInfo> catalog = []
     {
         std::vector<CoreEffectInfo> list;
         const auto& specs = getEffectSpecs();
-        list.reserve(specs.size());
+        list.reserve(specs.size() + 1);
         for (const auto& s : specs)
             list.push_back(s.info);
+        list.push_back(kFluxRackInfo);
         return list;
     }();
     return catalog;
@@ -2236,6 +2246,8 @@ const std::vector<const char*>& getCoreEffectCategories()
 
 const CoreEffectInfo* findCoreEffect(const juce::String& nameOrId)
 {
+    if (nameOrId.equalsIgnoreCase(kFluxRackInfo.id) || nameOrId.equalsIgnoreCase(kFluxRackInfo.name))
+        return &kFluxRackInfo;
     if (const auto* s = findSpec(nameOrId))
         return &s->info;
     return nullptr;
@@ -2266,6 +2278,8 @@ juce::PluginDescription makeCoreEffectDescription(const CoreEffectInfo& info)
 
 std::unique_ptr<juce::AudioPluginInstance> createCoreEffectInstance(const juce::String& nameOrId)
 {
+    if (nameOrId.equalsIgnoreCase(kFluxRackInfo.id) || nameOrId.equalsIgnoreCase(kFluxRackInfo.name))
+        return std::make_unique<fluxrack::FluxRackAudioProcessor>();
     if (const auto* s = findSpec(nameOrId))
         return std::make_unique<CoreEffectProcessor>(*s);
     return nullptr;

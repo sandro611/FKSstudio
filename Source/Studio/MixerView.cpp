@@ -423,9 +423,11 @@ void ChannelStrip::rebuildSlots()
                 r->setBypassed(i, !slotRows[static_cast<size_t>(i)]->bypassBtn.getToggleState());
         };
 
-        const bool isCore = rack->isCoreEffect(i);
+        const bool isCoreFx = rack->isCoreEffect(i);
+        const bool isCoreInst = rack->isCoreInstrument(i);
+        const bool isCore = isCoreFx || isCoreInst;
         row->nameBtn.setButtonText(isCore ? ("* " + name) : name);
-        row->nameBtn.setTooltip((isCore ? "Open Core Effect: " : "Open VST3: ") + name);
+        row->nameBtn.setTooltip((isCoreInst ? "Open Core Instrument: " : (isCoreFx ? "Open Core Effect: " : "Open VST3: ")) + name);
         row->nameBtn.setColour(juce::TextButton::buttonColourId, isCore ? panelRaised.brighter(0.06f) : panelRaised);
         row->nameBtn.setColour(juce::TextButton::textColourOffId, bypassed ? dimText : (isCore ? accent.brighter(0.15f) : textColour));
         row->nameBtn.onClick = [this, i]
@@ -494,6 +496,33 @@ void ChannelStrip::showAddEffectMenu()
 {
     juce::PopupMenu menu;
 
+    // ---- Section 0: Built-in Core Instruments (lane racks only) ----
+    const int coreInstIdBase = 2001;
+    std::vector<juce::String> coreInstIds;
+    if (!isMaster())
+    {
+        const auto& instCatalog = getCoreInstrumentCatalog();
+        const auto& instCats = getCoreInstrumentCategories();
+        juce::PopupMenu instMenu;
+        for (const char* catName : instCats)
+        {
+            juce::PopupMenu catMenu;
+            for (const auto& inst : instCatalog)
+            {
+                if (std::strcmp(inst.category, catName) != 0)
+                    continue;
+                const int itemId = coreInstIdBase + static_cast<int>(coreInstIds.size());
+                coreInstIds.emplace_back(inst.id);
+                catMenu.addItem(itemId, inst.name);
+            }
+            if (catMenu.getNumItems() > 0)
+                instMenu.addSubMenu(catName, catMenu);
+        }
+        menu.addSectionHeader("CORE INSTRUMENTS");
+        menu.addSubMenu("Core Instruments", instMenu);
+        menu.addSeparator();
+    }
+
     // ---- Section 1: Built-in Core Effects (grouped into 7 categories) ----
     const int coreIdBase = 1;
     std::vector<juce::String> coreIds;
@@ -546,8 +575,10 @@ void ChannelStrip::showAddEffectMenu()
     juce::Component::SafePointer<ChannelStrip> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addFxBtn),
                        [safe,
+                        coreInstIds = std::move(coreInstIds),
                         coreIds = std::move(coreIds),
                         selectable = std::move(selectable),
+                        coreInstIdBase,
                         coreIdBase,
                         vstIdBase,
                         loadFileId,
@@ -567,6 +598,18 @@ void ChannelStrip::showAddEffectMenu()
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
                                                    "VST3 Scan Complete",
                                                    "Scanned " + juce::String(count) + " plugin file(s).");
+            return;
+        }
+
+        if (result >= coreInstIdBase && result < coreInstIdBase + static_cast<int>(coreInstIds.size()))
+        {
+            const auto& instId = coreInstIds[static_cast<size_t>(result - coreInstIdBase)];
+            juce::String err;
+            const bool ok = safe->engine.addLaneCoreInstrument(safe->laneIndex, instId, err);
+            if (!ok)
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                       "Core Instrument Load Failed", err);
+            safe->rebuildSlots();
             return;
         }
 

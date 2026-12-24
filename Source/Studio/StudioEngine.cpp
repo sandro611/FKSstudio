@@ -424,6 +424,17 @@ bool StudioEngine::addMasterCoreEffect(const juce::String& nameOrId, juce::Strin
     return masterRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
 }
 
+bool StudioEngine::addLaneCoreInstrument(int laneIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr)
+    {
+        errorOut = "Invalid lane index.";
+        return false;
+    }
+    return lane->fxRack.addCoreInstrument(nameOrId, sampleRate, maxChunk, errorOut);
+}
+
 void StudioEngine::loadSettings()
 {
     std::unique_ptr<juce::XmlElement> xml;

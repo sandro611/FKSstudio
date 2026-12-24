@@ -202,6 +202,14 @@ bool PluginRack::isCoreEffect(int index) const
     return isCoreEffectDescription(slots[static_cast<size_t>(index)]->description);
 }
 
+bool PluginRack::isCoreInstrument(int index) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (index < 0 || index >= static_cast<int>(slots.size()))
+        return false;
+    return isCoreInstrumentDescription(slots[static_cast<size_t>(index)]->description);
+}
+
 bool PluginRack::isBypassed(int index) const
 {
     const juce::ScopedLock scoped(lock);
@@ -314,6 +322,19 @@ bool PluginRack::addPlugin(const juce::PluginDescription& description,
             return false;
         }
     }
+    else if (isCoreInstrumentDescription(description))
+    {
+        instance = createCoreInstrumentInstance(description.fileOrIdentifier.isNotEmpty()
+                                                    ? description.fileOrIdentifier
+                                                    : description.name);
+        if (instance == nullptr)
+            instance = createCoreInstrumentInstance(description.name);
+        if (instance == nullptr)
+        {
+            errorOut = "Unknown Core Instrument: " + description.name;
+            return false;
+        }
+    }
     else
     {
         instance = formatManager.createPluginInstance(description, sr, bs, errorOut);
@@ -354,6 +375,21 @@ bool PluginRack::addCoreEffect(const juce::String& nameOrId,
     }
     juce::AudioPluginFormatManager unusedFm;
     return addPlugin(makeCoreEffectDescription(*info), unusedFm, sampleRate, maxBlockSize, errorOut);
+}
+
+bool PluginRack::addCoreInstrument(const juce::String& nameOrId,
+                                   double sampleRate,
+                                   int maxBlockSize,
+                                   juce::String& errorOut)
+{
+    const auto* info = findCoreInstrument(nameOrId);
+    if (info == nullptr)
+    {
+        errorOut = "Unknown Core Instrument: " + nameOrId;
+        return false;
+    }
+    juce::AudioPluginFormatManager unusedFm;
+    return addPlugin(makeCoreInstrumentDescription(*info), unusedFm, sampleRate, maxBlockSize, errorOut);
 }
 
 void PluginRack::removePlugin(int index)

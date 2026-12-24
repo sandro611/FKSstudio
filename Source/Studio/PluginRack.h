@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "CoreEffects.h"
+#include "CoreInstruments.h"
 
 namespace studio
 {
@@ -51,6 +52,7 @@ public:
     int getNumSlots() const;
     juce::String getPluginName(int index) const;
     bool isCoreEffect(int index) const;
+    bool isCoreInstrument(int index) const;
     bool isBypassed(int index) const;
     void setBypassed(int index, bool shouldBypass);
     int getNumPluginParams(int slotIndex) const;
@@ -70,6 +72,11 @@ public:
                        double sampleRate,
                        int maxBlockSize,
                        juce::String& errorOut);
+
+    bool addCoreInstrument(const juce::String& nameOrId,
+                           double sampleRate,
+                           int maxBlockSize,
+                           juce::String& errorOut);
 
     void removePlugin(int index);
     void movePlugin(int fromIndex, int toIndex);
