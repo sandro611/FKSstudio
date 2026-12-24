@@ -28,6 +28,7 @@ Notes run down the screen and tracks run across. Each pattern line can contain a
   - [Automation Lanes & Record-Only mode](#automation-lanes--record-only-mode)
   - [Docked Mixer, Core Effects & VST3 Rack](#docked-mixer-core-effects--vst3-rack)
   - [Bake (offline export & loudness)](#bake-offline-export--loudness)
+  - [PlasticGen (Experimental)](#plasticgen-experimental)
   - [Preferences & GPU-accelerated OpenGL GUI](#preferences--gpu-accelerated-opengl-gui)
 - [Building and installation](#building-and-installation)
 - [Project layout](#project-layout)
@@ -143,7 +144,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 
 ### Navigation, transport & recording
 
-- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (2-second pause, `juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
+- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (2-second pause, `juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`PG`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
 - **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 - **Arm-first recording (`REC` then `PLAY`)**:
   - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
@@ -235,6 +236,18 @@ Open the **`BAKE`** page to render the arrangement offline:
 - Sample rates: `44.1 / 48 / 88.2 / 96 kHz`, configurable tail (`0–16 s`), Master FX toggle, and metadata.
 - **Loudness normalization** (ITU-R BS.1770-4 / EBU R128): presets for Streaming (`-14 LUFS`), Podcast (`-16 LUFS`), Club (`-9 LUFS`), Live broadcast (`-23 LUFS`), or Raw, with a stereo-linked 5 ms look-ahead peak limiter (`< -1.0 dBFS`) and 16-bit TPDF dither.
 
+### PlasticGen (Experimental)
+
+> **Note:** **PlasticGen** is **experimental** and under active development. Treat its analysis suggestions and auto-composed arrangements as starting points—you can always undo a composition with `Ctrl+Z` / `Cmd+Z`.
+
+Open the **`PG`** page in the top bar for a native, in-process whole-song analyzer, Auto-Correct DSP hub, and Song Composer (ported directly into `StudioEngine` with no external Master/Slave VST3 pair or shared-memory bus required):
+
+- **Per-lane & Master telemetry**: Automatically monitors every lane in real time with a 4-band TPT spectral split (`<100 Hz`, `100–400 Hz`, `400 Hz–3 kHz`, `>3 kHz`), RMS, peak, stereo correlation, stereo width, MIDI note density/average pitch/polyphony/velocity (with `AllNotesOff`/`AllSoundOff` panic reset), and a 4-bar section energy timeline.
+- **Genre, Target & Analysis**: Choose from **12 genres** (`Rock`, `Pop`, `Electronic`, `Techno`, `House`, `Trance`, `R&B`, `Dubstep`, `Drum & Bass`, `Electro`, `Hip-Hop`, `Hardcore`) and **4 loudness/ceiling targets** (`Streaming -14 LUFS`, `Club / DJ -7 LUFS`, `Broadcast -23 LUFS`, `Rough Demo -12 LUFS`). Surfaces Arrangement, Mixing, and Mastering suggestions (clipping, headroom, 250 Hz masking, low-end phase/correlation, low-register MIDI clashes, overcrowding, flat energy contrast, low sub, dark top-end, and over-compression).
+- **Auto-Correct DSP**: Toggle **`AUTO-CORRECT`** globally (plus per-lane **`AUTO`** opt-in/out and manual **Role** overrides) to apply smoothed gain trim, stereo width scaling, a 250 Hz peaking mud cut, a 4 kHz air high shelf, and a Master Bus true-peak limiter (`80 ms` release).
+- **Whole-Song Composer (Mood, Duration & Genre)**: Pick a **Genre**, **Mood** (`Neutral`, `Dark`, `Uplifting`, `Aggressive`, `Minimal`, `Chill`), **Length** (`Auto (Template)`, `1:30`, `2:30`, `3:30`, `5:00`, `6:30`, `8:00`), and **Template** (`Quick Sketch 32 Bars`, `Standard Song 64 Bars`, `Club Extended 96 Bars`), then click **`COMPOSE TO ARRANGER`**. PlasticGen reads each lane's first Arranger cell (or first populated `SEQ` slot), scales section lengths proportionally to match the requested duration at the current project BPM, applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt), shows the resulting section blueprint strip (`Intro` / `Verse` / `Build` / `Drop/Chorus` / `Breakdown` / `Outro`), and writes the arrangement onto the timeline.
+- **Project persistence**: Genre, mood, target duration, target purpose, `AUTO-CORRECT`, `LIVE ANALYSIS`, and per-lane role overrides / `AUTO` toggles save inside the project XML under `<PLASTICGEN>`.
+
 ### Preferences & GPU-accelerated OpenGL GUI
 
 Open **Preferences** from the top bar for four tabs:
@@ -296,4 +309,4 @@ FKSstudio/
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+See [LICENSE](https://www.google.com/search?q=LICENSE) for details.
