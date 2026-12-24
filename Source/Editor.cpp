@@ -2028,12 +2028,12 @@ void FrankensteinAudioProcessorEditor::setEmbedded(bool embedded)
 {
     pinButton.setVisible(!embedded);
     minimiseButton.setVisible(!embedded);
+    hostSyncButton.setVisible(!embedded);
     hostSyncButton.setEnabled(!embedded);
+    subtitleLabel.setText(embedded ? "Studio" : "Minimodule", juce::dontSendNotification);
     if (embedded)
-    {
-        hostSyncButton.setTooltip("In FKStracker Studio the arranger and its tempo drive this lane");
         setResizable(false, false);
-    }
+    resized();
 }
 void FrankensteinAudioProcessorEditor::applyUiScale(int choiceId)
 {
@@ -2818,18 +2818,19 @@ void FrankensteinAudioProcessorEditor::resized()
     subtitleLabel.setBounds(88, 24, 120, 14);
     runButton.setBounds(left, 74, 70, 30);
     hostSyncButton.setBounds(100, 74, 100, 30);
-    patternLabel.setBounds(214, 64, 84, 12);
-    patternBox.setBounds(214, 78, 84, 28);
-    lengthLabel.setBounds(306, 64, 104, 12);
-    lengthBox.setBounds(306, 78, 104, 28);
-    tempoLabel.setBounds(420, 64, 150, 12);
-    tempoSlider.setBounds(420, 80, 170, 24);
-    masterLabel.setBounds(602, 64, 130, 12);
-    masterSlider.setBounds(602, 80, 140, 24);
-    noteLabel.setBounds(754, 64, 120, 12);
-    noteInputBox.setBounds(754, 78, 104, 28);
-    velocityLabel.setBounds(866, 64, 100, 12);
-    velocitySlider.setBounds(866, 80, 92, 24);
+    const int syncGap = hostSyncButton.isVisible() ? 0 : 106;
+    patternLabel.setBounds(214 - syncGap, 64, 84, 12);
+    patternBox.setBounds(214 - syncGap, 78, 84, 28);
+    lengthLabel.setBounds(306 - syncGap, 64, 104, 12);
+    lengthBox.setBounds(306 - syncGap, 78, 104, 28);
+    tempoLabel.setBounds(420 - syncGap, 64, 150, 12);
+    tempoSlider.setBounds(420 - syncGap, 80, 170, 24);
+    masterLabel.setBounds(602 - syncGap, 64, 130, 12);
+    masterSlider.setBounds(602 - syncGap, 80, 140, 24);
+    noteLabel.setBounds(754 - syncGap, 64, 120, 12);
+    noteInputBox.setBounds(754 - syncGap, 78, 104, 28);
+    velocityLabel.setBounds(866 - syncGap, 64, 100, 12);
+    velocitySlider.setBounds(866 - syncGap, 80, 92, 24);
     clearButton.setBounds(getWidth() - 62, 78, 36, 28);
     lineLcd.setBounds(getWidth() - 292, 67, 126, 56);
     trackLabel.setBounds(left, 122, 100, 12);
