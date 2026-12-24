@@ -1,0 +1,37 @@
+PlasticGen - FKSstudio Integration License & Exception
+Copyright (c) 2026 PlasticGen (sandro611)
+All Rights Reserved.
+
+1. Scope of Exception
+Notwithstanding the restrictions in the main PlasticGen Proprietary
+Non-Commercial License, the copyright holder hereby grants FKSstudio (maintained
+by sandro611) a separate, non-exclusive license to copy, integrate, modify,
+compile, and distribute PlasticGen source code and binaries as an integrated
+component of FKSstudio and FKStracker Studio.
+
+2. Standalone Use Still Restricted
+This exception applies strictly to PlasticGen as integrated within FKSstudio.
+Third parties receiving FKSstudio may NOT extract, separate, copy, redistribute,
+modify for standalone use, or commercially exploit PlasticGen outside of
+FKSstudio without separate written permission from the copyright holder.
+
+3. Music & Output Ownership
+All audio, MIDI, arrangements, stems, songs, and other creative works generated,
+arranged, or rendered using PlasticGen ("Output") belong solely to the musician
+or creator who produced them, provided that the copy of PlasticGen (or FKSstudio
+containing PlasticGen) was legally acquired in compliance with its applicable
+license. The copyright holder claims no ownership or royalty rights over such
+Output, and eligible musicians are free to use, publish, perform, and monetize
+their Output commercially or non-commercially.
+
+4. Notice Preservation
+All copies of FKSstudio incorporating PlasticGen must retain the PlasticGen
+copyright notice and reference to this license and the main PlasticGen license.
+
+5. Disclaimer of Warranty and Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF,
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
