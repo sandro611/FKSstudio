@@ -224,11 +224,14 @@ Audio lanes display waveforms and status badges on cells, with a **LOAD** button
     - **Reverb & Delay (10)**: Space Designer, ChromaVerb, Quantec Room Simulator, SilverVerb, EnVerb, Delay Designer, Tape Delay, Tru-Tape Delay, Spring Box, Echo.
     - **Modulation (10)**: Chorus, Ensemble, Flanger, Phaser, Microphaser, Ringshifter, Rotor Cabinet, Scanner Vibrato, Tremolo, Spreader.
     - **Distortion & Filters (9)**: ChromaGlow, Bitcrusher, Clip Distortion, Overdrive, Phase Distortion, Vintage Drive, AutoFilter, EVOC 20 Filterbank/TrackOscillator, Spectral Gate.
-    - **Multi-Effects (4)**: Beat Breaker, Phat FX, Step FX, Remix FX.
+    - **Multi-Effects (5)**: Beat Breaker, Phat FX, Step FX, Remix FX, **FluxRack** (theme-synced multi-effects rack).
     - **Amps, Pedals & Pitch (6)**: Amp Designer, Bass Amp Designer, Pedalboard, Pitch Correction, Pitch Shifter, Vocal Transformer.
     - **Imaging, Metering & Utilities (8)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O.
   - **VST3 EFFECTS** – External scanned `.vst3` plugins plus **Load `.vst3` File...** and **Scan VST3 Folders**.
 - Inserted Core Effects display with a `* ` prefix and accent tint on the channel strip to distinguish them from VST3 inserts.
+- **CORE INSTRUMENTS** (shown at the top of the **`+ FX`** menu on non-Master lanes with a `* ` prefix and accent tint):
+  - **SliceScrambler** (`Sampler`) – Built-in slice sampler and scrambler synced live to the active FKSstudio theme.
+  - **Beat to MIDI** (`MIDI & Drums`) – Built-in onset and drum audio-to-MIDI analyzer synced live to the active FKSstudio theme.
 
 ### Bake (offline export & loudness)
 
@@ -252,6 +255,11 @@ Open the **`PG`** page in the top bar for a native, in-process whole-song analyz
   - Collects up to **8 source cell variations per lane** (Arranger cells first, then populated `SEQ` slots) and selects distinct variations across `Drop/Chorus`, `Breakdown`, and `Intro`/`Outro`.
   - Scales section lengths proportionally to the requested duration at the current project BPM and applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt).
   - Writes real transition automation: `laneGain` automation lanes for Intro fade-ins, Build swells, and Outro fade-outs, Build MIDI note velocity ramps (`0.60x` -> `1.00x`), and scaled audio cell gains across transitions.
+- **Genre Brains (`.pgbrain` JSON models)**: Use **`LOAD BRAIN`**, **`SAVE BRAIN`**, and **`CLEAR BRAIN`** in the bottom Composer bar to swap in custom genre models overriding spectral/dynamic targets (`target`), section arrangement (`arrangement`), and per-role section rules (`roleRules`: `active`, `buildHpf`, `octaveLift`, `preDropMute`, `gainScale`, `sourceSlot`). Starter brains live in `PlasticGenBrains/` (`techno_warehouse.pgbrain`, `hiphop_boom_bap.pgbrain`).
+  - **Building custom brains (`tools/train_pgbrain.py`)**: Pure-Python CLI script (uses `numpy` automatically if installed for faster FFTs) that scans a folder of MIDI stems (`.mid`/`.midi` from any DAW for BPM range, bar length, roles, and per-section activity) and/or 16/24/32-bit PCM `.wav` files (for 4-band spectral balance, crest factor, low-mid mud, and mono-sub check):
+    ```bash
+    python3 tools/train_pgbrain.py --input ./my_tracks --name "Deep Techno" --genre "Techno" --output deep_techno.pgbrain
+    ```
 - **Project persistence**: Genre, mood, target duration, target purpose, `AUTO-CORRECT`, `LIVE ANALYSIS`, and per-lane role overrides / `AUTO` toggles save inside the project XML under `<PLASTICGEN>`.
 
 ### Preferences & GPU-accelerated OpenGL GUI
@@ -298,12 +306,26 @@ FKSstudio/
 │       ├── PianoRollView.h / PianoRollView.cpp
 │       ├── PluginRack.h / PluginRack.cpp
 │       ├── CoreEffects.h / CoreEffects.cpp
+│       ├── CoreInstruments.h / CoreInstruments.cpp
+│       ├── SliceTypes.h / SliceVoice.h / WaveformComponent.h
+│       ├── SliceScramblerProcessor.h / SliceScramblerProcessor.cpp
+│       ├── SliceScramblerEditor.h / SliceScramblerEditor.cpp
+│       ├── FluxRackProcessor.h / FluxRackProcessor.cpp
+│       ├── FluxRackEditor.h / FluxRackEditor.cpp
+│       ├── Analyzer.h
+│       ├── BeatToMidiProcessor.h / BeatToMidiProcessor.cpp
+│       ├── BeatToMidiEditor.h / BeatToMidiEditor.cpp
 │       ├── AudioClipPanel.h / AudioClipPanel.cpp
 │       ├── AutomationPanel.h / AutomationPanel.cpp
 │       ├── Loudness.h
 │       ├── BakeView.h / BakeView.cpp
 │       ├── PlasticGenEngine.h / PlasticGenEngine.cpp
 │       └── PlasticGenView.h / PlasticGenView.cpp
+├── PlasticGenBrains/
+│   ├── techno_warehouse.pgbrain
+│   └── hiphop_boom_bap.pgbrain
+├── tools/
+│   └── train_pgbrain.py
 ├── Tests/
 │   ├── engine_test.cpp
 │   ├── fx_test.cpp
@@ -317,4 +339,4 @@ FKSstudio/
 
 ## License
 
-See [LICENSE](https://www.google.com/search?q=LICENSE) for details.
+See [LICENSE](LICENSE) for details.
