@@ -1,0 +1,58 @@
+FKStracker / FKSstudio - License & Third-Party Notice
+Copyright (c) 2026 sandro611
+
+1. APPLICATION LICENSE (GNU GPLv3)
+The FKSstudio and FKStracker source code that links against the JUCE framework
+is licensed under the GNU General Public License, version 3 (GPLv3), as set out
+in the accompanying LICENSE file.
+
+Anyone who distributes binaries built from this code under GPLv3 must comply
+with all GPLv3 obligations, including providing access to the corresponding
+source code under GPLv3.
+
+2. COMMERCIAL JUCE ALTERNATIVE (FUTURE RELEASES)
+Nothing in this notice waives the copyright owner's right to offer separate
+commercial licenses for future or independently licensed versions of this
+software, if and when distributed under a valid commercial JUCE license.
+
+3. TRADEMARKS, BRANDING & VISUAL IDENTITY (NO COPYING / NO REPLICATION)
+The GNU GPLv3 license does NOT grant any right to copy, replicate, imitate, or
+use the trademarks, product names, logos, custom symbols, or branding of the
+author, including:
+  - "FKStracker" / "FKStracker Studio" / "FrankensteinTracker"
+  - "PlasticGen" / "PlasticGen Brain Creator"
+  - "SliceScrambler", "FluxRack", and "Beat to MIDI"
+
+No copying or replication of these names, logos, or brand assets is permitted
+without prior written permission. Forks distributed under GPLv3 must use a
+distinct name and visual identity so they are not confused with official
+releases.
+
+4. SEPARATE PROPRIETARY TOOLS & ASSETS (NO COPYING / NO REPLICATION)
+This repository's GPLv3 license applies ONLY to the JUCE-linked FKSstudio /
+FKStracker source code in this repository. It does NOT cover separately
+developed, non-linked standalone tools or separately distributed assets,
+including:
+  - PlasticGen Brain Creator (governed by its own proprietary EULA/license);
+  - Separately distributed sample packs, preset banks, artwork, documentation,
+    and starter .pgbrain model files.
+
+With respect to those separate proprietary tools and assets ONLY, no copying,
+replication, redistribution, or reverse engineering is permitted except as
+expressly allowed in their separate license/EULA. Nothing in this notice
+restricts copying, modifying, or redistributing the GPLv3-licensed FKSstudio
+/ FKStracker source code itself under the terms of the GNU GPLv3.
+
+5. THIRD-PARTY SOFTWARE & LICENSES
+This project uses third-party open-source software, which remains the property
+of its respective owners and is governed by its own licenses:
+  - JUCE Framework (JUCE 8) - Copyright Raw Material Software Limited / PACE
+    Anti-Piracy, Inc., used under GPLv3 (https://juce.com/legal/juce-8-licence/).
+  - Standard C++ Library and platform SDKs (Windows SDK / macOS SDK / Linux
+    system libraries) under their respective licenses.
+  - Python, Tkinter, NumPy, and PyInstaller (used only in separate standalone
+    helper tools) under their respective PSF / BSD / GPL-compatible licenses.
+
+6. NO WARRANTY
+This software is provided "AS IS", without warranty of any kind, express or
+implied, as stated in Sections 15 and 16 of the GNU General Public License v3.
