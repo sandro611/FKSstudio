@@ -130,7 +130,7 @@ public:
     juce::AudioProcessorValueTreeState parameters;
 
     Cell getCell(int pattern, int channel, int line) const;
-    std::atomic<bool> alwaysOnTop { true };
+    std::atomic<bool> alwaysOnTop { false };
 
     Cell clipboardCell {};
     bool hasClipboardCell = false;

@@ -48,6 +48,7 @@ public:
     std::function<void(int)> onTrackSelected;
     std::function<void(int, int)> onCellSelected;
     std::function<void(const juce::String&)> onStatus;
+    std::function<void(int command, int fieldId)> onEffectParamFocus; // -1 clears; 0=X/XY/Slices, 1=Y, 2..5=Extra1..4
 
     //  Effect keys 1-9: held key + wheel edits a parameter of the effect under the mouse.
     bool effectKeyRepeat(int command);
@@ -299,6 +300,8 @@ private:
     void refreshTrackPlaybackButtons();
     void showClipIterationMenu(int clip, int iter);
     void refreshCellSelection(int line, int track);
+    void setHighlightedEffectParam(int command, int fieldId);
+    void paintOverChildren(juce::Graphics& g) override;
     void refreshSampleEditLabels();
     void refreshMidiTargetList(bool force = false);
     void commitSampleSettings();
@@ -406,6 +409,7 @@ private:
     std::array<juce::Label, 4> commandExtraLabel;
     std::array<juce::String, 4> commandExtraName;
     int configuredExtraCommand = -1;
+    int highlightedParamField = -1;
 
     WheelSlider trimStartSlider;
     WheelSlider trimEndSlider;

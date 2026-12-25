@@ -296,12 +296,31 @@ bool TrackerGrid::effectKeyRepeat(int command)
     return false;
 }
 
+static int effectFieldToUiIndex(EffectField field) noexcept
+{
+    switch (field)
+    {
+        case EffectField::X:
+        case EffectField::XY:
+        case EffectField::Slices: return 0;
+        case EffectField::Y:      return 1;
+        case EffectField::Extra1: return 2;
+        case EffectField::Extra2: return 3;
+        case EffectField::Extra3: return 4;
+        case EffectField::Extra4: return 5;
+        default:                  return -1;
+    }
+}
+
 void TrackerGrid::resetEffectEdit()
 {
     effectKeyActive = false;
     effectKeyCommand = -1;
     effectParamCommand = -1;
     effectParamIndex = 0;
+    activeParamBadge.clear();
+    if (onEffectParamFocus)
+        onEffectParamFocus(-1, -1);
 }
 
 void TrackerGrid::announceEffectParameter(int command, const juce::String& valueText)
@@ -313,6 +332,8 @@ void TrackerGrid::announceEffectParameter(int command, const juce::String& value
     activeParamBadge = juce::String(param.name) + " ["
                      + juce::String(effectParamIndex + 1) + "/" + juce::String(static_cast<int>(params.size())) + "]"
                      + (valueText.isNotEmpty() ? "  " + valueText : juce::String());
+    if (onEffectParamFocus)
+        onEffectParamFocus(command, effectFieldToUiIndex(param.field));
     if (!onStatus)
         return;
     onStatus(FrankensteinAudioProcessor::commandName(command).toUpperCase() + "     " + param.name + "  ["
@@ -1377,6 +1398,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     defaultFooter = "CLICK: highlight line    DOUBLE CLICK: write / clear note    WHEEL: scroll    SHIFT + WHEEL: transpose    CTRL + WHEEL: slice    HOLD 1-9 + WHEEL: edit effect    + WHEEL BUTTON: next parameter    RIGHT CLICK: clear cell";
     setupLabel(footerLabel, defaultFooter);
     grid.onStatus = [this](const juce::String& text) { showFooterMessage(text); };
+    grid.onEffectParamFocus = [this](int cmd, int fieldId) { setHighlightedEffectParam(cmd, fieldId); };
 
     runButton.setClickingTogglesState(true);
     runButton.setColour(juce::TextButton::buttonColourId, panelRaised);
@@ -2130,6 +2152,9 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 void FrankensteinAudioProcessorEditor::applyAlwaysOnTop()
 {
 #if defined(_WIN32)
+    if (auto* app = juce::JUCEApplication::getInstance())
+        if (app->getApplicationName() == "FKStracker Studio")
+            return;
     auto* peer = getPeer();
     if (peer == nullptr) return;
     auto* child = static_cast<HWND>(peer->getNativeHandle());
@@ -2780,6 +2805,49 @@ void FrankensteinAudioProcessorEditor::showClipIterationMenu(int clip, int iter)
         safe->refreshClipButtons();
         safe->refreshCellSelection(safe->grid.getSelectedLine(), safe->grid.getSelectedTrack());
     });
+}
+
+void FrankensteinAudioProcessorEditor::setHighlightedEffectParam(int /*command*/, int fieldId)
+{
+    if (highlightedParamField == fieldId)
+        return;
+    highlightedParamField = fieldId;
+
+    auto styleLabel = [](juce::Label& lbl, bool active)
+    {
+        lbl.setColour(juce::Label::textColourId, active ? accent : dimText);
+    };
+    styleLabel(commandValueXLabel, fieldId == 0);
+    styleLabel(commandValueYLabel, fieldId == 1);
+    for (size_t i = 0; i < commandExtraLabel.size(); ++i)
+        styleLabel(commandExtraLabel[i], fieldId == static_cast<int>(i) + 2);
+    repaint();
+}
+
+void FrankensteinAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
+{
+    if (highlightedParamField < 0)
+        return;
+
+    juce::Rectangle<int> target;
+    if (highlightedParamField == 0 && commandValueX.isVisible())
+        target = commandValueXLabel.getBounds().getUnion(commandValueX.getBounds());
+    else if (highlightedParamField == 1 && commandValueY.isVisible())
+        target = commandValueYLabel.getBounds().getUnion(commandValueY.getBounds());
+    else if (highlightedParamField >= 2 && highlightedParamField <= 5)
+    {
+        const auto idx = static_cast<size_t>(highlightedParamField - 2);
+        if (commandExtra[idx].isVisible())
+            target = commandExtraLabel[idx].getBounds().getUnion(commandExtra[idx].getBounds());
+    }
+
+    if (target.isEmpty())
+        return;
+    const auto box = target.toFloat().expanded(3.0f, 2.0f);
+    g.setColour(accent.withAlpha(0.11f));
+    g.fillRoundedRectangle(box, 4.0f);
+    g.setColour(accent);
+    g.drawRoundedRectangle(box, 4.0f, 1.8f);
 }
 
 void FrankensteinAudioProcessorEditor::refreshCellSelection(int line, int track)
