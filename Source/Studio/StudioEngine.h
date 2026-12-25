@@ -475,6 +475,9 @@ public:
 
     //  ---- Sequence <-> Arranger Clipboard ---------------------------------------------------
     bool hasClipClipboard() const { return clipClipboardValid.load(); }
+    int getClipClipboardSourceLane() const;
+    LaneType getClipClipboardType() const;
+    static bool areLaneTypesClipboardCompatible(LaneType a, LaneType b);
     bool copySequenceToClipboard(int laneIndex, int slotIndex);
     bool pasteClipboardToSequence(int laneIndex, int slotIndex);
     bool copyArrangerClipToClipboard(int laneIndex, int clipId);
@@ -544,6 +547,7 @@ private:
 
     struct ClipClipboardData
     {
+        int sourceLane = -1;
         LaneType type = LaneType::midi;
         juce::String name;
         int pattern = 0;

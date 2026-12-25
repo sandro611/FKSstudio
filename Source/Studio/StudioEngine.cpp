@@ -4111,6 +4111,27 @@ void StudioEngine::setGlobalKeyHandler(std::function<bool(const juce::KeyPress&)
             lane->fxRack.setGlobalKeyHandler(globalKeyHandler);
 }
 
+int StudioEngine::getClipClipboardSourceLane() const
+{
+    if (!clipClipboardValid.load()) return -1;
+    const juce::SpinLock::ScopedLockType scoped(clipboardLock);
+    return clipClipboard.sourceLane;
+}
+
+LaneType StudioEngine::getClipClipboardType() const
+{
+    const juce::SpinLock::ScopedLockType scoped(clipboardLock);
+    return clipClipboard.type;
+}
+
+bool StudioEngine::areLaneTypesClipboardCompatible(LaneType a, LaneType b)
+{
+    if (a == b) return true;
+    const bool aMidi = (a == LaneType::midi || a == LaneType::vst);
+    const bool bMidi = (b == LaneType::midi || b == LaneType::vst);
+    return aMidi && bMidi;
+}
+
 bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
 {
     auto* lane = getLane(laneIndex);
@@ -4120,6 +4141,7 @@ bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
 
     const juce::SpinLock::ScopedLockType scoped(clipboardLock);
     clipClipboard = {};
+    clipClipboard.sourceLane = laneIndex;
     clipClipboard.type = lane->type;
     clipClipboard.name = slot->name;
     clipClipboard.pattern = slot->pattern;
@@ -4146,6 +4168,8 @@ bool StudioEngine::pasteClipboardToSequence(int laneIndex, int slotIndex)
         const juce::SpinLock::ScopedLockType scoped(clipboardLock);
         data = clipClipboard;
     }
+    if (!areLaneTypesClipboardCompatible(lane->type, data.type))
+        return false;
 
     pushUndoSnapshot();
     SequenceSlot s;
@@ -4180,6 +4204,7 @@ bool StudioEngine::copyArrangerClipToClipboard(int laneIndex, int clipId)
         {
             const juce::SpinLock::ScopedLockType scoped(clipboardLock);
             clipClipboard = {};
+            clipClipboard.sourceLane = laneIndex;
             clipClipboard.type = lane->type;
             clipClipboard.name = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : (lane->name + " CELL");
             clipClipboard.pattern = c.pattern;
@@ -4211,6 +4236,8 @@ bool StudioEngine::pasteClipboardToArranger(int laneIndex, double startBeat)
         const juce::SpinLock::ScopedLockType scoped(clipboardLock);
         data = clipClipboard;
     }
+    if (!areLaneTypesClipboardCompatible(lane->type, data.type))
+        return false;
 
     pushUndoSnapshot();
     auto copy = lane->getClips() != nullptr ? *lane->getClips() : std::vector<Clip>();

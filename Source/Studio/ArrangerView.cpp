@@ -883,7 +883,7 @@ void TimelineCanvas::showPlaceClipMenu(int laneIndex, int startBeat)
     }
 
     juce::PopupMenu menu;
-    if (engine.hasClipClipboard())
+    if (engine.hasClipClipboard() && StudioEngine::areLaneTypesClipboardCompatible(lane->type, engine.getClipClipboardType()))
     {
         menu.addItem(51, "Paste Cell (Ctrl+V)");
         if (lane->processor != nullptr)
@@ -1495,12 +1495,31 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
     {
         if (engine.hasClipClipboard())
         {
-            const int targetLane = (selectedLane >= 0 && selectedLane < engine.getNumLanes()) ? selectedLane : 0;
-            const double pasteBeat = juce::jmax(0.0, engine.getPositionBeats());
-            if (engine.pasteClipboardToArranger(targetLane, pasteBeat))
+            const auto clipType = engine.getClipClipboardType();
+            int targetLane = -1;
+            if (auto* selLanePtr = engine.getLane(selectedLane))
             {
-                repaint();
-                return true;
+                if (StudioEngine::areLaneTypesClipboardCompatible(selLanePtr->type, clipType))
+                    targetLane = selectedLane;
+            }
+            if (targetLane < 0)
+            {
+                const int srcLane = engine.getClipClipboardSourceLane();
+                if (auto* srcLanePtr = engine.getLane(srcLane))
+                {
+                    if (StudioEngine::areLaneTypesClipboardCompatible(srcLanePtr->type, clipType))
+                        targetLane = srcLane;
+                }
+            }
+            if (targetLane >= 0)
+            {
+                const double pasteBeat = juce::jmax(0.0, engine.getPositionBeats());
+                if (engine.pasteClipboardToArranger(targetLane, pasteBeat))
+                {
+                    selectedLane = targetLane;
+                    repaint();
+                    return true;
+                }
             }
         }
     }
@@ -2136,6 +2155,11 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
     canvas.onOpenClip = [this](int lane, int pattern, int iter) { if (onOpenClip) onOpenClip(lane, pattern, iter); };
     canvas.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
     canvas.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };
+    headers.onLaneSelected = [this](int lane)
+    {
+        canvas.setSelectedLaneOnly(lane);
+        canvas.grabKeyboardFocus();
+    };
     headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
     headers.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
     headers.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };

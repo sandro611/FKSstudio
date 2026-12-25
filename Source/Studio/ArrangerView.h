@@ -73,6 +73,13 @@ private:
     void deleteSelected();
 public:
     double getSelectedCellStartBeat() const;
+    void setSelectedLaneOnly(int lane)
+    {
+        selectedLane = lane;
+        selectedClipId = -1;
+        multiSelection.clear();
+        repaint();
+    }
 private:
 
     StudioEngine& engine;
