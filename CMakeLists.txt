@@ -90,6 +90,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/FluxRackEditor.cpp
     Source/Studio/BeatToMidiProcessor.cpp
     Source/Studio/BeatToMidiEditor.cpp
+    Source/Studio/MachineDrumProcessor.cpp
+    Source/Studio/MachineDrumEditor.cpp
     Source/Studio/MixerView.cpp
     Source/Studio/PianoRollView.cpp
     Source/Studio/AudioClipPanel.cpp
