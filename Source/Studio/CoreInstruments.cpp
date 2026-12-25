@@ -1,6 +1,7 @@
 #include "CoreInstruments.h"
 #include "SliceScramblerProcessor.h"
 #include "BeatToMidiProcessor.h"
+#include "MachineDrumProcessor.h"
 
 namespace studio
 {
@@ -20,6 +21,13 @@ const std::vector<CoreInstrumentInfo>& getCoreInstrumentCatalog()
             "MIDI & Drums",
             "Drum loop onset analyzer, tempo detector and MIDI exporter",
             0x464B5302
+        },
+        {
+            "core.machinedrum",
+            "FKS Machine",
+            "MIDI & Drums",
+            "6-voice Machinedrum-inspired percussion synthesizer with 12-bit crush and drive",
+            0x464B5303
         }
     };
     return catalog;
@@ -78,6 +86,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreInstrumentInstance(const ju
         return std::make_unique<slicescr::SliceScramblerAudioProcessor>();
     if (juce::String(info->id) == "core.beattomidi")
         return std::make_unique<beattomidi::BeatToMidiProcessor>();
+    if (juce::String(info->id) == "core.machinedrum")
+        return std::make_unique<machinedrum::MachineDrumProcessor>();
 
     return nullptr;
 }
