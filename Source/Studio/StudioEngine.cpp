@@ -4157,6 +4157,183 @@ bool StudioEngine::areLaneTypesClipboardCompatible(LaneType a, LaneType b)
     return aMidi && bMidi;
 }
 
+int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>& clipIds)
+{
+    double bpm = juce::jlimit(20.0, 300.0, getTempo());
+    double targetRate = sampleRate > 1000.0 ? sampleRate : 44100.0;
+
+    int minBeat = 0;
+    int maxBeat = 0;
+    bool foundAny = false;
+    juce::String sourceName;
+
+    // Collect bounds and temporarily hide non-selected clips on the target lane if a subset was picked.
+    std::shared_ptr<const ClipList> savedClips;
+    {
+        auto* lane = getLane(laneIndex);
+        if (lane == nullptr)
+            return -1;
+        sourceName = lane->name;
+        savedClips = lane->getClips();
+        if (savedClips == nullptr || savedClips->empty())
+            return -1;
+
+        ClipList subset;
+        for (const auto& c : *savedClips)
+        {
+            const bool match = clipIds.empty()
+                               || std::find(clipIds.begin(), clipIds.end(), c.id) != clipIds.end();
+            if (!match)
+                continue;
+            if (!foundAny)
+            {
+                minBeat = c.startBeat;
+                maxBeat = c.endBeat();
+                foundAny = true;
+            }
+            else
+            {
+                minBeat = juce::jmin(minBeat, c.startBeat);
+                maxBeat = juce::jmax(maxBeat, c.endBeat());
+            }
+            subset.push_back(c);
+        }
+        if (!foundAny || maxBeat <= minBeat)
+            return -1;
+
+        if (!clipIds.empty() && subset.size() != savedClips->size())
+            lane->setClips(std::move(subset));
+    }
+
+    const int lengthBeats = juce::jmax(1, maxBeat - minBeat);
+    const double totalSeconds = static_cast<double>(lengthBeats) * (60.0 / bpm);
+    const auto totalFrames = static_cast<juce::int64>(std::llround(totalSeconds * targetRate));
+    if (totalFrames <= 0)
+    {
+        if (auto* lane = getLane(laneIndex); lane != nullptr && savedClips != nullptr)
+            lane->setClips(*savedClips);
+        return -1;
+    }
+
+    stop();
+
+    auto rendered = std::make_shared<juce::AudioBuffer<float>>();
+    rendered->setSize(2, static_cast<int>(totalFrames), false, true, false);
+    rendered->clear();
+
+    const double prevSampleRate = sampleRate;
+    const int prevMaxChunk = maxChunk;
+    const double prevPosition = position.load();
+
+    // Save mute/solo states so only laneIndex renders.
+    std::vector<std::pair<bool, bool>> savedMuteSolo;
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        savedMuteSolo.reserve(lanes.size());
+        for (size_t i = 0; i < lanes.size(); ++i)
+        {
+            if (lanes[i] != nullptr)
+            {
+                savedMuteSolo.push_back({ lanes[i]->mute.load(), lanes[i]->solo.load() });
+                lanes[i]->mute.store(static_cast<int>(i) != laneIndex);
+                lanes[i]->solo.store(static_cast<int>(i) == laneIndex);
+            }
+            else
+            {
+                savedMuteSolo.push_back({ false, false });
+            }
+        }
+
+        const int renderBlock = 1024;
+        sampleRate = targetRate;
+        maxChunk = juce::jmax(prevMaxChunk, renderBlock);
+        masterBuffer.setSize(2, maxChunk, false, true, false);
+        if (laneIndex >= 0 && laneIndex < static_cast<int>(lanes.size()) && lanes[static_cast<size_t>(laneIndex)] != nullptr)
+            prepareLane(*lanes[static_cast<size_t>(laneIndex)]);
+
+        const double beatsPerSample = bpm / 60.0 / sampleRate;
+        double beat = static_cast<double>(minBeat);
+        juce::int64 done = 0;
+        while (done < totalFrames)
+        {
+            const int count = static_cast<int>(std::min<juce::int64>(renderBlock, totalFrames - done));
+            float* outPtrs[2] = { rendered->getWritePointer(0) + done,
+                                  rendered->getWritePointer(1) + done };
+            renderChunk(outPtrs, 2, 0, count, beat, bpm, true);
+            beat += beatsPerSample * count;
+            done += count;
+        }
+
+        // Restore mute/solo, clips, and live device preparation.
+        for (size_t i = 0; i < lanes.size(); ++i)
+        {
+            if (lanes[i] != nullptr)
+            {
+                lanes[i]->mute.store(savedMuteSolo[i].first);
+                lanes[i]->solo.store(savedMuteSolo[i].second);
+            }
+        }
+        if (laneIndex >= 0 && laneIndex < static_cast<int>(lanes.size()) && lanes[static_cast<size_t>(laneIndex)] != nullptr && savedClips != nullptr)
+            lanes[static_cast<size_t>(laneIndex)]->setClips(*savedClips);
+
+        sampleRate = prevSampleRate;
+        maxChunk = prevMaxChunk;
+        if (sampleRate > 0.0 && maxChunk > 0)
+        {
+            masterBuffer.setSize(2, maxChunk, false, true, false);
+            masterRack.prepare(sampleRate, maxChunk);
+            for (auto& l : lanes)
+                if (l != nullptr)
+                    prepareLane(*l);
+        }
+    }
+    position.store(prevPosition);
+
+    // Save 24-bit WAV under <appData>/FKStrackerStudio/Bounces/
+    auto bounceDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                         .getChildFile("FKStrackerStudio")
+                         .getChildFile("Bounces");
+    bounceDir.createDirectory();
+    const juce::String safeBase = juce::File::createLegalFileName(sourceName.isNotEmpty() ? sourceName : "Lane");
+    const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+    const juce::File outFile = bounceDir.getNonexistentChildFile(safeBase + "_bounce_" + stamp, ".wav");
+
+    juce::WavAudioFormat wav;
+    if (auto stream = std::unique_ptr<juce::FileOutputStream>(outFile.createOutputStream()))
+    {
+        std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.get(), targetRate, 2, 24, {}, 0));
+        if (writer != nullptr)
+        {
+            stream.release();
+            writer->writeFromAudioSampleBuffer(*rendered, 0, rendered->getNumSamples());
+        }
+    }
+
+    pushUndoSnapshot();
+    Lane* dst = addLane(LaneType::audio);
+    if (dst == nullptr)
+        return -1;
+
+    dst->name = (sourceName.isNotEmpty() ? sourceName : "LANE") + " BOUNCE";
+    Clip c;
+    c.id = dst->nextClipId++;
+    c.startBeat = minBeat;
+    c.lengthBeats = lengthBeats;
+    c.audioFile = outFile;
+    c.audioOffsetSeconds = 0.0;
+    c.audioSampleRate = targetRate;
+    c.stretchRatio = 1.0f;
+    c.audioData = rendered;
+    c.syncToTempo = true;
+    c.gain = 1.0f;
+    dst->setClips(ClipList { std::move(c) });
+
+    dirty.store(true);
+    if (onLanesChanged)
+        onLanesChanged();
+    return getNumLanes() - 1;
+}
+
 bool StudioEngine::copySequenceToClipboard(int laneIndex, int slotIndex)
 {
     auto* lane = getLane(laneIndex);

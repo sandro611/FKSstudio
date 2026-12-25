@@ -489,6 +489,7 @@ public:
     double getArrangementEndBeat() const;
     BakeResult bakeArrangement(const BakeOptions& options, const juce::File& outputFile,
                                std::function<void(float)> onProgress = nullptr);
+    int bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>& clipIds);
 
     //  ---- Project ----------------------------------------------------------------------------
     bool saveProject(const juce::File& file);

@@ -956,6 +956,7 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
     menu.addSubMenu("Gain", gainMenu);
     menu.addSubMenu("Stretch", stretchMenu);
     menu.addItem(5, "Join / Consolidate Lane");
+    menu.addItem(60, "Bounce to new Lane");
     menu.addSeparator();
     menu.addItem(6, "Delete");
 
@@ -969,9 +970,33 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
             safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
             return;
         }
+        if (result == 60)
+        {
+            std::vector<int> ids;
+            for (const auto& sel : safe->multiSelection)
+                if (sel.lane == laneIndex)
+                    ids.push_back(sel.clipId);
+            if (std::find(ids.begin(), ids.end(), clipId) == ids.end())
+                ids = { clipId };
+            safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
+            safe->repaint();
+            return;
+        }
         if (result == 5)
         {
             safe->engine.consolidateAudioLane(laneIndex);
+            safe->repaint();
+            return;
+        }
+        if (result == 60)
+        {
+            std::vector<int> ids;
+            for (const auto& sel : safe->multiSelection)
+                if (sel.lane == laneIndex)
+                    ids.push_back(sel.clipId);
+            if (std::find(ids.begin(), ids.end(), clipId) == ids.end())
+                ids = { clipId };
+            safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
             safe->repaint();
             return;
         }
@@ -1056,6 +1081,7 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
     menu.addSubMenu("Play cell", patterns);
     menu.addItem(1, "Duplicate (to the right)");
     menu.addItem(50, "Copy Cell (Ctrl+C)");
+    menu.addItem(60, "Bounce to new Lane");
     menu.addSeparator();
     menu.addItem(2, "Delete");
 
