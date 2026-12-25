@@ -351,13 +351,23 @@ public:
         minus,
         themeMode,
         plasticGen,
-        cellection
+        cellection,
+        pianoRoll,
+        headphones,
+        trackerEdit,
+        pluginUi
     };
 
     SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
         : juce::Button(name), symbol(sym)
     {
         setClickingTogglesState(toggles);
+    }
+
+    void setSymbol(Symbol sym)
+    {
+        symbol = sym;
+        repaint();
     }
 
     void setColours(juce::Colour bg, juce::Colour bgOn, juce::Colour fg, juce::Colour fgOn)
@@ -909,6 +919,48 @@ public:
                 g.fillRect(left, botY, blkW, hBar);
                 g.fillRect(left + blkW + smallGap, botY, blkW, hBar);
                 g.fillRect(left + wTotal - blkW, botY, blkW, hBar);
+                break;
+            }
+            case Symbol::pianoRoll:
+            {
+                // Outer frame + 3 staggered note bars
+                g.drawRoundedRectangle(cx - 7.0f, cy - 5.0f, 14.0f, 10.0f, 1.5f, 1.1f);
+                g.fillRect(cx - 5.2f, cy - 3.2f, 4.4f, 1.9f);
+                g.fillRect(cx - 1.4f, cy - 0.9f, 5.2f, 1.9f);
+                g.fillRect(cx + 1.2f, cy + 1.4f, 4.0f, 1.9f);
+                break;
+            }
+            case Symbol::headphones:
+            {
+                // Headband arc + two rounded earcups
+                juce::Path arc;
+                arc.addCentredArc(cx, cy + 0.8f, 5.2f, 5.2f, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+                g.strokePath(arc, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillRoundedRectangle(cx - 6.6f, cy - 0.3f, 3.0f, 5.4f, 1.2f);
+                g.fillRoundedRectangle(cx + 3.6f, cy - 0.3f, 3.0f, 5.4f, 1.2f);
+                break;
+            }
+            case Symbol::trackerEdit:
+            {
+                // Compact 3x3 tracker step grid
+                for (int r = 0; r < 3; ++r)
+                {
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        const float bx = cx - 5.5f + static_cast<float>(c) * 4.2f;
+                        const float by = cy - 4.7f + static_cast<float>(r) * 3.8f;
+                        g.fillRect(bx, by, 2.8f, 2.0f);
+                    }
+                }
+                break;
+            }
+            case Symbol::pluginUi:
+            {
+                // Small plugin window with top bar and two knob dots
+                g.drawRoundedRectangle(cx - 6.2f, cy - 4.6f, 12.4f, 9.2f, 1.5f, 1.15f);
+                g.fillRect(cx - 5.6f, cy - 4.0f, 11.2f, 2.2f);
+                g.fillEllipse(cx - 3.6f, cy + 0.4f, 2.4f, 2.4f);
+                g.fillEllipse(cx + 1.2f, cy + 0.4f, 2.4f, 2.4f);
                 break;
             }
         }
