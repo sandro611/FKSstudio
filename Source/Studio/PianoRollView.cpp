@@ -1,4 +1,5 @@
 #include "PianoRollView.h"
+#include "CoreInstruments.h"
 #include <random>
 #include <algorithm>
 #include <cmath>
@@ -1764,6 +1765,299 @@ void PianoRollView::refreshHeader()
     }
 }
 
+namespace
+{
+struct InstPickerEntry
+{
+    enum class Kind { CoreInstrument, Vst3Instrument, Vst3Effect };
+    Kind kind = Kind::Vst3Instrument;
+    juce::String id;
+    juce::String name;
+    juce::String category;
+    juce::PluginDescription vstDesc;
+};
+
+class InstPickerPopup final : public juce::Component,
+                              private juce::ListBoxModel,
+                              private juce::TextEditor::Listener
+{
+public:
+    std::function<void(const InstPickerEntry&)> onPick;
+    std::function<void()> onOpenEditor;
+    std::function<void()> onRemove;
+    std::function<void()> onBrowseFile;
+    std::function<void()> onScanVst3;
+
+    InstPickerPopup(std::vector<InstPickerEntry> allEntries,
+                    bool hasLoadedPlugin,
+                    const juce::String& loadedName)
+        : entries(std::move(allEntries)), hasPlugin(hasLoadedPlugin)
+    {
+        setSize(276, hasPlugin ? 386 : 360);
+
+        const juce::String header = hasPlugin && loadedName.isNotEmpty()
+            ? ("INSTRUMENT: " + loadedName.toUpperCase())
+            : "SELECT INSTRUMENT / VST3";
+        titleLabel.setText(header, juce::dontSendNotification);
+        titleLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        titleLabel.setColour(juce::Label::textColourId, accent);
+        addAndMakeVisible(titleLabel);
+
+        if (hasPlugin)
+        {
+            openUiBtn.setButtonText("OPEN UI");
+            openUiBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            openUiBtn.setColour(juce::TextButton::textColourOffId, accent);
+            openUiBtn.onClick = [this]
+            {
+                auto cb = onOpenEditor;
+                dismissCallOut();
+                if (cb) cb();
+            };
+            addAndMakeVisible(openUiBtn);
+
+            removeBtn.setButtonText("REMOVE");
+            removeBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            removeBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe06c75));
+            removeBtn.onClick = [this]
+            {
+                auto cb = onRemove;
+                dismissCallOut();
+                if (cb) cb();
+            };
+            addAndMakeVisible(removeBtn);
+        }
+
+        searchBox.setTextToShowWhenEmpty("Search instruments, VST3...", dimText);
+        searchBox.setFont(juce::Font(juce::FontOptions(12.0f)));
+        searchBox.setColour(juce::TextEditor::backgroundColourId, panelRaised);
+        searchBox.setColour(juce::TextEditor::textColourId, textColour);
+        searchBox.setColour(juce::TextEditor::outlineColourId, lineColour.brighter(0.2f));
+        searchBox.setColour(juce::TextEditor::focusedOutlineColourId, accent);
+        searchBox.setColour(juce::CaretComponent::caretColourId, accent);
+        searchBox.setSelectAllWhenFocused(true);
+        searchBox.addListener(this);
+        searchBox.onReturnKey = [this] { pickSelected(); };
+        searchBox.onEscapeKey = [this] { dismissCallOut(); };
+        addAndMakeVisible(searchBox);
+
+        clearSearchBtn.setButtonText("x");
+        clearSearchBtn.setTooltip("Clear search");
+        clearSearchBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        clearSearchBtn.setColour(juce::TextButton::textColourOffId, dimText);
+        clearSearchBtn.onClick = [this]
+        {
+            searchBox.clear();
+            searchBox.grabKeyboardFocus();
+        };
+        addAndMakeVisible(clearSearchBtn);
+
+        listBox.setModel(this);
+        listBox.setRowHeight(22);
+        listBox.setColour(juce::ListBox::backgroundColourId, background);
+        listBox.setColour(juce::ListBox::outlineColourId, lineColour);
+        listBox.setOutlineThickness(1);
+        addAndMakeVisible(listBox);
+
+        countLabel.setFont(juce::Font(juce::FontOptions(9.5f)));
+        countLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(countLabel);
+
+        browseBtn.setButtonText("Load .vst3...");
+        browseBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        browseBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        browseBtn.onClick = [this]
+        {
+            auto cb = onBrowseFile;
+            dismissCallOut();
+            if (cb) cb();
+        };
+        addAndMakeVisible(browseBtn);
+
+        scanBtn.setButtonText("Scan VST3");
+        scanBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        scanBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        scanBtn.onClick = [this]
+        {
+            auto cb = onScanVst3;
+            dismissCallOut();
+            if (cb) cb();
+        };
+        addAndMakeVisible(scanBtn);
+
+        rebuildFilter();
+    }
+
+    void focusSearch() { searchBox.grabKeyboardFocus(); }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(panel);
+        g.setColour(lineColour.brighter(0.18f));
+        g.drawRect(getLocalBounds(), 1);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(8);
+        titleLabel.setBounds(area.removeFromTop(16));
+        area.removeFromTop(4);
+
+        if (hasPlugin)
+        {
+            auto actRow = area.removeFromTop(22);
+            openUiBtn.setBounds(actRow.removeFromLeft((actRow.getWidth() - 4) / 2));
+            actRow.removeFromLeft(4);
+            removeBtn.setBounds(actRow);
+            area.removeFromTop(5);
+        }
+
+        auto searchRow = area.removeFromTop(24);
+        clearSearchBtn.setBounds(searchRow.removeFromRight(22));
+        searchRow.removeFromRight(3);
+        searchBox.setBounds(searchRow);
+        area.removeFromTop(6);
+
+        auto footer = area.removeFromBottom(24);
+        scanBtn.setBounds(footer.removeFromRight(74));
+        footer.removeFromRight(4);
+        browseBtn.setBounds(footer.removeFromRight(86));
+        countLabel.setBounds(footer);
+
+        area.removeFromBottom(5);
+        listBox.setBounds(area);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::downKey)
+        {
+            const int n = static_cast<int>(filteredIndices.size());
+            if (n > 0)
+                listBox.selectRow(juce::jlimit(0, n - 1, listBox.getSelectedRow() + 1));
+            return true;
+        }
+        if (key == juce::KeyPress::upKey)
+        {
+            const int n = static_cast<int>(filteredIndices.size());
+            if (n > 0)
+                listBox.selectRow(juce::jlimit(0, n - 1, listBox.getSelectedRow() - 1));
+            return true;
+        }
+        if (key == juce::KeyPress::returnKey)
+        {
+            pickSelected();
+            return true;
+        }
+        if (key == juce::KeyPress::escapeKey)
+        {
+            dismissCallOut();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    void textEditorTextChanged(juce::TextEditor&) override { rebuildFilter(); }
+
+    void rebuildFilter()
+    {
+        filteredIndices.clear();
+        const juce::String q = searchBox.getText().trim().toLowerCase();
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            if (q.isEmpty()
+                || entries[i].name.toLowerCase().contains(q)
+                || entries[i].category.toLowerCase().contains(q))
+            {
+                filteredIndices.push_back(i);
+            }
+        }
+        listBox.updateContent();
+        if (!filteredIndices.empty())
+            listBox.selectRow(0, false, false);
+        countLabel.setText(juce::String(static_cast<int>(filteredIndices.size())) + " items",
+                           juce::dontSendNotification);
+        repaint();
+    }
+
+    int getNumRows() override { return static_cast<int>(filteredIndices.size()); }
+
+    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override
+    {
+        if (row < 0 || row >= static_cast<int>(filteredIndices.size()))
+            return;
+        const auto& e = entries[filteredIndices[static_cast<size_t>(row)]];
+
+        if (selected)
+        {
+            g.setColour(panelRaised.interpolatedWith(accent, 0.30f));
+            g.fillRoundedRectangle(2.0f, 1.0f, static_cast<float>(width - 4), static_cast<float>(height - 2), 3.0f);
+        }
+
+        juce::Colour badgeCol = dimText;
+        const char* badgeText = "VST3";
+        if (e.kind == InstPickerEntry::Kind::CoreInstrument)
+        {
+            badgeCol = accent;
+            badgeText = "CORE";
+        }
+        else if (e.kind == InstPickerEntry::Kind::Vst3Instrument)
+        {
+            badgeCol = accent.brighter(0.15f);
+            badgeText = "INST";
+        }
+        else
+        {
+            badgeCol = dimText;
+            badgeText = "FX";
+        }
+
+        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+        g.setColour(badgeCol.withAlpha(0.90f));
+        g.drawText(badgeText, width - 38, 0, 32, height, juce::Justification::centredRight, false);
+
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
+        g.setColour(selected ? textColour : textColour.withAlpha(0.92f));
+        g.drawFittedText(e.name, 8, 0, width - 48, height, juce::Justification::centredLeft, 1);
+    }
+
+    void listBoxItemClicked(int row, const juce::MouseEvent&) override { pickRow(row); }
+    void returnKeyPressed(int lastRowSelected) override { pickRow(lastRowSelected); }
+    void pickSelected() { pickRow(listBox.getSelectedRow()); }
+
+    void pickRow(int row)
+    {
+        if (row < 0 || row >= static_cast<int>(filteredIndices.size()))
+            return;
+        const InstPickerEntry chosen = entries[filteredIndices[static_cast<size_t>(row)]];
+        auto cb = onPick;
+        dismissCallOut();
+        if (cb) cb(chosen);
+    }
+
+    void dismissCallOut()
+    {
+        if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+            box->dismiss();
+    }
+
+    std::vector<InstPickerEntry> entries;
+    std::vector<size_t> filteredIndices;
+    bool hasPlugin = false;
+
+    juce::Label titleLabel;
+    juce::TextButton openUiBtn;
+    juce::TextButton removeBtn;
+    juce::TextEditor searchBox;
+    juce::TextButton clearSearchBtn;
+    juce::ListBox listBox;
+    juce::Label countLabel;
+    juce::TextButton browseBtn;
+    juce::TextButton scanBtn;
+};
+} // namespace
+
 void PianoRollView::showInstrumentMenu()
 {
     auto* lane = engine.getLane(targetLane);
@@ -1771,105 +2065,134 @@ void PianoRollView::showInstrumentMenu()
         return;
 
     const bool hasPlugin = lane->fxRack.getNumSlots() > 0;
+    const juce::String loadedName = hasPlugin ? lane->fxRack.getPluginName(0) : juce::String();
+
+    std::vector<InstPickerEntry> entries;
+
+    // 1. Built-in Core Instruments
+    const auto& coreInst = getCoreInstrumentCatalog();
+    for (const auto& ci : coreInst)
+    {
+        InstPickerEntry e;
+        e.kind = InstPickerEntry::Kind::CoreInstrument;
+        e.id = ci.id;
+        e.name = ci.name;
+        e.category = ci.category;
+        entries.push_back(std::move(e));
+    }
+
+    // 2. Scanned VST3 Instruments, then VST3 FX (sorted alphabetically within each group)
+    std::vector<InstPickerEntry> vstInst;
+    std::vector<InstPickerEntry> vstFx;
     const auto types = engine.getKnownPlugins().getTypes();
-
-    juce::PopupMenu menu;
-    menu.addItem(1, "Open Instrument Editor", hasPlugin);
-    menu.addItem(2, "Remove Instrument", hasPlugin);
-    menu.addSeparator();
-    menu.addItem(3, "Browse .vst3 file...");
-    menu.addSeparator();
-
-    if (types.isEmpty())
+    for (const auto& desc : types)
     {
-        menu.addItem(99, "(No VST3 scanned - open Preferences -> PLUGINS)", false);
-    }
-    else
-    {
-        bool addedAnyInst = false;
-        for (int i = 0; i < types.size(); ++i)
+        InstPickerEntry e;
+        e.name = desc.name;
+        e.category = desc.category.isNotEmpty() ? desc.category : (desc.isInstrument ? "Instrument" : "FX");
+        e.vstDesc = desc;
+        if (desc.isInstrument)
         {
-            if (types[i].isInstrument)
-            {
-                menu.addItem(100 + i, types[i].name);
-                addedAnyInst = true;
-            }
+            e.kind = InstPickerEntry::Kind::Vst3Instrument;
+            vstInst.push_back(std::move(e));
         }
-        if (addedAnyInst)
-            menu.addSeparator();
-        for (int i = 0; i < types.size(); ++i)
+        else
         {
-            if (!types[i].isInstrument)
-                menu.addItem(100 + i, types[i].name + " (FX)");
+            e.kind = InstPickerEntry::Kind::Vst3Effect;
+            vstFx.push_back(std::move(e));
         }
     }
+    auto byName = [](const InstPickerEntry& a, const InstPickerEntry& b)
+                  { return a.name.compareIgnoreCase(b.name) < 0; };
+    std::sort(vstInst.begin(), vstInst.end(), byName);
+    std::sort(vstFx.begin(), vstFx.end(), byName);
+    for (auto& e : vstInst) entries.push_back(std::move(e));
+    for (auto& e : vstFx)   entries.push_back(std::move(e));
 
+    auto picker = std::make_unique<InstPickerPopup>(std::move(entries), hasPlugin, loadedName);
+    auto* pickerRaw = picker.get();
     juce::Component::SafePointer<PianoRollView> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(instBtn),
-                       [safe, types](int result)
-    {
-        if (safe == nullptr || result == 0)
-            return;
-        auto* l = safe->engine.getLane(safe->targetLane);
-        if (l == nullptr)
-            return;
 
-        if (result == 1)
-        {
+    picker->onOpenEditor = [safe]
+    {
+        if (safe == nullptr) return;
+        if (auto* l = safe->engine.getLane(safe->targetLane))
             l->fxRack.openEditor(0);
-            return;
-        }
-        if (result == 2)
-        {
+    };
+
+    picker->onRemove = [safe]
+    {
+        if (safe == nullptr) return;
+        if (auto* l = safe->engine.getLane(safe->targetLane))
             l->fxRack.removePlugin(0);
-            safe->refreshHeader();
-            return;
-        }
-        if (result == 3)
+        safe->refreshHeader();
+    };
+
+    picker->onPick = [safe](const InstPickerEntry& chosen)
+    {
+        if (safe == nullptr) return;
+        auto* l = safe->engine.getLane(safe->targetLane);
+        if (l == nullptr) return;
+        if (l->fxRack.getNumSlots() > 0)
+            l->fxRack.removePlugin(0);
+        juce::String err;
+        bool ok = false;
+        if (chosen.kind == InstPickerEntry::Kind::CoreInstrument)
+            ok = safe->engine.addLaneCoreInstrument(safe->targetLane, chosen.id, err);
+        else
+            ok = safe->engine.addLaneEffect(safe->targetLane, chosen.vstDesc, err);
+        if (ok)
+            l->fxRack.openEditor(0);
+        safe->refreshHeader();
+    };
+
+    picker->onBrowseFile = [safe]
+    {
+        if (safe == nullptr) return;
+        safe->vstChooser = std::make_unique<juce::FileChooser>(
+            "Select VST3 Instrument", juce::File(), "*.vst3");
+        safe->vstChooser->launchAsync(
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                | juce::FileBrowserComponent::canSelectDirectories,
+            [safe](const juce::FileChooser& fc)
         {
-            safe->vstChooser = std::make_unique<juce::FileChooser>(
-                "Select VST3 Instrument", juce::File(), "*.vst3");
-            safe->vstChooser->launchAsync(
-                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
-                    | juce::FileBrowserComponent::canSelectDirectories,
-                [safe](const juce::FileChooser& fc)
+            if (safe == nullptr) return;
+            const auto f = fc.getResult();
+            if (!f.exists()) return;
+            juce::String err;
+            if (safe->engine.addVst3File(f, err))
             {
-                if (safe == nullptr) return;
-                const auto f = fc.getResult();
-                if (!f.exists()) return;
-                juce::String err;
-                if (safe->engine.addVst3File(f, err))
+                const auto list = safe->engine.getKnownPlugins().getTypes();
+                if (!list.isEmpty())
                 {
-                    const auto list = safe->engine.getKnownPlugins().getTypes();
-                    if (!list.isEmpty())
+                    if (auto* ln = safe->engine.getLane(safe->targetLane))
                     {
-                        if (auto* ln = safe->engine.getLane(safe->targetLane))
-                        {
-                            if (ln->fxRack.getNumSlots() > 0)
-                                ln->fxRack.removePlugin(0);
-                            juce::String loadErr;
-                            if (safe->engine.addLaneEffect(safe->targetLane, list.getLast(), loadErr))
-                                ln->fxRack.openEditor(0);
-                        }
+                        if (ln->fxRack.getNumSlots() > 0)
+                            ln->fxRack.removePlugin(0);
+                        juce::String loadErr;
+                        if (safe->engine.addLaneEffect(safe->targetLane, list.getLast(), loadErr))
+                            ln->fxRack.openEditor(0);
                     }
-                    safe->refreshHeader();
                 }
-            });
-            return;
-        }
-        if (result >= 100)
-        {
-            const int idx = result - 100;
-            if (idx >= 0 && idx < types.size())
-            {
-                if (l->fxRack.getNumSlots() > 0)
-                    l->fxRack.removePlugin(0);
-                juce::String err;
-                if (safe->engine.addLaneEffect(safe->targetLane, types[idx], err))
-                    l->fxRack.openEditor(0);
                 safe->refreshHeader();
             }
-        }
+        });
+    };
+
+    picker->onScanVst3 = [safe]
+    {
+        if (safe == nullptr) return;
+        safe->engine.scanDefaultVst3Plugins();
+    };
+
+    auto& box = juce::CallOutBox::launchAsynchronously(std::move(picker), instBtn.getScreenBounds(), nullptr);
+    box.setAlwaysOnTop(true);
+    box.toFront(true);
+
+    juce::MessageManager::callAsync([safePicker = juce::Component::SafePointer<InstPickerPopup>(pickerRaw)]
+    {
+        if (safePicker != nullptr)
+            safePicker->focusSearch();
     });
 }
 

@@ -1430,10 +1430,16 @@ private:
 
     void timerCallback() override
     {
-        const bool wantPluginsOnTop = onTopBtn.getToggleState() || juce::Process::isForegroundProcess();
+        const bool dawOnTop = onTopBtn.getToggleState();
+        const bool wantPluginsOnTop = dawOnTop || juce::Process::isForegroundProcess();
         if (wantPluginsOnTop != lastPluginsOnTop)
         {
             lastPluginsOnTop = wantPluginsOnTop;
+            if (!dawOnTop)
+            {
+                if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
+                    top->setAlwaysOnTop(false);
+            }
             engine.setPluginsAlwaysOnTop(wantPluginsOnTop);
         }
 
@@ -1914,8 +1920,15 @@ public:
         setContentOwned(new StudioMainComponent(), true);
         setResizable(true, true);
         setResizeLimits(1120, 780, 3840, 2160);
-        centreWithSize(getWidth(), getHeight());
+        if (const auto* primary = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            setBounds(primary->userArea);
+        else
+            centreWithSize(getWidth(), getHeight());
         setVisible(true);
+#if JUCE_WINDOWS
+        if (auto* peer = getPeer())
+            ShowWindow(static_cast<HWND>(peer->getNativeHandle()), SW_MAXIMIZE);
+#endif
     }
 
     void closeButtonPressed() override
