@@ -4248,8 +4248,10 @@ int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>
         sampleRate = targetRate;
         maxChunk = juce::jmax(prevMaxChunk, renderBlock);
         masterBuffer.setSize(2, maxChunk, false, true, false);
-        if (laneIndex >= 0 && laneIndex < static_cast<int>(lanes.size()) && lanes[static_cast<size_t>(laneIndex)] != nullptr)
-            prepareLane(*lanes[static_cast<size_t>(laneIndex)]);
+        masterRack.prepare(sampleRate, maxChunk);
+        for (auto& l : lanes)
+            if (l != nullptr)
+                prepareLane(*l);
 
         const double beatsPerSample = bpm / 60.0 / sampleRate;
         double beat = static_cast<double>(minBeat);
@@ -4309,7 +4311,6 @@ int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>
         }
     }
 
-    pushUndoSnapshot();
     Lane* dst = addLane(LaneType::audio);
     if (dst == nullptr)
         return -1;
