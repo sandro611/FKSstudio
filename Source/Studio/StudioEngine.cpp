@@ -1250,29 +1250,27 @@ int StudioEngine::duplicateLane(int index)
             srcClips = *c;
     }
 
-    const int newIdx = addLane(srcType);
-    if (newIdx < 0) return -1;
-    if (auto* dst = getLane(newIdx))
-    {
-        dst->name = srcName;
-        dst->gain.store(srcGain);
-        dst->pan.store(srcPan);
-        dst->mute.store(srcMute);
-        dst->solo.store(srcSolo);
-        dst->mono.store(srcMono);
-        auto copyClips = std::make_shared<ClipList>(srcClips);
-        int maxId = 1;
-        for (const auto& c : *copyClips)
-            if (c.id >= maxId) maxId = c.id + 1;
-        dst->nextClipId = maxId;
-        dst->setClips(std::move(copyClips));
+    Lane* dst = addLane(srcType);
+    if (dst == nullptr) return -1;
+    const int newIdx = getNumLanes() - 1;
+    dst->name = srcName;
+    dst->gain.store(srcGain);
+    dst->pan.store(srcPan);
+    dst->mute.store(srcMute);
+    dst->solo.store(srcSolo);
+    dst->mono.store(srcMono);
+    ClipList copyClips = srcClips;
+    int maxId = 1;
+    for (const auto& c : copyClips)
+        if (c.id >= maxId) maxId = c.id + 1;
+    dst->nextClipId = maxId;
+    dst->setClips(std::move(copyClips));
 
-        if (const auto* src = getLane(index))
-        {
-            for (int s = 0; s < maxSequenceSlots; ++s)
-                if (auto slot = src->getSequenceSlot(s); slot != nullptr && slot->hasContent)
-                    dst->setSequenceSlot(s, std::make_shared<SequenceSlot>(*slot));
-        }
+    if (const auto* src = getLane(index))
+    {
+        for (int s = 0; s < maxSequenceSlots; ++s)
+            if (auto slot = src->getSequenceSlot(s); slot != nullptr && slot->hasContent)
+                dst->setSequenceSlot(s, std::make_shared<SequenceSlot>(*slot));
     }
     if (onLanesChanged) onLanesChanged();
     return newIdx;

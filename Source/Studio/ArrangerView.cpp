@@ -1507,7 +1507,7 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
     if (key.getModifiers().isShiftDown() && !key.getModifiers().isCommandDown()
         && (key.getKeyCode() == 'V' || key.getKeyCode() == 'v' || key.getTextCharacter() == 'V' || key.getTextCharacter() == 'v'))
     {
-        std::vector<ClipRef> toDup = multiSelection;
+        std::vector<SelectedCell> toDup = multiSelection;
         if (toDup.empty() && selectedLane >= 0 && selectedClipId >= 0)
             toDup.push_back({ selectedLane, selectedClipId });
 
@@ -1528,8 +1528,8 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
                                 Clip dup = c;
                                 dup.id = lane->nextClipId++;
                                 dup.startBeat = c.startBeat + c.lengthBeats;
-                                auto nextList = std::make_shared<ClipList>(*existing);
-                                nextList->push_back(dup);
+                                ClipList nextList = *existing;
+                                nextList.push_back(dup);
                                 lane->setClips(std::move(nextList));
                                 multiSelection.push_back({ ref.lane, dup.id });
                                 selectedLane = ref.lane;

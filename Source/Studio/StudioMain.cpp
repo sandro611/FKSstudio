@@ -2,15 +2,6 @@
 #include <juce_opengl/juce_opengl.h>
 #include <atomic>
 #include <thread>
-#if JUCE_WINDOWS
- #include <windows.h>
- #include <psapi.h>
-#elif JUCE_MAC
- #include <mach/mach.h>
-#elif JUCE_LINUX
- #include <cstdio>
-#endif
-
 #include "StudioEngine.h"
 #include "ArrangerView.h"
 #include "SequencesView.h"
@@ -22,6 +13,21 @@
 #include "AutomationPanel.h"
 #include "../Editor.h"
 #include "../Shared.h"
+
+#if JUCE_WINDOWS
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <psapi.h>
+#elif JUCE_MAC
+ #include <mach/mach.h>
+#elif JUCE_LINUX
+ #include <cstdio>
+#endif
 
 namespace
 {
