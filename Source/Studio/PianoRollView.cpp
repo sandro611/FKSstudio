@@ -558,9 +558,9 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
         static constexpr int numLanes = 6;
         static constexpr int defaultNotes[numLanes] = { 36, 38, 39, 42, 46, 37 }; // Kick, Snare, Clap, CH, OH, Perc
         static constexpr int laneBaseVel[numLanes]  = { 112, 105, 100, 78, 90, 82 };
-        static constexpr float templates[3][numLanes][16] =
+        static constexpr float templates[6][numLanes][16] =
         {
-            // HOUSE
+            // 0: HOUSE
             {
                 { 1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0 },
                 { 0,0,0,0, 0,0,0,.08f, 0,0,0,.05f, 0,0,.1f,0 },
@@ -569,7 +569,7 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
                 { 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0 },
                 { 0,0,0,.12f, 0,.1f,0,.18f, 0,.12f,0,.1f, .15f,0,.15f,.1f }
             },
-            // TECHNO
+            // 1: TECHNO
             {
                 { 1,0,0,.04f, 1,0,0,0, 1,0,0,.05f, 1,0,0,0 },
                 { 0,0,0,0, .35f,0,0,0, 0,0,0,.1f, .35f,0,.15f,0 },
@@ -578,7 +578,7 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
                 { 0,0,1,0, 0,0,.6f,0, 0,0,1,0, 0,0,.6f,0 },
                 { 0,.2f,.3f,.45f, 0,.25f,.4f,.2f, 0,.2f,.3f,.4f, 0,.3f,.45f,.25f }
             },
-            // BREAKBEAT
+            // 2: BREAKBEAT
             {
                 { 1,0,0,.2f, 0,0,.35f,0, 0,.5f,1,0, 0,0,.2f,0 },
                 { 0,0,0,.12f, 1,0,.15f,.1f, 0,.25f,0,.1f, 1,0,.15f,.3f },
@@ -586,10 +586,37 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
                 { .85f,.25f,.85f,.25f, .85f,.25f,.85f,.25f, .85f,.25f,.85f,.25f, .85f,.25f,.85f,.25f },
                 { 0,0,0,0, 0,0,.2f,0, 0,0,0,0, 0,0,.2f,0 },
                 { 0,.1f,0,.2f, 0,.15f,.25f,0, 0,.2f,0,.15f, 0,.1f,.3f,.4f }
+            },
+            // 3: HIP HOP (boom-bap groove, strong 2 & 4 snare, swung 8th/16th hats)
+            {
+                { 1,0,0,.28f, 0,0,.15f,.35f, .75f,0,.45f,0, 0,0,.22f,.12f },
+                { 0,0,0,0, 1,0,0,.15f, 0,.12f,0,.1f, 1,0,0,.2f },
+                { 0,0,0,0, .35f,0,0,0, 0,0,0,0, .35f,0,0,0 },
+                { .92f,.22f,.85f,.3f, .92f,.18f,.85f,.35f, .92f,.22f,.85f,.3f, .92f,.18f,.85f,.42f },
+                { 0,0,0,0, 0,0,.18f,0, 0,0,0,0, 0,0,.28f,0 },
+                { .1f,0,.15f,0, 0,.12f,0,.15f, 0,.1f,.18f,0, 0,.15f,0,.22f }
+            },
+            // 4: HARDCORE (driving 4-on-the-floor kick + aggressive off-beats & rapid hats)
+            {
+                { 1,0,.22f,.15f, 1,0,.18f,0, 1,0,.25f,.18f, 1,.2f,0,.28f },
+                { 0,0,0,.12f, .85f,0,.2f,0, 0,.15f,0,.18f, .85f,0,.35f,.25f },
+                { 0,0,0,0, 1,0,.18f,0, 0,0,.15f,0, 1,0,.22f,.25f },
+                { .8f,.65f,.4f,.75f, .8f,.65f,.4f,.75f, .8f,.65f,.4f,.75f, .8f,.65f,.5f,.85f },
+                { 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,.85f,0 },
+                { .25f,.3f,.2f,.35f, .15f,.28f,.22f,.3f, .25f,.32f,.2f,.35f, .2f,.35f,.4f,.45f }
+            },
+            // 5: ROCK (punchy kick on 1/3 + pickups, solid backbeat snare, driving 8th hats)
+            {
+                { 1,0,0,.1f, 0,0,.25f,.18f, 1,0,.4f,0, 0,0,.22f,0 },
+                { 0,0,0,0, 1,0,0,.12f, 0,.08f,0,0, 1,0,.12f,.28f },
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 },
+                { 1,0,.95f,.15f, 1,0,.95f,.12f, 1,0,.95f,.15f, 1,0,.85f,.18f },
+                { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,.4f,0 },
+                { 0,0,0,0, 0,0,0,0, 0,0,.15f,0, 0,.18f,.35f,.45f }
             }
         };
 
-        const int style = juce::jlimit(0, 2, beatStyle);
+        const int style = juce::jlimit(0, 5, beatStyle);
         const float variation = static_cast<float>(juce::jlimit(0.0, 1.0, density01));
         const float fill = static_cast<float>(juce::jlimit(0.0, 1.0, aux01));
         const float humRange = 14.0f * 0.4f;
@@ -1779,6 +1806,9 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     beatStyleBox.addItem("House", 1);
     beatStyleBox.addItem("Techno", 2);
     beatStyleBox.addItem("Breakbeat", 3);
+    beatStyleBox.addItem("Hip Hop", 4);
+    beatStyleBox.addItem("Hardcore", 5);
+    beatStyleBox.addItem("Rock", 6);
     beatStyleBox.setSelectedId(1, juce::dontSendNotification);
     addChildComponent(beatStyleBox);
 
@@ -1922,11 +1952,6 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
         l->setColour(juce::Label::textColourId, accentColour);
     for (auto* l : { &humanizeLabel, &bendLabel, &modLabel, &densityLabel, &randAuxLabel })
         l->setColour(juce::Label::textColourId, dimColour);
-    for (auto* b : { &octDownBtn, &octUpBtn, &reverseBtn, &humanizeBtn, &randVelBtn })
-    {
-        b->setColour(juce::TextButton::buttonColourId, raisedColour);
-        b->setColour(juce::TextButton::textColourOffId, textColour);
-    }
     humanizeSlider.setColour(juce::Slider::trackColourId, accentColour);
     humanizeSlider.setColour(juce::Slider::thumbColourId, textColour);
     humanizeSlider.setColour(juce::Slider::backgroundColourId, raisedColour);
@@ -1957,6 +1982,7 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     vstUiBtn.setColour(juce::TextButton::textColourOnId, accentColour);
     for (auto* b : std::initializer_list<SymbolButton*> {
              &splitBtn, &extendBtn, &shortenBtn, &cutBtn, &clearBtn, &closeBtn,
+             &octDownBtn, &octUpBtn, &reverseBtn, &humanizeBtn, &randVelBtn,
              &drawToolBtn, &brushToolBtn, &joinBtn, &muteBtn, &quantBtn, &genRandomBtn })
     {
         b->setColours(raisedColour, accentColour.withAlpha(0.28f), textColour, accentColour);

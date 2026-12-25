@@ -163,8 +163,23 @@ MachineDrumProcessor::MachineDrumProcessor()
 
 void MachineDrumProcessor::fillInPluginDescription(juce::PluginDescription& desc) const
 {
-    if (const auto* info = findCoreInstrument("core.machinedrum"))
+    if (const auto* info = findCoreInstrument("core.mechdrum"))
+    {
         desc = makeCoreInstrumentDescription(*info);
+        return;
+    }
+    desc.name = "MechDRUM";
+    desc.descriptiveName = "6-voice Machinedrum-inspired percussion synthesizer with 12-bit crush and drive";
+    desc.pluginFormatName = coreInstrumentFormatName;
+    desc.category = "MIDI & Drums";
+    desc.manufacturerName = coreInstrumentManufacturer;
+    desc.version = "1.0.0";
+    desc.fileOrIdentifier = "core.mechdrum";
+    desc.uniqueId = 0x464B5303;
+    desc.deprecatedUid = 0x464B5303;
+    desc.isInstrument = true;
+    desc.numInputChannels = 0;
+    desc.numOutputChannels = 2;
 }
 
 void MachineDrumProcessor::prepareToPlay(double sampleRate, int)

@@ -245,7 +245,7 @@ public:
 
         g.setColour(accent);
         g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
-        g.drawText("FKS MACHINE", 16, 6, 160, 20, juce::Justification::centredLeft, false);
+        g.drawText("MechDRUM", 16, 6, 160, 20, juce::Justification::centredLeft, false);
 
         g.setColour(dimText);
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
