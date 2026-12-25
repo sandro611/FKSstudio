@@ -83,7 +83,7 @@ class StretchTables
 {
 public:
     static constexpr int kMinLog2 = 11;   // 2048
-    static constexpr int kMaxLog2 = 15;   // 32768
+    static constexpr int kMaxLog2 = 17;   // 131072 (~2.97s @ 44.1 kHz)
     static constexpr int kNumSizes = kMaxLog2 - kMinLog2 + 1;
     static constexpr int kPhaseSteps = 4096;
 
