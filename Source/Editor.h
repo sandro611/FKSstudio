@@ -301,7 +301,6 @@ private:
     void showClipIterationMenu(int clip, int iter);
     void refreshCellSelection(int line, int track);
     void setHighlightedEffectParam(int command, int fieldId);
-    void paintOverChildren(juce::Graphics& g) override;
     void refreshSampleEditLabels();
     void refreshMidiTargetList(bool force = false);
     void commitSampleSettings();

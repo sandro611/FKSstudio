@@ -2243,6 +2243,30 @@ void FrankensteinAudioProcessorEditor::filesDropped(const juce::StringArray& fil
 }
 void FrankensteinAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
 {
+    if (highlightedParamField >= 0)
+    {
+        juce::Rectangle<int> target;
+        if (highlightedParamField == 0 && commandValueX.isVisible())
+            target = commandValueXLabel.getBounds().getUnion(commandValueX.getBounds());
+        else if (highlightedParamField == 1 && commandValueY.isVisible())
+            target = commandValueYLabel.getBounds().getUnion(commandValueY.getBounds());
+        else if (highlightedParamField >= 2 && highlightedParamField <= 5)
+        {
+            const auto idx = static_cast<size_t>(highlightedParamField - 2);
+            if (commandExtra[idx].isVisible())
+                target = commandExtraLabel[idx].getBounds().getUnion(commandExtra[idx].getBounds());
+        }
+
+        if (!target.isEmpty())
+        {
+            const auto box = target.toFloat().expanded(3.0f, 2.0f);
+            g.setColour(accent.withAlpha(0.11f));
+            g.fillRoundedRectangle(box, 4.0f);
+            g.setColour(accent);
+            g.drawRoundedRectangle(box, 4.0f, 1.8f);
+        }
+    }
+
     if (dropTrack < 0) return;
     const auto lineNumberWidth = 54;
     const auto trackWidth = (getWidth() - 40 - lineNumberWidth) / FrankensteinAudioProcessor::channelCount;
@@ -2822,32 +2846,6 @@ void FrankensteinAudioProcessorEditor::setHighlightedEffectParam(int /*command*/
     for (size_t i = 0; i < commandExtraLabel.size(); ++i)
         styleLabel(commandExtraLabel[i], fieldId == static_cast<int>(i) + 2);
     repaint();
-}
-
-void FrankensteinAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
-{
-    if (highlightedParamField < 0)
-        return;
-
-    juce::Rectangle<int> target;
-    if (highlightedParamField == 0 && commandValueX.isVisible())
-        target = commandValueXLabel.getBounds().getUnion(commandValueX.getBounds());
-    else if (highlightedParamField == 1 && commandValueY.isVisible())
-        target = commandValueYLabel.getBounds().getUnion(commandValueY.getBounds());
-    else if (highlightedParamField >= 2 && highlightedParamField <= 5)
-    {
-        const auto idx = static_cast<size_t>(highlightedParamField - 2);
-        if (commandExtra[idx].isVisible())
-            target = commandExtraLabel[idx].getBounds().getUnion(commandExtra[idx].getBounds());
-    }
-
-    if (target.isEmpty())
-        return;
-    const auto box = target.toFloat().expanded(3.0f, 2.0f);
-    g.setColour(accent.withAlpha(0.11f));
-    g.fillRoundedRectangle(box, 4.0f);
-    g.setColour(accent);
-    g.drawRoundedRectangle(box, 4.0f, 1.8f);
 }
 
 void FrankensteinAudioProcessorEditor::refreshCellSelection(int line, int track)
