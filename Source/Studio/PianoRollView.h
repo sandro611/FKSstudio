@@ -60,7 +60,8 @@ private:
         void joinSelectedNote();
         void toggleMuteSelectedNote();
         void quantizeNotes();
-        void generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01);
+        void generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01,
+                                 int modeIndex = 0, int beatStyle = 0, double aux01 = 0.25);
         void resizeSelectedNoteBy(double deltaBeats, double factor = 1.0);
         void showNoteMenu(int noteId, double clickBeat);
 
@@ -165,12 +166,18 @@ private:
     juce::Label modLabel;
     juce::Slider modSlider;
 
+    void updateRandomModeUi();
+
     juce::Label sideRandLabel;
+    juce::ComboBox modeBox;
+    juce::ComboBox beatStyleBox;
     juce::ComboBox scaleBox;
     juce::ComboBox rootBox;
     juce::ComboBox octBox;
     juce::Label densityLabel;
     juce::Slider densitySlider;
+    juce::Label randAuxLabel;
+    juce::Slider randAuxSlider;
     SymbolButton genRandomBtn { "GEN RANDOM", SymbolButton::Symbol::random };
 
     class VelocityLane final : public juce::Component

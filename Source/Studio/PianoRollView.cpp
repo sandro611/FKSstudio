@@ -536,19 +536,242 @@ void PianoRollView::Grid::quantizeNotes()
     repaint();
 }
 
-void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01)
+void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01,
+                                              int modeIndex, int beatStyle, double aux01)
 {
-    static const std::vector<std::vector<int>> scales = {
-        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, // Chromatic
-        { 0, 2, 4, 5, 7, 9, 11 },                 // Major
-        { 0, 2, 3, 5, 7, 8, 10 },                 // Natural Minor
-        { 0, 2, 4, 7, 9 },                        // Major Pentatonic
-        { 0, 2, 3, 5, 7, 8, 11 },                 // Harmonic Minor
-        { 0, 2, 3, 5, 7, 9, 10 },                 // Dorian
-        { 0, 1, 3, 5, 7, 8, 10 }                  // Phrygian
+    auto mixHash = [] (uint64_t x) -> uint64_t
+    {
+        x += 0x9E3779B97F4A7C15ULL;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+        return x ^ (x >> 31);
     };
 
+    std::random_device rd;
+    const uint64_t seed = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+
+    // -------------------------------------------------------------------------
+    // Mode 2: Beat RandomGen (6-lane GM drum pattern generator)
+    // -------------------------------------------------------------------------
+    if (modeIndex == 2)
+    {
+        static constexpr int numLanes = 6;
+        static constexpr int defaultNotes[numLanes] = { 36, 38, 39, 42, 46, 37 }; // Kick, Snare, Clap, CH, OH, Perc
+        static constexpr int laneBaseVel[numLanes]  = { 112, 105, 100, 78, 90, 82 };
+        static constexpr float templates[3][numLanes][16] =
+        {
+            // HOUSE
+            {
+                { 1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0 },
+                { 0,0,0,0, 0,0,0,.08f, 0,0,0,.05f, 0,0,.1f,0 },
+                { 0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0 },
+                { .3f,.5f,0,.5f, .3f,.5f,0,.5f, .3f,.5f,0,.5f, .3f,.5f,0,.5f },
+                { 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0 },
+                { 0,0,0,.12f, 0,.1f,0,.18f, 0,.12f,0,.1f, .15f,0,.15f,.1f }
+            },
+            // TECHNO
+            {
+                { 1,0,0,.04f, 1,0,0,0, 1,0,0,.05f, 1,0,0,0 },
+                { 0,0,0,0, .35f,0,0,0, 0,0,0,.1f, .35f,0,.15f,0 },
+                { 0,0,0,0, 1,0,0,0, 0,0,.1f,0, 1,0,0,.12f },
+                { .9f,.55f,.15f,.55f, .9f,.55f,.15f,.55f, .9f,.55f,.15f,.55f, .9f,.55f,.15f,.55f },
+                { 0,0,1,0, 0,0,.6f,0, 0,0,1,0, 0,0,.6f,0 },
+                { 0,.2f,.3f,.45f, 0,.25f,.4f,.2f, 0,.2f,.3f,.4f, 0,.3f,.45f,.25f }
+            },
+            // BREAKBEAT
+            {
+                { 1,0,0,.2f, 0,0,.35f,0, 0,.5f,1,0, 0,0,.2f,0 },
+                { 0,0,0,.12f, 1,0,.15f,.1f, 0,.25f,0,.1f, 1,0,.15f,.3f },
+                { 0,0,0,0, .25f,0,0,0, 0,0,0,0, .25f,0,0,0 },
+                { .85f,.25f,.85f,.25f, .85f,.25f,.85f,.25f, .85f,.25f,.85f,.25f, .85f,.25f,.85f,.25f },
+                { 0,0,0,0, 0,0,.2f,0, 0,0,0,0, 0,0,.2f,0 },
+                { 0,.1f,0,.2f, 0,.15f,.25f,0, 0,.2f,0,.15f, 0,.1f,.3f,.4f }
+            }
+        };
+
+        const int style = juce::jlimit(0, 2, beatStyle);
+        const float variation = static_cast<float>(juce::jlimit(0.0, 1.0, density01));
+        const float fill = static_cast<float>(juce::jlimit(0.0, 1.0, aux01));
+        const float humRange = 14.0f * 0.4f;
+        const double step = 0.25; // 16th note
+
+        owner.engine.pushUndoSnapshot();
+        int lastId = -1;
+        owner.modifyTargetClip([&](Clip& c)
+        {
+            c.midiNotes.clear();
+            const double clipLen = static_cast<double>(c.lengthBeats);
+            const int totalSteps = juce::jmax(1, static_cast<int>(std::round(clipLen / step)));
+
+            for (int k = 0; k < totalSteps; ++k)
+            {
+                const double pos = k * step;
+                if (pos >= clipLen - 1.0e-6)
+                    break;
+                const int stepInBar = k % 16;
+                const bool inFill = (k >= totalSteps - 4);
+
+                for (int l = 0; l < numLanes; ++l)
+                {
+                    const float t = templates[style][l][stepInBar];
+                    float prob = (t >= 0.99f) ? 1.0f : juce::jmin(1.0f, t * variation * 2.0f);
+                    if (fill > 0.0f && inFill && (l == 1 || l == 5))
+                        prob = juce::jmax(prob, fill * 0.9f);
+
+                    juce::Random r(static_cast<juce::int64>(mixHash(mixHash(mixHash(seed) + static_cast<uint64_t>(k)) + static_cast<uint64_t>(l))));
+                    const float hitRoll = r.nextFloat();
+                    const float humRoll = r.nextFloat() * 2.0f - 1.0f;
+                    if (hitRoll >= prob)
+                        continue;
+
+                    int vel = laneBaseVel[l];
+                    if (stepInBar % 4 == 0)      vel += 8;
+                    else if (stepInBar % 2 == 1) vel -= 8;
+                    vel = juce::jlimit(1, 127, vel + static_cast<int>(humRoll * humRange));
+
+                    // Closed hat (lane 3) chokes any ringing open hat (lane 4)
+                    if (l == 3)
+                    {
+                        for (auto& existing : c.midiNotes)
+                        {
+                            if (existing.note == defaultNotes[4]
+                                && existing.startBeat < pos
+                                && existing.startBeat + existing.lengthBeats > pos)
+                            {
+                                existing.lengthBeats = juce::jmax(0.05, pos - existing.startBeat);
+                            }
+                        }
+                    }
+
+                    const double dur = (l == 4) ? (0.95 * step) : (0.45 * step);
+                    MidiNote mn;
+                    mn.id = c.nextNoteId++;
+                    mn.note = defaultNotes[l];
+                    mn.velocity = vel;
+                    mn.startBeat = pos;
+                    mn.lengthBeats = juce::jmin(dur, clipLen - pos);
+                    lastId = mn.id;
+                    c.midiNotes.push_back(mn);
+                }
+            }
+        });
+        selectedNoteId = lastId;
+        owner.syncExpressionFromSelected();
+        repaint();
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Shared scale table (Classic + Acid RandomGen)
+    // -------------------------------------------------------------------------
+    static const std::vector<std::vector<int>> scales = {
+        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, // 0 Chromatic
+        { 0, 2, 4, 5, 7, 9, 11 },                 // 1 Major
+        { 0, 2, 3, 5, 7, 8, 10 },                 // 2 Minor
+        { 0, 3, 5, 7, 10 },                       // 3 Minor Pentatonic
+        { 0, 2, 3, 5, 7, 8, 11 },                 // 4 Harmonic Minor
+        { 0, 2, 3, 5, 7, 9, 10 },                 // 5 Dorian
+        { 0, 1, 3, 5, 7, 8, 10 },                 // 6 Phrygian
+        { 0, 1, 4, 5, 7, 8, 10 },                 // 7 Phrygian Dominant
+        { 0, 3, 5, 6, 7, 10 }                     // 8 Blues
+    };
     const auto& intervals = scales[static_cast<size_t>(juce::jlimit(0, static_cast<int>(scales.size()) - 1, scaleIndex))];
+
+    // -------------------------------------------------------------------------
+    // Mode 1: Acid RandomGen (303 bassline generator with accents & slides)
+    // -------------------------------------------------------------------------
+    if (modeIndex == 1)
+    {
+        const double step = 0.25; // 16th note
+        const float density = static_cast<float>(juce::jlimit(0.0, 1.0, density01));
+        const float rootBias = 0.45f;
+        const float octUpProb = 0.20f;
+        const float octDownProb = 0.12f;
+        const float accentProb = 0.30f;
+        const float slideProb = static_cast<float>(juce::jlimit(0.0, 1.0, aux01));
+        const float gate = 0.50f;
+        const int baseVel = 85;
+        const int accVel = 120;
+        const bool anchorRoot = true;
+        const int baseRoot = juce::jlimit(lowestNote, highestNote, (octMin + 1) * 12 + rootPitchClass);
+
+        owner.engine.pushUndoSnapshot();
+        int lastId = -1;
+        owner.modifyTargetClip([&](Clip& c)
+        {
+            c.midiNotes.clear();
+            const double clipLen = static_cast<double>(c.lengthBeats);
+            const int totalSteps = juce::jmax(1, static_cast<int>(std::round(clipLen / step)));
+
+            struct AcidStep { bool active = false; int note = 36; int vel = 85; bool slide = false; };
+            std::vector<AcidStep> seq(static_cast<size_t>(totalSteps));
+
+            for (int k = 0; k < totalSteps; ++k)
+            {
+                juce::Random r(static_cast<juce::int64>(mixHash(mixHash(seed) + static_cast<uint64_t>(k))));
+                const bool isAnchor = anchorRoot && (k % 16 == 0);
+                if (!isAnchor && r.nextFloat() >= density)
+                    continue;
+
+                int semi = 0;
+                if (isAnchor || r.nextFloat() < rootBias)
+                    semi = 0;
+                else
+                    semi = intervals[static_cast<size_t>(r.nextInt(static_cast<int>(intervals.size())))];
+
+                int octShift = 0;
+                const float octRoll = r.nextFloat();
+                if (octRoll < octUpProb)
+                    octShift = 12;
+                else if (octRoll < octUpProb + octDownProb)
+                    octShift = -12;
+
+                int note = baseRoot + semi + octShift;
+                while (note < lowestNote) note += 12;
+                while (note > highestNote) note -= 12;
+
+                const bool isAccent = (r.nextFloat() < accentProb);
+                const bool isSlide = (r.nextFloat() < slideProb);
+
+                auto& st = seq[static_cast<size_t>(k)];
+                st.active = true;
+                st.note = note;
+                st.vel = isAccent ? accVel : baseVel;
+                st.slide = isSlide;
+            }
+
+            for (int k = 0; k < totalSteps; ++k)
+            {
+                const auto& st = seq[static_cast<size_t>(k)];
+                if (!st.active)
+                    continue;
+                const double pos = k * step;
+                if (pos >= clipLen - 1.0e-6)
+                    break;
+
+                const bool nextActive = (k + 1 < totalSteps) && seq[static_cast<size_t>(k + 1)].active;
+                // 303 slide: extend slightly past the next step for legato overlap
+                const double len = (st.slide && nextActive) ? (step * 1.08) : (step * gate);
+
+                MidiNote mn;
+                mn.id = c.nextNoteId++;
+                mn.note = st.note;
+                mn.velocity = st.vel;
+                mn.startBeat = pos;
+                mn.lengthBeats = juce::jmin(len, clipLen - pos);
+                lastId = mn.id;
+                c.midiNotes.push_back(mn);
+            }
+        });
+        selectedNoteId = lastId;
+        owner.syncExpressionFromSelected();
+        repaint();
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Mode 0: Classic random scale notes
+    // -------------------------------------------------------------------------
     std::vector<int> pool;
     const int lowNote = juce::jmax(lowestNote, (octMin + 1) * 12);
     const int highNote = juce::jmin(highestNote, (octMax + 1) * 12 + 11);
@@ -562,7 +785,6 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
         return;
 
     const double step = snapBeats > 0.0 ? snapBeats : 0.25;
-    std::random_device rd;
     std::mt19937 rng(rd());
     std::uniform_real_distribution<double> prob(0.0, 1.0);
     std::uniform_int_distribution<size_t> pickNote(0, pool.size() - 1);
@@ -1543,13 +1765,32 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     sideRandLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     addAndMakeVisible(sideRandLabel);
 
+    modeBox.addItem("Classic", 1);
+    modeBox.addItem("Acid RandomGen", 2);
+    modeBox.addItem("Beat RandomGen", 3);
+    modeBox.setSelectedId(1, juce::dontSendNotification);
+    modeBox.onChange = [this]
+    {
+        updateRandomModeUi();
+        resized();
+    };
+    addAndMakeVisible(modeBox);
+
+    beatStyleBox.addItem("House", 1);
+    beatStyleBox.addItem("Techno", 2);
+    beatStyleBox.addItem("Breakbeat", 3);
+    beatStyleBox.setSelectedId(1, juce::dontSendNotification);
+    addChildComponent(beatStyleBox);
+
     scaleBox.addItem("Chromatic", 1);
     scaleBox.addItem("Major", 2);
     scaleBox.addItem("Minor", 3);
-    scaleBox.addItem("Pentatonic", 4);
+    scaleBox.addItem("Min. Pent.", 4);
     scaleBox.addItem("Harm. Minor", 5);
     scaleBox.addItem("Dorian", 6);
     scaleBox.addItem("Phrygian", 7);
+    scaleBox.addItem("Phryg. Dom.", 8);
+    scaleBox.addItem("Blues", 9);
     scaleBox.setSelectedId(3, juce::dontSendNotification);
     addAndMakeVisible(scaleBox);
 
@@ -1576,7 +1817,17 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     densitySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
     addAndMakeVisible(densitySlider);
 
-    genRandomBtn.setTooltip("Random notes");
+    randAuxLabel.setText("SLIDE", juce::dontSendNotification);
+    randAuxLabel.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    addChildComponent(randAuxLabel);
+
+    randAuxSlider.setRange(0.0, 100.0, 5.0);
+    randAuxSlider.setValue(25.0, juce::dontSendNotification);
+    randAuxSlider.setTextValueSuffix("%");
+    randAuxSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
+    addChildComponent(randAuxSlider);
+
+    genRandomBtn.setTooltip("Generate random pattern");
     genRandomBtn.onClick = [this]
     {
         int oMin = 2, oMax = 4;
@@ -1591,9 +1842,13 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
         grid.generateRandomNotes(rootBox.getSelectedId() - 1,
                                  scaleBox.getSelectedId() - 1,
                                  oMin, oMax,
-                                 densitySlider.getValue() / 100.0);
+                                 densitySlider.getValue() / 100.0,
+                                 modeBox.getSelectedId() - 1,
+                                 beatStyleBox.getSelectedId() - 1,
+                                 randAuxSlider.getValue() / 100.0);
     };
     addAndMakeVisible(genRandomBtn);
+    updateRandomModeUi();
 
     viewport.setViewedComponent(&grid, false);
     viewport.setScrollBarsShown(true, true);
@@ -1665,7 +1920,7 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
 
     for (auto* l : { &midiToolsLabel, &sideToolsLabel, &sideExprLabel, &sideRandLabel })
         l->setColour(juce::Label::textColourId, accentColour);
-    for (auto* l : { &humanizeLabel, &bendLabel, &modLabel, &densityLabel })
+    for (auto* l : { &humanizeLabel, &bendLabel, &modLabel, &densityLabel, &randAuxLabel })
         l->setColour(juce::Label::textColourId, dimColour);
     for (auto* b : { &octDownBtn, &octUpBtn, &reverseBtn, &humanizeBtn, &randVelBtn })
     {
@@ -1678,14 +1933,14 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     humanizeSlider.setColour(juce::Slider::textBoxTextColourId, textColour);
     humanizeSlider.setColour(juce::Slider::textBoxBackgroundColourId, raisedColour);
     humanizeSlider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
-    for (auto* box : { &scaleBox, &rootBox, &octBox })
+    for (auto* box : { &modeBox, &beatStyleBox, &scaleBox, &rootBox, &octBox })
     {
         box->setColour(juce::ComboBox::backgroundColourId, raisedColour);
         box->setColour(juce::ComboBox::textColourId, textColour);
         box->setColour(juce::ComboBox::outlineColourId, lineColour);
         box->setColour(juce::ComboBox::arrowColourId, accentColour);
     }
-    for (auto* sl : { &bendSlider, &modSlider, &densitySlider })
+    for (auto* sl : { &bendSlider, &modSlider, &densitySlider, &randAuxSlider })
     {
         sl->setColour(juce::Slider::trackColourId, accentColour);
         sl->setColour(juce::Slider::thumbColourId, textColour);
@@ -1708,6 +1963,23 @@ void PianoRollView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
     }
     repaint();
     grid.repaint();
+}
+
+void PianoRollView::updateRandomModeUi()
+{
+    const int mode = modeBox.getSelectedId(); // 1=Classic, 2=Acid, 3=Beat
+    const bool isBeat = (mode == 3);
+    const bool isAcid = (mode == 2);
+
+    beatStyleBox.setVisible(isBeat);
+    scaleBox.setVisible(!isBeat);
+    rootBox.setVisible(!isBeat);
+    octBox.setVisible(!isBeat);
+
+    densityLabel.setText(isBeat ? "VAR" : "DENS", juce::dontSendNotification);
+    randAuxLabel.setText(isBeat ? "FILL" : "SLIDE", juce::dontSendNotification);
+    randAuxLabel.setVisible(isAcid || isBeat);
+    randAuxSlider.setVisible(isAcid || isBeat);
 }
 
 void PianoRollView::syncExpressionFromSelected()
@@ -2384,16 +2656,41 @@ void PianoRollView::resized()
 
     sideRandLabel.setBounds(side.removeFromTop(16));
     side.removeFromTop(3);
+    modeBox.setBounds(side.removeFromTop(22));
+    side.removeFromTop(4);
+    const int modeId = modeBox.getSelectedId();
     auto srRow = side.removeFromTop(22);
-    scaleBox.setBounds(srRow.removeFromLeft(srRow.getWidth() - 62));
-    srRow.removeFromLeft(4);
-    rootBox.setBounds(srRow);
+    if (modeId == 3)
+    {
+        beatStyleBox.setBounds(srRow);
+    }
+    else
+    {
+        scaleBox.setBounds(srRow.removeFromLeft(srRow.getWidth() - 62));
+        srRow.removeFromLeft(4);
+        rootBox.setBounds(srRow);
+    }
     side.removeFromTop(4);
     auto odRow = side.removeFromTop(22);
-    octBox.setBounds(odRow.removeFromLeft(72));
-    odRow.removeFromLeft(6);
-    densityLabel.setBounds(odRow.removeFromLeft(32));
-    densitySlider.setBounds(odRow);
+    if (modeId == 3)
+    {
+        densityLabel.setBounds(odRow.removeFromLeft(32));
+        densitySlider.setBounds(odRow);
+    }
+    else
+    {
+        octBox.setBounds(odRow.removeFromLeft(72));
+        odRow.removeFromLeft(6);
+        densityLabel.setBounds(odRow.removeFromLeft(32));
+        densitySlider.setBounds(odRow);
+    }
+    if (modeId == 2 || modeId == 3)
+    {
+        side.removeFromTop(4);
+        auto auxRow = side.removeFromTop(20);
+        randAuxLabel.setBounds(auxRow.removeFromLeft(36));
+        randAuxSlider.setBounds(auxRow);
+    }
     side.removeFromTop(6);
     genRandomBtn.setBounds(side.removeFromTop(26));
 }
