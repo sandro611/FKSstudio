@@ -1131,7 +1131,7 @@ public:
 
         for (auto* c : std::initializer_list<juce::Component*> {
                  &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &timeSigBox, &posLabel, &timeLabel,
-                 &tempoSlider, &cpuMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
+                 &tempoSlider, &cpuMeter, &ramMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
         sequencesView.onPianoRollToggled = [this](bool)
