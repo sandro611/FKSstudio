@@ -355,7 +355,12 @@ public:
         pianoRoll,
         headphones,
         trackerEdit,
-        pluginUi
+        pluginUi,
+        octDown,
+        octUp,
+        reverse,
+        humanize,
+        randVel
     };
 
     SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
@@ -961,6 +966,69 @@ public:
                 g.fillRect(cx - 5.6f, cy - 4.0f, 11.2f, 2.2f);
                 g.fillEllipse(cx - 3.6f, cy + 0.4f, 2.4f, 2.4f);
                 g.fillEllipse(cx + 1.2f, cy + 0.4f, 2.4f, 2.4f);
+                break;
+            }
+            case Symbol::octDown:
+            {
+                // Downward octave shift: stacked chevrons / arrow
+                juce::Path p;
+                p.startNewSubPath(cx - 4.5f, cy - 4.2f);
+                p.lineTo(cx, cy + 0.2f);
+                p.lineTo(cx + 4.5f, cy - 4.2f);
+                p.startNewSubPath(cx - 4.5f, cy + 0.2f);
+                p.lineTo(cx, cy + 4.6f);
+                p.lineTo(cx + 4.5f, cy + 0.2f);
+                g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                break;
+            }
+            case Symbol::octUp:
+            {
+                // Upward octave shift: stacked chevrons / arrow
+                juce::Path p;
+                p.startNewSubPath(cx - 4.5f, cy - 0.2f);
+                p.lineTo(cx, cy - 4.6f);
+                p.lineTo(cx + 4.5f, cy - 0.2f);
+                p.startNewSubPath(cx - 4.5f, cy + 4.2f);
+                p.lineTo(cx, cy - 0.2f);
+                p.lineTo(cx + 4.5f, cy + 4.2f);
+                g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                break;
+            }
+            case Symbol::reverse:
+            {
+                // Horizontal flip / reverse arrows
+                juce::Path p;
+                p.startNewSubPath(cx + 5.2f, cy - 2.3f);
+                p.lineTo(cx - 5.0f, cy - 2.3f);
+                p.startNewSubPath(cx - 2.2f, cy - 4.8f);
+                p.lineTo(cx - 5.2f, cy - 2.3f);
+                p.lineTo(cx - 2.2f, cy + 0.1f);
+                p.startNewSubPath(cx - 5.2f, cy + 2.3f);
+                p.lineTo(cx + 5.0f, cy + 2.3f);
+                p.startNewSubPath(cx + 2.2f, cy - 0.1f);
+                p.lineTo(cx + 5.2f, cy + 2.3f);
+                p.lineTo(cx + 2.2f, cy + 4.8f);
+                g.strokePath(p, juce::PathStrokeType(1.35f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                break;
+            }
+            case Symbol::humanize:
+            {
+                // Organic wave / human timing curve with subtle center dots
+                juce::Path p;
+                p.startNewSubPath(cx - 6.0f, cy + 1.5f);
+                p.cubicTo(cx - 3.0f, cy - 5.0f, cx - 1.0f, cy - 5.0f, cx, cy);
+                p.cubicTo(cx + 1.0f, cy + 5.0f, cx + 3.0f, cy + 5.0f, cx + 6.0f, cy - 1.5f);
+                g.strokePath(p, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillEllipse(cx - 4.2f, cy - 1.6f, 2.2f, 2.2f);
+                g.fillEllipse(cx + 2.0f, cy - 0.6f, 2.2f, 2.2f);
+                break;
+            }
+            case Symbol::randVel:
+            {
+                // Staggered velocity bars (random velocity)
+                g.fillRoundedRectangle(cx - 5.5f, cy - 0.5f, 2.6f, 5.5f, 0.8f);
+                g.fillRoundedRectangle(cx - 1.3f, cy - 4.8f, 2.6f, 9.8f, 0.8f);
+                g.fillRoundedRectangle(cx + 2.9f, cy - 2.4f, 2.6f, 7.4f, 0.8f);
                 break;
             }
         }
