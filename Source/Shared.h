@@ -358,7 +358,6 @@ public:
         pluginUi,
         octDown,
         octUp,
-        reverse,
         humanize,
         randVel
     };
@@ -992,23 +991,6 @@ public:
                 p.lineTo(cx, cy - 0.2f);
                 p.lineTo(cx + 4.5f, cy + 4.2f);
                 g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
-                break;
-            }
-            case Symbol::reverse:
-            {
-                // Horizontal flip / reverse arrows
-                juce::Path p;
-                p.startNewSubPath(cx + 5.2f, cy - 2.3f);
-                p.lineTo(cx - 5.0f, cy - 2.3f);
-                p.startNewSubPath(cx - 2.2f, cy - 4.8f);
-                p.lineTo(cx - 5.2f, cy - 2.3f);
-                p.lineTo(cx - 2.2f, cy + 0.1f);
-                p.startNewSubPath(cx - 5.2f, cy + 2.3f);
-                p.lineTo(cx + 5.0f, cy + 2.3f);
-                p.startNewSubPath(cx + 2.2f, cy - 0.1f);
-                p.lineTo(cx + 5.2f, cy + 2.3f);
-                p.lineTo(cx + 2.2f, cy + 4.8f);
-                g.strokePath(p, juce::PathStrokeType(1.35f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
                 break;
             }
             case Symbol::humanize:
