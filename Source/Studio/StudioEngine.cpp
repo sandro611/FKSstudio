@@ -909,7 +909,7 @@ void StudioEngine::triggerSequenceImmediate(int laneIndex, int slotIndex)
     const int activeSlot = lane->activeSeqSlot.load();
     const int target = (activeSlot == slotIndex) ? -1 : slotIndex;
     if (target != activeSlot)
-        flushLaneActiveNotes(*lane);
+        lane->pendingAllNotesOff.store(true, std::memory_order_relaxed);
     queueLaneSequenceSwitch(*lane, target, playing.load(), position.load(), 0.0);
 }
 
