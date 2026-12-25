@@ -154,7 +154,6 @@ public:
         : AudioProcessorEditor(&p), proc(p)
     {
         setLookAndFeel(&lnf);
-        setSize(680, 360);
 
         presetBox.addItem("TRX Classic", 1);
         presetBox.addItem("Industrial 12-Bit", 2);
@@ -224,12 +223,15 @@ public:
 
         bindVoiceKnobs(0);
         applyTheme();
+        setSize(680, 360);
         startTimerHz(30);
     }
 
     ~MachineDrumEditor() override
     {
         stopTimer();
+        for (auto& a : vAtts) a.reset();
+        for (auto& a : mAtts) a.reset();
         setLookAndFeel(nullptr);
     }
 
@@ -296,12 +298,14 @@ public:
         // 6 Voice knobs
         const int vKnobW = (getWidth() - 48) / 6;
         for (int k = 0; k < 6; ++k)
-            vKnobs[static_cast<size_t>(k)]->setBounds(24 + k * vKnobW, 156, vKnobW, 80);
+            if (vKnobs[static_cast<size_t>(k)])
+                vKnobs[static_cast<size_t>(k)]->setBounds(24 + k * vKnobW, 156, vKnobW, 80);
 
         // 4 Master knobs
         const int mKnobW = (getWidth() - 48) / 4;
         for (int k = 0; k < 4; ++k)
-            mKnobs[static_cast<size_t>(k)]->setBounds(24 + k * mKnobW, 276, mKnobW, 66);
+            if (mKnobs[static_cast<size_t>(k)])
+                mKnobs[static_cast<size_t>(k)]->setBounds(24 + k * mKnobW, 276, mKnobW, 66);
     }
 
 private:
