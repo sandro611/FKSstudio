@@ -1651,10 +1651,10 @@ void LaneHeaders::rebuild()
         };
         addAndMakeVisible(header->solo);
 
-        header->recArmBtn.setButtonText("");
         header->recArmBtn.setTooltip("Arm lane for recording");
         header->recArmBtn.setToggleState(lane->recArm.load(), juce::dontSendNotification);
-        header->recArmBtn.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffe03b3b));
+        header->recArmBtn.setColours(panelRaised, juce::Colour(0xffe03b3b).withAlpha(0.28f),
+                                     juce::Colour(0xffe03b3b).withAlpha(0.75f), juce::Colour(0xffe03b3b));
         header->recArmBtn.onClick = [this, i, h = header.get()]
         {
             if (auto* laneObject = engine.getLane(i))
@@ -1666,7 +1666,7 @@ void LaneHeaders::rebuild()
 
         if (lane->type == LaneType::audio)
         {
-            header->edit.setButtonText("LOAD");
+            header->edit.setSymbol(SymbolButton::Symbol::folder);
             header->edit.setTooltip("Load audio");
             header->edit.onClick = [this, i]
             {
@@ -1684,7 +1684,7 @@ void LaneHeaders::rebuild()
         }
         else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
         {
-            header->edit.setButtonText("ROLL");
+            header->edit.setSymbol(SymbolButton::Symbol::pianoRoll);
             header->edit.setTooltip("Piano Roll");
             header->edit.onClick = [this, i]
             {
@@ -1713,12 +1713,11 @@ void LaneHeaders::rebuild()
         }
         else
         {
-            header->edit.setButtonText("EDIT");
+            header->edit.setSymbol(SymbolButton::Symbol::trackerEdit);
             header->edit.setTooltip("Open Tracker");
             header->edit.onClick = [this, i] { if (onEditLane) onEditLane(i); };
         }
-        header->edit.setColour(juce::TextButton::buttonColourId, panelRaised);
-        header->edit.setColour(juce::TextButton::textColourOffId, textColour);
+        header->edit.setColours(panelRaised, accent.withAlpha(0.30f), textColour, accent);
         addAndMakeVisible(header->edit);
 
         if (lane->type == LaneType::vst)
@@ -1726,10 +1725,7 @@ void LaneHeaders::rebuild()
             header->vstUiBtn.setClickingTogglesState(true);
             header->vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
             header->vstUiBtn.setTooltip("Show / hide VST UI");
-            header->vstUiBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-            header->vstUiBtn.setColour(juce::TextButton::buttonOnColourId, accent.withAlpha(0.35f));
-            header->vstUiBtn.setColour(juce::TextButton::textColourOffId, textColour);
-            header->vstUiBtn.setColour(juce::TextButton::textColourOnId, accent);
+            header->vstUiBtn.setColours(panelRaised, accent.withAlpha(0.30f), textColour, accent);
             header->vstUiBtn.onClick = [this, i]
             {
                 if (auto* l = engine.getLane(i))
@@ -1766,8 +1762,7 @@ void LaneHeaders::rebuild()
         }
 
         header->remove.setTooltip("Remove lane");
-        header->remove.setColour(juce::TextButton::buttonColourId, panelRaised);
-        header->remove.setColour(juce::TextButton::textColourOffId, dimText);
+        header->remove.setColours(panelRaised, juce::Colour(0xffe06c75).withAlpha(0.30f), dimText, juce::Colour(0xffe06c75));
         header->remove.onClick = [this, i]
         {
             juce::Component::SafePointer<LaneHeaders> safe(this);
@@ -1870,10 +1865,7 @@ void LaneHeaders::rebuild()
             header->monitorBtn.setClickingTogglesState(true);
             header->monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
             header->monitorBtn.setTooltip("Monitor MIDI");
-            header->monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-            header->monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
-            header->monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
-            header->monitorBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+            header->monitorBtn.setColours(panelRaised, accent.darker(0.45f), dimText, juce::Colours::white);
             header->monitorBtn.onClick = [this, i, h = header.get()]
             {
                 engine.setLaneInputMonitor(i, h->monitorBtn.getToggleState());
@@ -1912,10 +1904,7 @@ void LaneHeaders::rebuild()
             header->monitorBtn.setClickingTogglesState(true);
             header->monitorBtn.setToggleState(lane->inputMonitor.load(), juce::dontSendNotification);
             header->monitorBtn.setTooltip("Monitor audio");
-            header->monitorBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-            header->monitorBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
-            header->monitorBtn.setColour(juce::TextButton::textColourOffId, dimText);
-            header->monitorBtn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+            header->monitorBtn.setColours(panelRaised, accent.darker(0.45f), dimText, juce::Colours::white);
             header->monitorBtn.onClick = [this, i, h = header.get()]
             {
                 engine.setLaneInputMonitor(i, h->monitorBtn.getToggleState());
@@ -2033,15 +2022,7 @@ void LaneHeaders::paint(juce::Graphics& g)
         g.drawHorizontalLine(y + TimelineCanvas::laneHeight - 1, 0.0f, static_cast<float>(getWidth()));
         g.setColour(trackColour(static_cast<int>(i)));
         g.fillRect(0, y + 4, 3, TimelineCanvas::laneHeight - 9);
-        if (headers[i]->type != LaneType::tracker)
-        {
-            const auto rb = headers[i]->recArmBtn.getBounds().toFloat().reduced(3.5f);
-            const bool armed = headers[i]->recArmBtn.getToggleState();
-            g.setColour(armed ? juce::Colour(0xffe03b3b) : panelRaised);
-            g.fillEllipse(rb);
-            g.setColour(armed ? juce::Colours::white.withAlpha(0.85f) : juce::Colour(0xffe03b3b).withAlpha(0.65f));
-            g.drawEllipse(rb, 1.3f);
-        }
+
     }
 }
 
@@ -2066,25 +2047,25 @@ void LaneHeaders::resized()
     {
         auto& h = *headers[i];
         const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
-        h.name.setBounds(10, y + 4, h.type == LaneType::vst ? (getWidth() - 60) : (getWidth() - 20), 18);
+        h.name.setBounds(10, y + 4, h.type == LaneType::vst ? (getWidth() - 46) : (getWidth() - 20), 18);
         if (h.type == LaneType::vst)
-            h.vstUiBtn.setBounds(getWidth() - 46, y + 3, 38, 18);
+            h.vstUiBtn.setBounds(getWidth() - 34, y + 3, 26, 18);
         h.mute.setBounds(8, y + 25, 24, 23);
         h.solo.setBounds(34, y + 25, 24, 23);
         if (h.type != LaneType::tracker)
         {
-            h.recArmBtn.setBounds(60, y + 28, 17, 17);
-            h.edit.setBounds(80, y + 25, 56, 23);
+            h.recArmBtn.setBounds(60, y + 25, 24, 23);
+            h.edit.setBounds(86, y + 25, 26, 23);
         }
         else
         {
-            h.edit.setBounds(64, y + 25, 68, 23);
+            h.edit.setBounds(60, y + 25, 26, 23);
         }
-        h.remove.setBounds(getWidth() - 38, y + 25, 28, 23);
+        h.remove.setBounds(getWidth() - 34, y + 25, 26, 23);
         if (h.type == LaneType::midi || h.type == LaneType::vst)
         {
-            h.edit.setBounds(80, y + 25, 44, 23);
-            h.monitorBtn.setBounds(127, y + 25, 36, 23);
+            h.edit.setBounds(86, y + 25, 26, 23);
+            h.monitorBtn.setBounds(114, y + 25, 26, 23);
             const int avail = getWidth() - 16;
             const int chW = 42;
             const int devW = juce::jmax(36, (avail - chW * 2 - 6) / 2);

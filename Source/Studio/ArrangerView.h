@@ -132,9 +132,9 @@ private:
         LaneType type = LaneType::tracker;
         juce::Label name;
         LetterToggle mute, solo;
-        juce::ToggleButton recArmBtn;
-        juce::TextButton edit { "EDIT" };
-        juce::TextButton remove { "X" };
+        SymbolButton recArmBtn  { "REC",  SymbolButton::Symbol::rec, true };
+        SymbolButton edit       { "EDIT", SymbolButton::Symbol::trackerEdit };
+        SymbolButton remove     { "X",    SymbolButton::Symbol::close };
         juce::ComboBox midiInBox;
         juce::ComboBox midiOutBox;
         juce::ComboBox midiInChBox;
@@ -142,8 +142,8 @@ private:
         juce::StringArray midiInIds;
         juce::StringArray midiOutIds;
         juce::ComboBox audioInBox;
-        juce::TextButton monitorBtn { "MON" };
-        juce::TextButton vstUiBtn { "UI" };
+        SymbolButton monitorBtn { "MON",  SymbolButton::Symbol::headphones, true };
+        SymbolButton vstUiBtn   { "UI",   SymbolButton::Symbol::pluginUi, true };
     };
 
     StudioEngine& engine;
