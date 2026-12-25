@@ -197,7 +197,11 @@ Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizonta
   - Hovering over a note's right edge switches the pointer to a **horizontal resize cursor** (`LeftRightResizeCursor`) to extend or shrink the note.
 - **Velocity Lane**: Synced `58 px` bar lane below the grid — click or drag bars to edit note velocities (`1..127`), synced with the Velocity slider and **`Alt + Wheel`** (`+/-5` velocity).
 - **Always-visible playhead**: A 2 px playhead line and column highlight show position both while playing and when paused (synced across the grid and velocity lane in both Arranger and `SEQ`).
-- **Symbol buttons & tooltips**: Unified vector symbol buttons (`SPLIT`, `EXT`, `SHR`, `CUT`, `CLEAR`, `CLOSE` in the top bar; `DRAW`, `BRUSH`, `JOIN`, `MUTE`, `QUANT`, `RANDOM` in the side panel) with hover tooltips, expanded snap menu, per-note `BEND`/`MOD`, and a **Random Notes Generator** (root, scale, octave range, density).
+- **Symbol buttons & tooltips**: Unified vector symbol buttons (`SPLIT`, `EXT`, `SHR`, `CUT`, `CLEAR`, `CLOSE` in the top bar; `DRAW`, `BRUSH`, `JOIN`, `MUTE`, `QUANT`, `RANDOM` in the side panel) with hover tooltips, expanded snap menu, per-note `BEND`/`MOD`, and a searchable theme-matched **VST instrument picker**.
+- **Random Notes Generator (3 selectable modes)**:
+  - **Classic** – Scale-constrained random notes with selectable root, scale, octave range, and density (`DENS`).
+  - **Acid RandomGen** – 16th-note 303 bassline generator with 9 scales (including **Min. Pent.**, **Phryg. Dom.**, and **Blues**), first-step root anchor, octave jumps, accents, and a **SLIDE** slider for legato note overlaps.
+  - **Beat RandomGen** – 6-lane General MIDI drum pattern generator (`Kick`, `Snare`, `Clap`, `Closed Hat`, `Open Hat`, `Perc`) with **House**, **Techno**, and **Breakbeat** templates, variation (`VAR`), last-4-step snare/perc **FILL** control, beat-weighted velocity humanization, and closed-hat choking of ringing open hats.
 - MIDI and VST cells render miniature note previews on the Arranger timeline and persist inside project XML.
 
 ### Audio lane editing
@@ -340,3 +344,5 @@ FKSstudio/
 ## License
 
 See [LICENSE](LICENSE) for details.
+
+**Ownership of Music:** All music, audio, MIDI patterns, and other creative works created with FKSstudio belong solely to the **Musician/Creator** who made them. FKSstudio claims no ownership, copyright, or royalties over your original output (subject to the terms of any third-party samples, instruments, or plugins you choose to use).
