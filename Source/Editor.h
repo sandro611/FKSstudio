@@ -23,10 +23,14 @@ public:
     void toggleCommandOnSelectedLine();
     void copyPatternToPattern(int fromPattern, int toPattern);
 
-    //  Ctrl+C / Ctrl+V: the whole selected cell (note, velocity, slice and effect).
+    //  Ctrl+C / Ctrl+V: single cell or marked block selection.
     bool copySelectedCell();
     bool pasteToSelectedCell();
     bool deleteSelectedCell();
+    void clearMarkSelection();
+    bool hasBlockSelection() const { return hasMarkSelection; }
+    void getMarkSelectionBounds(int& minL, int& maxL, int& minT, int& maxT) const;
+    void extendMarkSelectionBy(int deltaLine, int deltaTrack);
 
     void setSelectedTrack(int track);
     void setSelectedLine(int line);
@@ -77,6 +81,16 @@ private:
     bool dragActive = false;
     bool dragCopy = false;
     int dragFromLine = -1, dragFromTrack = -1, dragToLine = -1, dragToTrack = -1;
+
+    //  Mark / block selection (drag across grid or Shift+click / Shift+arrows).
+    bool isCellInMarkSelection(int line, int track) const;
+    bool hasMarkSelection = false;
+    bool markDragPending = false;
+    bool markDragActive = false;
+    int selAnchorLine = 0, selAnchorTrack = 0;
+    int selEndLine = 0, selEndTrack = 0;
+    int blockCopyRows = 0, blockCopyCols = 0;
+    std::vector<FrankensteinAudioProcessor::Cell> blockClipboard;
 
     FrankensteinAudioProcessor& processor;
     int inputNote = 60;

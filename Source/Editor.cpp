@@ -383,22 +383,138 @@ void TrackerGrid::editEffectParameter(const juce::MouseEvent& event, const juce:
         onCellSelected(selectedLine, selectedTrack);
 }
 
+void TrackerGrid::clearMarkSelection()
+{
+    if (hasMarkSelection || markDragActive || markDragPending)
+    {
+        hasMarkSelection = false;
+        markDragActive = false;
+        markDragPending = false;
+        repaint();
+    }
+}
+
+void TrackerGrid::getMarkSelectionBounds(int& minL, int& maxL, int& minT, int& maxT) const
+{
+    if (!hasMarkSelection)
+    {
+        minL = maxL = selectedLine;
+        minT = maxT = selectedTrack;
+        return;
+    }
+    minL = juce::jmin(selAnchorLine, selEndLine);
+    maxL = juce::jmax(selAnchorLine, selEndLine);
+    minT = juce::jmin(selAnchorTrack, selEndTrack);
+    maxT = juce::jmax(selAnchorTrack, selEndTrack);
+}
+
+bool TrackerGrid::isCellInMarkSelection(int line, int track) const
+{
+    if (!hasMarkSelection)
+        return false;
+    const int minL = juce::jmin(selAnchorLine, selEndLine);
+    const int maxL = juce::jmax(selAnchorLine, selEndLine);
+    const int minT = juce::jmin(selAnchorTrack, selEndTrack);
+    const int maxT = juce::jmax(selAnchorTrack, selEndTrack);
+    return line >= minL && line <= maxL && track >= minT && track <= maxT;
+}
+
+void TrackerGrid::extendMarkSelectionBy(int deltaLine, int deltaTrack)
+{
+    const int maxLine = juce::jmax(0, processor.getPatternLength() - 1);
+    const int maxTrack = FrankensteinAudioProcessor::channelCount - 1;
+    if (!hasMarkSelection)
+    {
+        selAnchorLine = juce::jlimit(0, maxLine, selectedLine);
+        selAnchorTrack = juce::jlimit(0, maxTrack, selectedTrack);
+        selEndLine = selAnchorLine;
+        selEndTrack = selAnchorTrack;
+        hasMarkSelection = true;
+    }
+    selEndLine = juce::jlimit(0, maxLine, selEndLine + deltaLine);
+    selEndTrack = juce::jlimit(0, maxTrack, selEndTrack + deltaTrack);
+    selectedLine = selEndLine;
+    selectTrack(selEndTrack);
+    if (onStatus)
+    {
+        int minL = 0, maxL = 0, minT = 0, maxT = 0;
+        getMarkSelectionBounds(minL, maxL, minT, maxT);
+        onStatus("MARKED " + juce::String(maxL - minL + 1) + " rows x " + juce::String(maxT - minT + 1)
+                 + " tracks   (Ctrl+C copy, Ctrl+V paste, Del clear, Esc unmark)");
+    }
+    repaint();
+    if (onCellSelected)
+        onCellSelected(selectedLine, selectedTrack);
+}
+
 bool TrackerGrid::copySelectedCell()
 {
     if (selectedLine < 0 || selectedTrack < 0)
         return false;
-    processor.clipboardCell = processor.getCell(processor.getCurrentPattern(), selectedTrack, selectedLine);
+    const int pattern = processor.getCurrentPattern();
+    if (hasMarkSelection)
+    {
+        int minL = 0, maxL = 0, minT = 0, maxT = 0;
+        getMarkSelectionBounds(minL, maxL, minT, maxT);
+        const int rows = maxL - minL + 1;
+        const int cols = maxT - minT + 1;
+        if (rows > 1 || cols > 1)
+        {
+            blockClipboard.clear();
+            blockClipboard.reserve(static_cast<size_t>(rows * cols));
+            for (int r = 0; r < rows; ++r)
+                for (int c = 0; c < cols; ++c)
+                    blockClipboard.push_back(processor.getCell(pattern, minT + c, minL + r));
+            blockCopyRows = rows;
+            blockCopyCols = cols;
+            if (onStatus)
+                onStatus("COPIED " + juce::String(rows) + " x " + juce::String(cols) + " block");
+            return true;
+        }
+    }
+    blockCopyRows = 0;
+    blockCopyCols = 0;
+    blockClipboard.clear();
+    processor.clipboardCell = processor.getCell(pattern, selectedTrack, selectedLine);
     processor.hasClipboardCell = true;
     return true;
 }
 
 bool TrackerGrid::pasteToSelectedCell()
 {
-    if (!processor.hasClipboardCell || selectedLine < 0 || selectedTrack < 0)
+    if (selectedLine < 0 || selectedTrack < 0)
+        return false;
+    const int pattern = processor.getCurrentPattern();
+    if (blockCopyRows > 0 && blockCopyCols > 0 && static_cast<int>(blockClipboard.size()) == blockCopyRows * blockCopyCols)
+    {
+        const int patLen = processor.getPatternLength();
+        processor.beginUndoGroup();
+        for (int r = 0; r < blockCopyRows; ++r)
+        {
+            const int dstLine = selectedLine + r;
+            if (dstLine < 0 || dstLine >= patLen)
+                continue;
+            for (int c = 0; c < blockCopyCols; ++c)
+            {
+                const int dstTrack = selectedTrack + c;
+                if (dstTrack < 0 || dstTrack >= FrankensteinAudioProcessor::channelCount)
+                    continue;
+                auto cell = blockClipboard[static_cast<size_t>(r * blockCopyCols + c)];
+                cell.slice = juce::jlimit(0, juce::jmax(0, processor.getSliceCount(dstTrack) - 1), cell.slice);
+                processor.setCell(pattern, dstTrack, dstLine, cell);
+            }
+        }
+        processor.endUndoGroup();
+        repaint();
+        if (onCellSelected)
+            onCellSelected(selectedLine, selectedTrack);
+        return true;
+    }
+    if (!processor.hasClipboardCell)
         return false;
     auto cell = processor.clipboardCell;
     cell.slice = juce::jlimit(0, juce::jmax(0, processor.getSliceCount(selectedTrack) - 1), cell.slice);
-    processor.setCell(processor.getCurrentPattern(), selectedTrack, selectedLine, cell);
+    processor.setCell(pattern, selectedTrack, selectedLine, cell);
     repaint();
     if (onCellSelected)
         onCellSelected(selectedLine, selectedTrack);
@@ -409,7 +525,25 @@ bool TrackerGrid::deleteSelectedCell()
 {
     if (selectedLine < 0 || selectedTrack < 0)
         return false;
-    processor.setCell(processor.getCurrentPattern(), selectedTrack, selectedLine, {});
+    const int pattern = processor.getCurrentPattern();
+    if (hasMarkSelection)
+    {
+        int minL = 0, maxL = 0, minT = 0, maxT = 0;
+        getMarkSelectionBounds(minL, maxL, minT, maxT);
+        if (maxL > minL || maxT > minT)
+        {
+            processor.beginUndoGroup();
+            for (int l = minL; l <= maxL; ++l)
+                for (int t = minT; t <= maxT; ++t)
+                    processor.setCell(pattern, t, l, {});
+            processor.endUndoGroup();
+            repaint();
+            if (onCellSelected)
+                onCellSelected(selectedLine, selectedTrack);
+            return true;
+        }
+    }
+    processor.setCell(pattern, selectedTrack, selectedLine, {});
     repaint();
     if (onCellSelected)
         onCellSelected(selectedLine, selectedTrack);
@@ -602,6 +736,20 @@ void TrackerGrid::paint(juce::Graphics& g)
             }
         }
     }
+    if (hasMarkSelection)
+    {
+        int minL = 0, maxL = 0, minT = 0, maxT = 0;
+        getMarkSelectionBounds(minL, maxL, minT, maxT);
+        const float x0 = static_cast<float>(lineNumberWidth) + trackWidth * static_cast<float>(minT) + 2.0f;
+        const float y0 = static_cast<float>(headerHeight + minL * rowHeight) + 1.0f;
+        const float w0 = trackWidth * static_cast<float>(maxT - minT + 1) - 4.0f;
+        const float h0 = static_cast<float>((maxL - minL + 1) * rowHeight) - 2.0f;
+        const juce::Rectangle<float> markRect(x0, y0, juce::jmax(1.0f, w0), juce::jmax(1.0f, h0));
+        g.setColour(accent.withAlpha(0.16f));
+        g.fillRoundedRectangle(markRect, 3.0f);
+        g.setColour(accent.withAlpha(0.85f));
+        g.drawRoundedRectangle(markRect.reduced(0.5f), 3.0f, 1.5f);
+    }
     if (dragActive)
     {
         g.setColour(background.withAlpha(0.55f));
@@ -639,16 +787,60 @@ void TrackerGrid::mouseDown(const juce::MouseEvent& event)
         }
         return;
     }
+    const bool shiftHeld = event.mods.isShiftDown();
+    const int clickedTrack = track >= 0 ? track : selectedTrack;
+
+    dragPending = false; dragActive = false;
+    markDragPending = false; markDragActive = false;
+
+    if (event.mods.isLeftButtonDown() && !event.mods.isPopupMenu() && shiftHeld)
+    {
+        if (!hasMarkSelection)
+        {
+            selAnchorLine = selectedLine;
+            selAnchorTrack = selectedTrack;
+        }
+        selEndLine = line;
+        selEndTrack = clickedTrack;
+        hasMarkSelection = true;
+        selectedLine = line;
+        if (track >= 0) selectTrack(track);
+        markDragPending = true;
+        beginDragAutoRepeat(40);
+        if (onStatus)
+        {
+            int minL = 0, maxL = 0, minT = 0, maxT = 0;
+            getMarkSelectionBounds(minL, maxL, minT, maxT);
+            onStatus("MARKED " + juce::String(maxL - minL + 1) + " rows x " + juce::String(maxT - minT + 1)
+                     + " tracks   (Ctrl+C copy, Ctrl+V paste, Del clear, Esc unmark)");
+        }
+        if (auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>())
+            editor->grabKeyboardFocus();
+        repaint();
+        if (onCellSelected) onCellSelected(selectedLine, selectedTrack);
+        return;
+    }
+
+    hasMarkSelection = false;
+    selAnchorLine = selEndLine = line;
+    selAnchorTrack = selEndTrack = clickedTrack;
     selectedLine = line;
     if (track >= 0) selectTrack(track);
-    dragPending = false; dragActive = false;
-    if (event.mods.isLeftButtonDown() && !event.mods.isPopupMenu() && track >= 0
-        && processor.getCell(processor.getCurrentPattern(), track, line).note >= 0)
+
+    if (event.mods.isLeftButtonDown() && !event.mods.isPopupMenu() && track >= 0)
     {
-        dragPending = true;
-        dragFromLine = dragToLine = line;
-        dragFromTrack = dragToTrack = track;
-        beginDragAutoRepeat(40);
+        if (processor.getCell(processor.getCurrentPattern(), track, line).note >= 0)
+        {
+            dragPending = true;
+            dragFromLine = dragToLine = line;
+            dragFromTrack = dragToTrack = track;
+            beginDragAutoRepeat(40);
+        }
+        else
+        {
+            markDragPending = true;
+            beginDragAutoRepeat(40);
+        }
     }
     if (auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>())
         editor->grabKeyboardFocus();
@@ -658,6 +850,34 @@ void TrackerGrid::mouseDown(const juce::MouseEvent& event)
 
 void TrackerGrid::mouseDrag(const juce::MouseEvent& event)
 {
+    if (markDragPending || markDragActive)
+    {
+        if (!markDragActive)
+        {
+            if (event.getDistanceFromDragStart() < 4) return;
+            markDragActive = true;
+            hasMarkSelection = true;
+            setMouseCursor(juce::MouseCursor::CrosshairCursor);
+        }
+        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            viewport->autoScroll(event.getEventRelativeTo(viewport).x, event.getEventRelativeTo(viewport).y, 24, 12);
+        const auto trackWidth = static_cast<float>(juce::jmax(1, getWidth() - lineNumberWidth)) / static_cast<float>(FrankensteinAudioProcessor::channelCount);
+        const auto position = event.getPosition();
+        selEndLine = juce::jlimit(0, processor.getPatternLength() - 1, position.y < headerHeight ? 0 : (position.y - headerHeight) / rowHeight);
+        selEndTrack = juce::jlimit(0, FrankensteinAudioProcessor::channelCount - 1, static_cast<int>(std::floor(static_cast<float>(position.x - lineNumberWidth) / trackWidth)));
+        selectedLine = selEndLine;
+        selectTrack(selEndTrack);
+        if (onStatus)
+        {
+            int minL = 0, maxL = 0, minT = 0, maxT = 0;
+            getMarkSelectionBounds(minL, maxL, minT, maxT);
+            onStatus("MARKED " + juce::String(maxL - minL + 1) + " rows x " + juce::String(maxT - minT + 1)
+                     + " tracks   (Ctrl+C copy, Ctrl+V paste, Del clear, Esc unmark)");
+        }
+        repaint();
+        return;
+    }
+
     if (!dragPending && !dragActive) return;
     if (!dragActive) { if (event.getDistanceFromDragStart() < 5) return; dragActive = true; setMouseCursor(juce::MouseCursor::DraggingHandCursor); }
     dragCopy = event.mods.isCtrlDown() || event.mods.isCommandDown();
@@ -673,6 +893,14 @@ void TrackerGrid::mouseDrag(const juce::MouseEvent& event)
 
 void TrackerGrid::mouseUp(const juce::MouseEvent&)
 {
+    if (markDragPending || markDragActive)
+    {
+        markDragPending = false;
+        markDragActive = false;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        repaint();
+        return;
+    }
     const auto wasDragging = dragActive;
     dragPending = false; dragActive = false;
     setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -2732,6 +2960,14 @@ bool FrankensteinAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
     const auto code = key.getKeyCode();
     const auto character = key.getTextCharacter();
+    if (code == juce::KeyPress::escapeKey && grid.hasBlockSelection()) { grid.clearMarkSelection(); return true; }
+    if (key.getModifiers().isShiftDown() && !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown())
+    {
+        if (code == juce::KeyPress::upKey)    { grid.extendMarkSelectionBy(-1, 0); return true; }
+        if (code == juce::KeyPress::downKey)  { grid.extendMarkSelectionBy(1, 0);  return true; }
+        if (code == juce::KeyPress::leftKey)  { grid.extendMarkSelectionBy(0, -1); return true; }
+        if (code == juce::KeyPress::rightKey) { grid.extendMarkSelectionBy(0, 1);  return true; }
+    }
     if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) return grid.deleteSelectedCell();
     if ((key.getModifiers().isCtrlDown() || key.getModifiers().isCommandDown()) && !key.getModifiers().isAltDown())
     {
