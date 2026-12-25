@@ -970,18 +970,6 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
             safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
             return;
         }
-        if (result == 60)
-        {
-            std::vector<int> ids;
-            for (const auto& sel : safe->multiSelection)
-                if (sel.lane == laneIndex)
-                    ids.push_back(sel.clipId);
-            if (std::find(ids.begin(), ids.end(), clipId) == ids.end())
-                ids = { clipId };
-            safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
-            safe->repaint();
-            return;
-        }
         if (result == 5)
         {
             safe->engine.consolidateAudioLane(laneIndex);
@@ -1093,6 +1081,18 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
         if (result == 50)
         {
             safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
+            return;
+        }
+        if (result == 60)
+        {
+            std::vector<int> ids;
+            for (const auto& sel : safe->multiSelection)
+                if (sel.lane == laneIndex)
+                    ids.push_back(sel.clipId);
+            if (std::find(ids.begin(), ids.end(), clipId) == ids.end())
+                ids = { clipId };
+            safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
+            safe->repaint();
             return;
         }
 
