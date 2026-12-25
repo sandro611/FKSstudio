@@ -4159,15 +4159,16 @@ bool StudioEngine::areLaneTypesClipboardCompatible(LaneType a, LaneType b)
 
 int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>& clipIds)
 {
-    double bpm = juce::jlimit(20.0, 300.0, getTempo());
-    double targetRate = sampleRate > 1000.0 ? sampleRate : 44100.0;
+    const double bpm = juce::jlimit(20.0, 300.0, getTempo());
+    const double targetRate = sampleRate > 1000.0 ? sampleRate : 44100.0;
+    const int safeMaxChunk = maxChunk > 0 ? maxChunk : 512;
+    const int renderBlock = juce::jlimit(64, safeMaxChunk, 512);
 
     int minBeat = 0;
     int maxBeat = 0;
     bool foundAny = false;
     juce::String sourceName;
 
-    // Collect bounds and temporarily hide non-selected clips on the target lane if a subset was picked.
     std::shared_ptr<const ClipList> savedClips;
     {
         auto* lane = getLane(laneIndex);
@@ -4206,7 +4207,7 @@ int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>
     }
 
     const int lengthBeats = juce::jmax(1, maxBeat - minBeat);
-    const double totalSeconds = static_cast<double>(lengthBeats) * (60.0 / bpm);
+    const double totalSeconds = juce::jlimit(0.05, 120.0, static_cast<double>(lengthBeats) * (60.0 / bpm));
     const auto totalFrames = static_cast<juce::int64>(std::llround(totalSeconds * targetRate));
     if (totalFrames <= 0)
     {
@@ -4221,14 +4222,14 @@ int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>
     rendered->setSize(2, static_cast<int>(totalFrames), false, true, false);
     rendered->clear();
 
-    const double prevSampleRate = sampleRate;
-    const int prevMaxChunk = maxChunk;
     const double prevPosition = position.load();
 
-    // Save mute/solo states so only laneIndex renders.
-    std::vector<std::pair<bool, bool>> savedMuteSolo;
+    // Zero-reprepare capture: hold lanesLock and render at the already-prepared sampleRate/maxChunk.
+    // Never calls prepareToPlay() on live VST3 plugins or resizes live lane buffers.
     {
         const juce::ScopedLock scoped(lanesLock);
+
+        std::vector<std::pair<bool, bool>> savedMuteSolo;
         savedMuteSolo.reserve(lanes.size());
         for (size_t i = 0; i < lanes.size(); ++i)
         {
@@ -4244,29 +4245,29 @@ int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>
             }
         }
 
-        const int renderBlock = 1024;
-        sampleRate = targetRate;
-        maxChunk = juce::jmax(prevMaxChunk, renderBlock);
-        masterBuffer.setSize(2, maxChunk, false, true, false);
-        masterRack.prepare(sampleRate, maxChunk);
+        // Only render if buffers are actually prepared (safety guard)
+        bool buffersReady = true;
         for (auto& l : lanes)
-            if (l != nullptr)
-                prepareLane(*l);
+            if (l != nullptr && l->buffer.getNumSamples() < renderBlock)
+                buffersReady = false;
 
-        const double beatsPerSample = bpm / 60.0 / sampleRate;
-        double beat = static_cast<double>(minBeat);
-        juce::int64 done = 0;
-        while (done < totalFrames)
+        if (buffersReady && sampleRate > 1000.0)
         {
-            const int count = static_cast<int>(std::min<juce::int64>(renderBlock, totalFrames - done));
-            float* outPtrs[2] = { rendered->getWritePointer(0) + done,
-                                  rendered->getWritePointer(1) + done };
-            renderChunk(outPtrs, 2, 0, count, beat, bpm, true);
-            beat += beatsPerSample * count;
-            done += count;
+            const double beatsPerSample = bpm / 60.0 / sampleRate;
+            double beat = static_cast<double>(minBeat);
+            juce::int64 done = 0;
+            while (done < totalFrames)
+            {
+                const int count = static_cast<int>(std::min<juce::int64>(renderBlock, totalFrames - done));
+                float* outPtrs[2] = { rendered->getWritePointer(0) + done,
+                                      rendered->getWritePointer(1) + done };
+                renderChunk(outPtrs, 2, 0, count, beat, bpm, true);
+                beat += beatsPerSample * count;
+                done += count;
+            }
         }
 
-        // Restore mute/solo, clips, and live device preparation.
+        // Restore mute/solo and original clips.
         for (size_t i = 0; i < lanes.size(); ++i)
         {
             if (lanes[i] != nullptr)
@@ -4275,18 +4276,10 @@ int StudioEngine::bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>
                 lanes[i]->solo.store(savedMuteSolo[i].second);
             }
         }
-        if (laneIndex >= 0 && laneIndex < static_cast<int>(lanes.size()) && lanes[static_cast<size_t>(laneIndex)] != nullptr && savedClips != nullptr)
-            lanes[static_cast<size_t>(laneIndex)]->setClips(*savedClips);
-
-        sampleRate = prevSampleRate;
-        maxChunk = prevMaxChunk;
-        if (sampleRate > 0.0 && maxChunk > 0)
+        if (laneIndex >= 0 && laneIndex < static_cast<int>(lanes.size())
+            && lanes[static_cast<size_t>(laneIndex)] != nullptr && savedClips != nullptr)
         {
-            masterBuffer.setSize(2, maxChunk, false, true, false);
-            masterRack.prepare(sampleRate, maxChunk);
-            for (auto& l : lanes)
-                if (l != nullptr)
-                    prepareLane(*l);
+            lanes[static_cast<size_t>(laneIndex)]->setClips(*savedClips);
         }
     }
     position.store(prevPosition);

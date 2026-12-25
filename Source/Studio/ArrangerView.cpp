@@ -984,8 +984,12 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
                     ids.push_back(sel.clipId);
             if (std::find(ids.begin(), ids.end(), clipId) == ids.end())
                 ids = { clipId };
-            safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
-            safe->repaint();
+            juce::MessageManager::callAsync([safe, laneIndex, ids]
+            {
+                if (safe == nullptr) return;
+                safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
+                safe->repaint();
+            });
             return;
         }
         const float gainsArr[] = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f };
@@ -1091,8 +1095,12 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
                     ids.push_back(sel.clipId);
             if (std::find(ids.begin(), ids.end(), clipId) == ids.end())
                 ids = { clipId };
-            safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
-            safe->repaint();
+            juce::MessageManager::callAsync([safe, laneIndex, ids]
+            {
+                if (safe == nullptr) return;
+                safe->engine.bounceLaneCellsToNewLane(laneIndex, ids);
+                safe->repaint();
+            });
             return;
         }
 
