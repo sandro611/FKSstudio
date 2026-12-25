@@ -34,6 +34,8 @@ juce_add_plugin(FrankensteinTracker2
     PLUGIN_CODE               Ft2a
     FORMATS                   VST3 Standalone
     PRODUCT_NAME              "FKStracker"
+    ICON_BIG                  "${CMAKE_CURRENT_SOURCE_DIR}/Source/Assets/fks_icon.png"
+    ICON_SMALL                "${CMAKE_CURRENT_SOURCE_DIR}/Source/Assets/fks_icon.png"
 )
 
 juce_generate_juce_header(FrankensteinTracker2)
@@ -72,6 +74,8 @@ juce_add_gui_app(FKStrackerStudio
     PRODUCT_NAME              "FKStracker Studio"
     COMPANY_NAME              "Open Audio"
     VERSION                   0.1.0
+    ICON_BIG                  "${CMAKE_CURRENT_SOURCE_DIR}/Source/Assets/fks_icon.png"
+    ICON_SMALL                "${CMAKE_CURRENT_SOURCE_DIR}/Source/Assets/fks_icon.png"
 )
 
 juce_generate_juce_header(FKStrackerStudio)
