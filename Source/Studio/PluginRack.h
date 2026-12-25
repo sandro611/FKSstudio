@@ -50,6 +50,7 @@ public:
 
     //  ---- Message thread management ---------------------------------------------------------
     int getNumSlots() const;
+    int getLatencySamples() const { return cachedLatencySamples.load(std::memory_order_relaxed); }
     juce::String getPluginName(int index) const;
     bool isCoreEffect(int index) const;
     bool isCoreInstrument(int index) const;
@@ -108,6 +109,7 @@ public:
     bool isEditorOpen(int index) const;
     void closeAllEditors();
     void setEditorsAlwaysOnTop(bool onTop);
+    void setGlobalKeyHandler(std::function<bool(const juce::KeyPress&)> handler);
 
     //  ---- Project XML persistence -----------------------------------------------------------
     void saveToXml(juce::XmlElement& parent) const;
@@ -117,13 +119,16 @@ public:
                      int maxBlockSize);
 
 private:
+    void updateLatencyCacheLocked();
     mutable juce::CriticalSection lock;
     std::vector<std::unique_ptr<PluginSlot>> slots;
+    std::atomic<int> cachedLatencySamples { 0 };
     juce::AudioPlayHead* playHead = nullptr;
     juce::MidiBuffer scratchMidi;
     juce::MidiBuffer slotMidi;
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;
-    std::atomic<bool> editorsAlwaysOnTop { true };
+    std::atomic<bool> editorsAlwaysOnTop { false };
+    std::function<bool(const juce::KeyPress&)> globalKeyHandler;
 };
 } // namespace studio

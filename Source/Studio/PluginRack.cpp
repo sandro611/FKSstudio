@@ -4,20 +4,33 @@ namespace studio
 {
 namespace
 {
-class PluginEditorWindow final : public juce::DocumentWindow
+class PluginEditorWindow final : public juce::DocumentWindow,
+                                 private juce::KeyListener
 {
 public:
     PluginEditorWindow(const juce::String& title,
                        std::unique_ptr<juce::AudioProcessorEditor> editor,
-                       std::function<void()> onClose)
+                       std::function<void()> onClose,
+                       std::function<bool(const juce::KeyPress&)> onKey)
         : juce::DocumentWindow(title, juce::Colours::darkgrey, juce::DocumentWindow::closeButton),
-          closeCallback(std::move(onClose))
+          closeCallback(std::move(onClose)),
+          keyCallback(std::move(onKey))
     {
         setUsingNativeTitleBar(true);
         setContentOwned(editor.release(), true);
         setResizable(false, false);
         centreWithSize(getWidth(), getHeight());
+        addKeyListener(this);
+        if (auto* c = getContentComponent())
+            c->addKeyListener(this);
         setVisible(true);
+    }
+
+    ~PluginEditorWindow() override
+    {
+        if (auto* c = getContentComponent())
+            c->removeKeyListener(this);
+        removeKeyListener(this);
     }
 
     void closeButtonPressed() override
@@ -26,8 +39,27 @@ public:
             closeCallback();
     }
 
+    bool keyPressed(const juce::KeyPress& key, juce::Component* originatingComponent) override
+    {
+        if (dynamic_cast<juce::TextEditor*>(originatingComponent) != nullptr)
+            return false;
+        if (keyCallback)
+            return keyCallback(key);
+        return false;
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+            return false;
+        if (keyCallback)
+            return keyCallback(key);
+        return juce::DocumentWindow::keyPressed(key);
+    }
+
 private:
     std::function<void()> closeCallback;
+    std::function<bool(const juce::KeyPress&)> keyCallback;
 };
 } // namespace
 
@@ -113,6 +145,18 @@ void PluginRack::prepare(double sampleRate, int maxBlockSize)
             prepareSlotBuffers(*slot, maxBlockSize);
         }
     }
+    updateLatencyCacheLocked();
+}
+
+void PluginRack::updateLatencyCacheLocked()
+{
+    int total = 0;
+    for (const auto& slot : slots)
+    {
+        if (slot != nullptr && slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed))
+            total += juce::jmax(0, slot->instance->getLatencySamples());
+    }
+    cachedLatencySamples.store(total, std::memory_order_relaxed);
 }
 
 void PluginRack::release()
@@ -122,6 +166,7 @@ void PluginRack::release()
         if (slot != nullptr && slot->instance != nullptr)
             slot->instance->releaseResources();
     currentSampleRate = 0.0;
+    cachedLatencySamples.store(0, std::memory_order_relaxed);
 }
 
 void PluginRack::process(juce::AudioBuffer<float>& buffer)
@@ -224,6 +269,7 @@ void PluginRack::setBypassed(int index, bool shouldBypass)
     if (index < 0 || index >= static_cast<int>(slots.size()))
         return;
     slots[static_cast<size_t>(index)]->bypassed.store(shouldBypass);
+    updateLatencyCacheLocked();
 }
 
 int PluginRack::getNumPluginParams(int slotIndex) const
@@ -359,6 +405,7 @@ bool PluginRack::addPlugin(const juce::PluginDescription& description,
         return false;
     }
     slots.push_back(std::move(slot));
+    updateLatencyCacheLocked();
     return true;
 }
 
@@ -463,6 +510,7 @@ bool PluginRack::replacePlugin(int index,
         newSlot->bypassed.store(slots[static_cast<size_t>(index)]->bypassed.load());
         oldSlot = std::move(slots[static_cast<size_t>(index)]);
         slots[static_cast<size_t>(index)] = std::move(newSlot);
+        updateLatencyCacheLocked();
     }
 
     // Close and destroy old editor/plugin safely outside the lock
@@ -517,6 +565,7 @@ void PluginRack::removePlugin(int index)
         slots[static_cast<size_t>(index)]->editorWindow.reset();
         removed = std::move(slots[static_cast<size_t>(index)]);
         slots.erase(slots.begin() + index);
+        updateLatencyCacheLocked();
     }
     // Destroy outside the lock.
     removed.reset();
@@ -543,6 +592,7 @@ void PluginRack::clear()
             if (slot != nullptr)
                 slot->editorWindow.reset();
         old.swap(slots);
+        cachedLatencySamples.store(0, std::memory_order_relaxed);
     }
     old.clear();
 }
@@ -573,7 +623,8 @@ void PluginRack::openEditor(int index)
     slot->editorWindow = std::make_unique<PluginEditorWindow>(
         slot->description.name,
         std::move(editor),
-        [slot] { slot->editorWindow.reset(); });
+        [slot] { slot->editorWindow.reset(); },
+        globalKeyHandler);
     slot->editorWindow->setAlwaysOnTop(editorsAlwaysOnTop.load());
 }
 
@@ -689,5 +740,11 @@ void PluginRack::setEditorsAlwaysOnTop(bool onTop)
         if (slot != nullptr && slot->editorWindow != nullptr)
             slot->editorWindow->setAlwaysOnTop(onTop);
     }
+}
+
+void PluginRack::setGlobalKeyHandler(std::function<bool(const juce::KeyPress&)> handler)
+{
+    const juce::ScopedLock scoped(lock);
+    globalKeyHandler = std::move(handler);
 }
 } // namespace studio

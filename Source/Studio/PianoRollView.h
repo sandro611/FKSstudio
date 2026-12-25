@@ -41,6 +41,7 @@ private:
 
         void paint(juce::Graphics& g) override;
         void mouseDown(const juce::MouseEvent& event) override;
+        void mouseDoubleClick(const juce::MouseEvent& event) override;
         void mouseDrag(const juce::MouseEvent& event) override;
         void mouseUp(const juce::MouseEvent& event) override;
         void mouseMove(const juce::MouseEvent& event) override;
@@ -52,6 +53,8 @@ private:
         void selectAllNotes();
         void cutSelectedNote();
         void copySelectedNote();
+        void duplicateSelectedNotes();
+        void moveSelectedNotes(double deltaBeats, int deltaSemitones);
         void pasteNoteAt(double beat);
         void splitNote(int noteId, double splitBeat);
         void joinSelectedNote();

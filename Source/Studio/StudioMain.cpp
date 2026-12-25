@@ -2,6 +2,14 @@
 #include <juce_opengl/juce_opengl.h>
 #include <atomic>
 #include <thread>
+#if JUCE_WINDOWS
+ #include <windows.h>
+ #include <psapi.h>
+#elif JUCE_MAC
+ #include <mach/mach.h>
+#elif JUCE_LINUX
+ #include <cstdio>
+#endif
 
 #include "StudioEngine.h"
 #include "ArrangerView.h"
@@ -42,14 +50,95 @@ private:
     std::function<const juce::StringArray&()> getItems;
 };
 
+class LatencyMeterPanel final : public juce::Component, private juce::Timer
+{
+public:
+    explicit LatencyMeterPanel(studio::StudioEngine& e) : engine(e)
+    {
+        resetPeakBtn.setButtonText("RESET PEAK");
+        resetPeakBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        resetPeakBtn.setColour(juce::TextButton::textColourOffId, dimText);
+        resetPeakBtn.onClick = [this] { engine.resetPeakCallbackMs(); repaint(); };
+        addAndMakeVisible(resetPeakBtn);
+        startTimerHz(4);
+    }
+    ~LatencyMeterPanel() override { stopTimer(); }
+
+    void timerCallback() override { repaint(); }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced(8, 6);
+        resetPeakBtn.setBounds(b.removeFromRight(82).removeFromTop(20));
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        g.setColour(panelRaised);
+        g.fillRoundedRectangle(r, 4.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 1.0f);
+
+        const auto rep = engine.getLatencyReport();
+        const double totalMs = rep.totalRoundTripMs;
+        const juce::Colour meterCol = (totalMs <= 12.0) ? juce::Colour(0xff4cd964)
+                                    : (totalMs <= 25.0) ? juce::Colour(0xfff5a623)
+                                                        : warnColour;
+
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.setColour(dimText);
+        g.drawText("ROUND-TRIP LATENCY", 10, 6, 150, 14, juce::Justification::centredLeft);
+
+        g.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
+        g.setColour(rep.sampleRate > 0.0 ? meterCol : dimText);
+        const juce::String headline = rep.sampleRate > 0.0
+            ? (juce::String(totalMs, 1) + " ms  (" + juce::String(rep.totalRoundTripSamples) + " smp)")
+            : "No audio device active";
+        g.drawText(headline, 152, 4, getWidth() - 246, 18, juce::Justification::centredLeft);
+
+        // Bar scaled 0..40 ms
+        const auto barArea = juce::Rectangle<float>(10.0f, 26.0f, static_cast<float>(getWidth() - 20), 6.0f);
+        g.setColour(background);
+        g.fillRoundedRectangle(barArea, 3.0f);
+        if (rep.sampleRate > 0.0)
+        {
+            const float frac = static_cast<float>(juce::jlimit(0.0, 1.0, totalMs / 40.0));
+            if (frac > 0.0f)
+            {
+                g.setColour(meterCol);
+                g.fillRoundedRectangle(barArea.withWidth(juce::jmax(4.0f, barArea.getWidth() * frac)), 3.0f);
+            }
+        }
+
+        // Breakdown line
+        g.setFont(juce::Font(juce::FontOptions(10.0f)));
+        g.setColour(dimText);
+        const juce::String detail = rep.sampleRate > 0.0
+            ? ("BUF " + juce::String(rep.bufferSizeSamples) + " smp (" + juce::String(rep.bufferMs, 1) + " ms)"
+               + "  |  IN " + juce::String(rep.inputMs, 1) + " ms"
+               + "  |  OUT " + juce::String(rep.outputMs, 1) + " ms"
+               + "  |  FX PDC " + juce::String(rep.pluginMs, 1) + " ms"
+               + "  |  DSP " + juce::String(rep.lastCallbackMs, 2) + " ms (pk " + juce::String(rep.peakCallbackMs, 2) + " ms)")
+            : "Select an audio device above to measure driver and plugin latency.";
+        g.drawText(detail, 10, 35, getWidth() - 20, 15, juce::Justification::centredLeft);
+    }
+
+private:
+    studio::StudioEngine& engine;
+    juce::TextButton resetPeakBtn;
+};
+
 class AudioPrefsTab final : public juce::Component
 {
 public:
     AudioPrefsTab(studio::StudioEngine& engineToUse, bool gpuEnabled, std::function<void(bool)> onGpuToggled)
         : engine(engineToUse),
-          selector(engineToUse.deviceManager, 0, 32, 2, 2, false, false, true, false)
+          selector(engineToUse.deviceManager, 0, 32, 2, 2, false, false, true, false),
+          latencyPanel(engineToUse)
     {
         addAndMakeVisible(selector);
+        addAndMakeVisible(latencyPanel);
 
         setDefaultBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         setDefaultBtn.setColour(juce::TextButton::textColourOffId, accent);
@@ -119,8 +208,11 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(12);
-        auto footer = area.removeFromBottom(112);
+        auto footer = area.removeFromBottom(174);
         selector.setBounds(area);
+
+        latencyPanel.setBounds(footer.removeFromTop(54));
+        footer.removeFromTop(8);
 
         auto delayRow = footer.removeFromTop(26);
         recDelayLabel.setBounds(delayRow.removeFromLeft(84));
@@ -140,6 +232,7 @@ public:
 private:
     studio::StudioEngine& engine;
     juce::AudioDeviceSelectorComponent selector;
+    LatencyMeterPanel latencyPanel;
     juce::Label recDelayLabel;
     juce::Slider recDelaySlider;
     juce::TextButton setDefaultBtn { "SET AS DEFAULT" };
@@ -679,7 +772,7 @@ public:
         tabs.addTab("PLUGINS", panelRaised, new PluginsPrefsTab(engineToUse), true);
         tabs.addTab("MANUAL", panelRaised, new ManualPrefsTab(), true);
         addAndMakeVisible(tabs);
-        setSize(680, 560);
+        setSize(680, 620);
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(panel); }
@@ -724,6 +817,65 @@ public:
     }
 
 private:
+    float smoothed = 0.0f;
+};
+
+class RamMeter final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    void updateRamUsage()
+    {
+        double usedMb = 0.0;
+#if JUCE_WINDOWS
+        PROCESS_MEMORY_COUNTERS pmc {};
+        if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+            usedMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+#elif JUCE_MAC
+        mach_task_basic_info info {};
+        mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+        if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS)
+            usedMb = static_cast<double>(info.resident_size) / (1024.0 * 1024.0);
+#elif JUCE_LINUX
+        if (FILE* f = std::fopen("/proc/self/statm", "r"))
+        {
+            long total = 0, rss = 0;
+            if (std::fscanf(f, "%ld %ld", &total, &rss) == 2)
+                usedMb = static_cast<double>(rss) * 4096.0 / (1024.0 * 1024.0);
+            std::fclose(f);
+        }
+#endif
+        mbUsed = usedMb;
+        const float target = juce::jlimit(0.0f, 1.0f, static_cast<float>(usedMb / 4096.0));
+        smoothed = smoothed * 0.75f + target * 0.25f;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat().reduced(0.5f, 1.5f);
+        g.setColour(panelRaised);
+        g.fillRoundedRectangle(b, 3.0f);
+
+        const float fillW = (b.getWidth() - 2.0f) * smoothed;
+        if (fillW > 0.5f)
+        {
+            const auto fillCol = smoothed > 0.85f ? juce::Colour(0xffe05252)
+                               : (smoothed > 0.60f ? juce::Colour(0xffe8b447) : accent.interpolatedWith(juce::Colours::cyan, 0.35f));
+            g.setColour(fillCol.withAlpha(0.75f));
+            g.fillRoundedRectangle(b.getX() + 1.0f, b.getY() + 1.0f, fillW, b.getHeight() - 2.0f, 2.0f);
+        }
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(b, 3.0f, 1.0f);
+        g.setColour(textColour);
+        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+        const juce::String txt = mbUsed >= 1024.0
+            ? ("R " + juce::String(mbUsed / 1024.0, 1) + "G")
+            : ("R " + juce::String(juce::roundToInt(mbUsed)) + "M");
+        g.drawText(txt, getLocalBounds(), juce::Justification::centred, false);
+    }
+
+private:
+    double mbUsed = 0.0;
     float smoothed = 0.0f;
 };
 
@@ -900,6 +1052,7 @@ public:
         };
 
         cpuMeter.setTooltip("CPU usage");
+        ramMeter.setTooltip("RAM usage (app)");
         newBtn.onClick    = [this] { currentProjectFile = juce::File(); engine.newProject(); updateWindowTitle(); };
         openBtn.onClick   = [this] { openProject(); };
         saveBtn.onClick   = [this] { saveProject(); };
@@ -908,12 +1061,16 @@ public:
 
         onTopBtn.setToggleState(false, juce::dontSendNotification);
         onTopBtn.setTooltip("Keep window on top");
+        engine.setGlobalKeyHandler([this](const juce::KeyPress& key) { return keyPressed(key); });
+
         onTopBtn.onClick = [this]
         {
             const bool dawOnTop = onTopBtn.getToggleState();
             if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
                 top->setAlwaysOnTop(dawOnTop);
-            engine.setPluginsAlwaysOnTop(!dawOnTop);
+            const bool wantPluginsOnTop = dawOnTop || juce::Process::isForegroundProcess();
+            lastPluginsOnTop = wantPluginsOnTop;
+            engine.setPluginsAlwaysOnTop(wantPluginsOnTop);
         };
 
         for (size_t i = 0; i < colourThemes.size(); ++i)
@@ -1063,6 +1220,7 @@ public:
 
     ~StudioMainComponent() override
     {
+        engine.setGlobalKeyHandler({});
         stopTimer();
         if (openGLContext.isAttached())
             openGLContext.detach();
@@ -1145,7 +1303,9 @@ public:
         top.removeFromRight(3);
         newBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(8);
-        cpuMeter.setBounds(top.removeFromRight(72));
+        ramMeter.setBounds(top.removeFromRight(54));
+        top.removeFromRight(3);
+        cpuMeter.setBounds(top.removeFromRight(54));
 
         const auto fullBody = getLocalBounds().withTrimmedTop(44);
         auto arrangerBody = fullBody;
@@ -1264,6 +1424,13 @@ private:
 
     void timerCallback() override
     {
+        const bool wantPluginsOnTop = onTopBtn.getToggleState() || juce::Process::isForegroundProcess();
+        if (wantPluginsOnTop != lastPluginsOnTop)
+        {
+            lastPluginsOnTop = wantPluginsOnTop;
+            engine.setPluginsAlwaysOnTop(wantPluginsOnTop);
+        }
+
         const bool playing = engine.isPlaying();
         playBtn.setToggleState(playing, juce::dontSendNotification);
         const bool isRec = engine.isRecording();
@@ -1303,6 +1470,7 @@ private:
         if (!tempoSlider.isMouseButtonDown())
             tempoSlider.setValue(engine.getTempo(), juce::dontSendNotification);
         cpuMeter.setCpuUsage(engine.deviceManager.getCpuUsage());
+        ramMeter.updateRamUsage();
         updateWindowTitle();
     }
 
@@ -1665,6 +1833,7 @@ private:
     SymbolButton undoBtn     { "UNDO", SymbolButton::Symbol::undo };
     SymbolButton redoBtn     { "REDO", SymbolButton::Symbol::redo };
     CpuMeter cpuMeter;
+    RamMeter ramMeter;
     SymbolButton newBtn      { "NEW", SymbolButton::Symbol::newFile };
     SymbolButton openBtn     { "OPEN", SymbolButton::Symbol::openFile };
     SymbolButton saveBtn     { "SAVE", SymbolButton::Symbol::saveFile };
@@ -1725,6 +1894,7 @@ private:
     bool showingPianoRoll = false;
     bool showingAudioControls = false;
     bool showingAutomation = false;
+    bool lastPluginsOnTop = false;
     juce::TooltipWindow tooltipWindow { this, 2000 };
 };
 

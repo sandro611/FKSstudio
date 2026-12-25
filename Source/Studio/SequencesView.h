@@ -13,6 +13,7 @@ namespace studio
 //  Every row maps directly to a lane in StudioEngine and shares its instrument, FX rack,
 //  mono mode, gain, pan, mute, solo, and peak meters.
 class SequencesView final : public juce::Component,
+                            public juce::FileDragAndDropTarget,
                             private juce::Timer,
                             private juce::ScrollBar::Listener
 {
@@ -32,6 +33,11 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
+
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragMove(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
     class InlineEditor;
@@ -70,6 +76,8 @@ private:
     bool hasSelection = false;
     int scrollX = 0;
     int blinkPhase = 0;
+    int dragHoverLane = -1;
+    int dragHoverSlot = -1;
     std::array<float, maxLanes> laneMeters {};
 
     SymbolButton addSceneBtn        { "+", SymbolButton::Symbol::plus };

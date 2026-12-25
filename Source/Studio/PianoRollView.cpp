@@ -911,45 +911,150 @@ void PianoRollView::Grid::mouseDrag(const juce::MouseEvent& event)
 
 void PianoRollView::Grid::mouseUp(const juce::MouseEvent& event)
 {
-    if (pendingEmptyClick && !brushMode && event.x >= keyWidth)
-    {
-        Clip clip;
-        if (owner.findClipCopy(clip) != nullptr)
-        {
-            const double start = snapBeat(beatAtX(event.x));
-            if (start < static_cast<double>(clip.lengthBeats))
-            {
-                const int note = noteAtY(event.y);
-                const double len = juce::jmin(defaultLength, static_cast<double>(clip.lengthBeats) - start);
-                if (len > 0.0)
-                {
-                    owner.engine.pushUndoSnapshot();
-                    int createdId = -1;
-                    owner.modifyTargetClip([&](Clip& c)
-                    {
-                        MidiNote mn;
-                        mn.id = c.nextNoteId++;
-                        mn.note = juce::jlimit(0, 127, note);
-                        mn.velocity = juce::jlimit(1, 127, defaultVelocity);
-                        mn.startBeat = start;
-                        mn.lengthBeats = juce::jmax(0.0625, len);
-                        createdId = mn.id;
-                        c.midiNotes.push_back(mn);
-                    });
-                    selectedNoteIds.clear();
-                    if (createdId >= 0)
-                        selectedNoteIds.insert(createdId);
-                    selectedNoteId = createdId;
-                }
-            }
-        }
-    }
     pendingEmptyClick = false;
     marqueeRect = {};
     dragMultiOriginals.clear();
     dragMode = DragMode::none;
     lastBrushCellKey = -1;
     repaint();
+}
+
+void PianoRollView::Grid::mouseDoubleClick(const juce::MouseEvent& event)
+{
+    if (event.x < keyWidth || event.mods.isPopupMenu())
+        return;
+
+    bool onEdge = false;
+    const int hitId = findNoteAt(event.getPosition(), onEdge);
+    if (hitId >= 0)
+    {
+        // Double left-click on an existing note deletes it
+        owner.engine.pushUndoSnapshot();
+        owner.modifyTargetClip([hitId](Clip& c)
+        {
+            c.midiNotes.erase(std::remove_if(c.midiNotes.begin(), c.midiNotes.end(),
+                                             [hitId](const MidiNote& mn) { return mn.id == hitId; }),
+                              c.midiNotes.end());
+        });
+        selectedNoteIds.erase(hitId);
+        selectedNoteId = selectedNoteIds.empty() ? -1 : *selectedNoteIds.rbegin();
+        repaint();
+        return;
+    }
+
+    // Double left-click on empty grid creates a new note
+    Clip clip;
+    if (owner.findClipCopy(clip) != nullptr)
+    {
+        const double start = snapBeat(beatAtX(event.x));
+        if (start < static_cast<double>(clip.lengthBeats))
+        {
+            const int note = noteAtY(event.y);
+            const double len = juce::jmin(defaultLength, static_cast<double>(clip.lengthBeats) - start);
+            if (len > 0.0)
+            {
+                owner.engine.pushUndoSnapshot();
+                int createdId = -1;
+                owner.modifyTargetClip([&](Clip& c)
+                {
+                    MidiNote mn;
+                    mn.id = c.nextNoteId++;
+                    mn.note = juce::jlimit(0, 127, note);
+                    mn.velocity = juce::jlimit(1, 127, defaultVelocity);
+                    mn.startBeat = start;
+                    mn.lengthBeats = juce::jmax(0.0625, len);
+                    createdId = mn.id;
+                    c.midiNotes.push_back(mn);
+                });
+                selectedNoteIds.clear();
+                if (createdId >= 0)
+                    selectedNoteIds.insert(createdId);
+                selectedNoteId = createdId;
+                repaint();
+            }
+        }
+    }
+}
+
+void PianoRollView::Grid::moveSelectedNotes(double deltaBeats, int deltaSemitones)
+{
+    if (selectedNoteIds.empty() && selectedNoteId < 0)
+        return;
+    if (selectedNoteIds.empty())
+        selectedNoteIds.insert(selectedNoteId);
+
+    owner.engine.pushUndoSnapshot();
+    const auto ids = selectedNoteIds;
+    owner.modifyTargetClip([&ids, deltaBeats, deltaSemitones](Clip& c)
+    {
+        const double maxBeat = static_cast<double>(c.lengthBeats);
+        for (auto& mn : c.midiNotes)
+        {
+            if (ids.count(mn.id) == 0)
+                continue;
+            const double newStart = juce::jlimit(0.0, juce::jmax(0.0, maxBeat - mn.lengthBeats), mn.startBeat + deltaBeats);
+            mn.startBeat = newStart;
+            mn.note = juce::jlimit(lowestNote, highestNote, mn.note + deltaSemitones);
+        }
+    });
+    repaint();
+}
+
+void PianoRollView::Grid::duplicateSelectedNotes()
+{
+    if (selectedNoteIds.empty() && selectedNoteId < 0)
+        return;
+    if (selectedNoteIds.empty())
+        selectedNoteIds.insert(selectedNoteId);
+
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+
+    double minStart = 1.0e9;
+    double maxEnd = 0.0;
+    for (const auto& mn : clip.midiNotes)
+    {
+        if (selectedNoteIds.count(mn.id) > 0)
+        {
+            minStart = juce::jmin(minStart, mn.startBeat);
+            maxEnd = juce::jmax(maxEnd, mn.startBeat + mn.lengthBeats);
+        }
+    }
+    const double shift = juce::jmax(snapBeats > 0.0 ? snapBeats : 0.25, maxEnd - minStart);
+    const auto origIds = selectedNoteIds;
+    std::set<int> newIds;
+    int lastId = -1;
+
+    owner.engine.pushUndoSnapshot();
+    owner.modifyTargetClip([&](Clip& c)
+    {
+        std::vector<MidiNote> toAdd;
+        const double maxBeat = static_cast<double>(c.lengthBeats);
+        for (const auto& mn : c.midiNotes)
+        {
+            if (origIds.count(mn.id) == 0)
+                continue;
+            if (mn.startBeat + shift >= maxBeat)
+                continue;
+            MidiNote dup = mn;
+            dup.id = c.nextNoteId++;
+            dup.startBeat = mn.startBeat + shift;
+            dup.lengthBeats = juce::jmin(dup.lengthBeats, maxBeat - dup.startBeat);
+            newIds.insert(dup.id);
+            lastId = dup.id;
+            toAdd.push_back(dup);
+        }
+        for (auto& d : toAdd)
+            c.midiNotes.push_back(std::move(d));
+    });
+
+    if (!newIds.empty())
+    {
+        selectedNoteIds = std::move(newIds);
+        selectedNoteId = lastId;
+        repaint();
+    }
 }
 
 void PianoRollView::Grid::mouseMove(const juce::MouseEvent& event)
@@ -1076,12 +1181,38 @@ bool PianoRollView::Grid::keyPressed(const juce::KeyPress& key)
         splitNote(selectedNoteId, -1.0);
         return true;
     }
-    if (ch == '+' || ch == '=' || code == juce::KeyPress::rightKey)
+    if (key.getModifiers().isShiftDown() && !key.getModifiers().isCommandDown()
+        && (code == 'V' || code == 'v' || ch == 'V' || ch == 'v'))
+    {
+        duplicateSelectedNotes();
+        return true;
+    }
+    if (code == juce::KeyPress::rightKey)
+    {
+        moveSelectedNotes(step, 0);
+        return true;
+    }
+    if (code == juce::KeyPress::leftKey)
+    {
+        moveSelectedNotes(-step, 0);
+        return true;
+    }
+    if (code == juce::KeyPress::upKey)
+    {
+        moveSelectedNotes(0.0, key.getModifiers().isShiftDown() ? 12 : 1);
+        return true;
+    }
+    if (code == juce::KeyPress::downKey)
+    {
+        moveSelectedNotes(0.0, key.getModifiers().isShiftDown() ? -12 : -1);
+        return true;
+    }
+    if (ch == '+' || ch == '=')
     {
         resizeSelectedNoteBy(step);
         return true;
     }
-    if (ch == '-' || code == juce::KeyPress::leftKey)
+    if (ch == '-')
     {
         resizeSelectedNoteBy(-step);
         return true;

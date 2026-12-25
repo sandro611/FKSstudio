@@ -1053,8 +1053,14 @@ void SequencesView::paint(juce::Graphics& g)
             g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
             g.drawText(">", sh.getX() + 6, sh.getY(), 14, sh.getHeight(), juce::Justification::centredLeft, false);
             g.setColour(textColour);
-            g.drawText("SCENE " + juce::String(s + 1), sh.withTrimmedLeft(20),
+            g.drawText("SCENE " + juce::String(s + 1), sh.withTrimmedLeft(20).withTrimmedRight(22),
                        juce::Justification::centredLeft, false);
+            // Stop whole scene square button
+            const auto stopR = juce::Rectangle<float>(static_cast<float>(sh.getRight() - 18),
+                                                      static_cast<float>(sh.getCentreY() - 5),
+                                                      10.0f, 10.0f);
+            g.setColour(dimText.withAlpha(0.85f));
+            g.fillRoundedRectangle(stopR, 1.5f);
         }
     }
 
@@ -1269,8 +1275,135 @@ void SequencesView::paint(juce::Graphics& g)
                 g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
                 g.drawText(isRecCell ? "R*" : "R", recR, juce::Justification::centred, false);
             }
+
+            if (i == dragHoverLane && s == dragHoverSlot)
+            {
+                const bool ok = (lane->type == LaneType::audio);
+                const juce::Colour hi = ok ? accent : juce::Colour(0xffe06c75);
+                g.setColour(hi.withAlpha(0.22f));
+                g.fillRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f);
+                g.setColour(hi);
+                g.drawRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f, 2.0f);
+                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                g.drawText(ok ? "DROP AUDIO" : "AUDIO LANE ONLY",
+                           cell.reduced(4), juce::Justification::centred, false);
+            }
         }
     }
+}
+
+namespace
+{
+bool isSupportedSequenceAudioFile(const juce::String& path)
+{
+    const auto ext = juce::File(path).getFileExtension().toLowerCase();
+    return ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac"
+        || ext == ".ogg" || ext == ".mp3" || ext == ".m4a" || ext == ".caf" || ext == ".wma";
+}
+} // namespace
+
+bool SequencesView::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (isSupportedSequenceAudioFile(f))
+            return true;
+    return false;
+}
+
+void SequencesView::fileDragMove(const juce::StringArray&, int x, int y)
+{
+    int foundLane = -1;
+    int foundSlot = -1;
+    const int nLanes = engine.getNumLanes();
+    const int nScenes = engine.getNumScenes();
+    const auto clipArea = getClipAreaBounds();
+    if (clipArea.contains(x, y))
+    {
+        for (int i = 0; i < nLanes && foundLane < 0; ++i)
+        {
+            for (int s = 0; s < nScenes; ++s)
+            {
+                if (getCellBounds(i, s).contains(x, y))
+                {
+                    foundLane = i;
+                    foundSlot = s;
+                    break;
+                }
+            }
+        }
+    }
+    if (foundLane != dragHoverLane || foundSlot != dragHoverSlot)
+    {
+        dragHoverLane = foundLane;
+        dragHoverSlot = foundSlot;
+        repaint();
+    }
+}
+
+void SequencesView::fileDragExit(const juce::StringArray&)
+{
+    if (dragHoverLane != -1 || dragHoverSlot != -1)
+    {
+        dragHoverLane = -1;
+        dragHoverSlot = -1;
+        repaint();
+    }
+}
+
+void SequencesView::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    fileDragMove(files, x, y);
+    const int laneIdx = dragHoverLane;
+    const int startSlot = dragHoverSlot;
+    dragHoverLane = -1;
+    dragHoverSlot = -1;
+
+    if (laneIdx < 0 || startSlot < 0)
+    {
+        repaint();
+        return;
+    }
+
+    auto* lane = engine.getLane(laneIdx);
+    if (lane == nullptr || lane->type != LaneType::audio)
+    {
+        repaint();
+        return;
+    }
+
+    juce::StringArray audioFiles;
+    for (const auto& f : files)
+        if (isSupportedSequenceAudioFile(f))
+            audioFiles.add(f);
+
+    if (audioFiles.isEmpty())
+    {
+        repaint();
+        return;
+    }
+
+    engine.pushUndoSnapshot();
+    int targetSlot = startSlot;
+    int lastLoadedSlot = -1;
+    for (const auto& path : audioFiles)
+    {
+        if (targetSlot >= maxSequenceSlots)
+            break;
+        while (targetSlot >= engine.getNumScenes() && engine.getNumScenes() < maxSequenceSlots)
+            engine.addScene();
+        if (engine.loadSequenceAudio(laneIdx, targetSlot, juce::File(path)))
+        {
+            lastLoadedSlot = targetSlot;
+            ++targetSlot;
+        }
+    }
+
+    if (lastLoadedSlot >= 0)
+    {
+        updateScrollBar();
+        selectSlot(laneIdx, startSlot);
+    }
+    repaint();
 }
 
 void SequencesView::resized()
@@ -1320,6 +1453,28 @@ void SequencesView::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWhe
 
 bool SequencesView::keyPressed(const juce::KeyPress& key)
 {
+    if (key.getModifiers().isShiftDown() && !key.getModifiers().isCommandDown()
+        && (key.getKeyCode() == 'V' || key.getKeyCode() == 'v' || key.getTextCharacter() == 'V' || key.getTextCharacter() == 'v'))
+    {
+        if (hasSelection)
+        {
+            const int targetSlot = selectedSlot + 1;
+            if (targetSlot < maxSequenceSlots)
+            {
+                if (targetSlot >= engine.getNumScenes())
+                    engine.addScene();
+                if (engine.copySequenceToClipboard(selectedLane, selectedSlot))
+                {
+                    engine.pasteClipboardToSequence(selectedLane, targetSlot);
+                    selectedSlot = targetSlot;
+                    if (editorPanel != nullptr)
+                        editorPanel->refreshFromSelection();
+                    repaint();
+                    return true;
+                }
+            }
+        }
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         if (hasSelection)
@@ -1404,7 +1559,14 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
                     showSceneContextMenu(s);
                     return;
                 }
-                engine.triggerScene(s);
+                const auto stopHit = juce::Rectangle<int>(getSceneHeaderBounds(s).getRight() - 22,
+                                                            getSceneHeaderBounds(s).getY(),
+                                                            22,
+                                                            getSceneHeaderBounds(s).getHeight());
+                if (stopHit.contains(e.getPosition()))
+                    engine.stopScene(s);
+                else
+                    engine.triggerScene(s);
                 if (editorPanel != nullptr)
                     editorPanel->refreshFromSelection();
                 repaint();

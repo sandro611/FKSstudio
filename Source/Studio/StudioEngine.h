@@ -225,6 +225,12 @@ public:
     juce::MidiBuffer midi;
     int nextClipId = 1;
     bool wasPlayingMidi = false;
+    std::atomic<bool> pendingAllNotesOff { false };
+    uint64_t activeNoteMaskLow = 0;   // MIDI notes 0..63 currently turned on by sequencer/clips
+    uint64_t activeNoteMaskHigh = 0;  // MIDI notes 64..127 currently turned on by sequencer/clips
+    int lastSeqSlotRendered = -1;
+    double lastRenderBeat = -1.0;
+    juce::MidiBuffer filteredMidiScratch;
 
     // External MIDI I/O routing (for midi and vst lanes).
     juce::String midiInId;
@@ -257,6 +263,7 @@ public:
         int velocity = 100;
         bool isNoteOn = false;
     };
+    std::atomic<bool> recArm { false };
     std::atomic<bool> recordActive { false };
     juce::SpinLock recLock;
     double recStartBeat = 0.0;
@@ -302,6 +309,7 @@ public:
     bool loadAudioClip(int laneIndex, int startBeat, const juce::File& file);
     bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
+    int duplicateLane(int index);
 
     //  ---- Live Sequences (horizontal sequence grid) -----------------------------------------
     int getNumScenes() const { return numScenes.load(); }
@@ -316,6 +324,7 @@ public:
     void triggerSequence(int laneIndex, int slotIndex);
     void stopLaneSequence(int laneIndex);
     void triggerScene(int slotIndex);
+    void stopScene(int slotIndex);
     void stopAllSequences();
     int getActiveSequenceSlot(int laneIndex) const;
     int getPendingSequenceSlot(int laneIndex) const;
@@ -336,6 +345,26 @@ public:
     void setLaneInputMonitor(int laneIndex, bool shouldMonitor);
     int getAvailableAudioInputChannels() const;
     bool saveAudioSettingsAsDefault();
+
+    struct LatencyReport
+    {
+        double sampleRate = 0.0;
+        int bufferSizeSamples = 0;
+        int driverInputLatencySamples = 0;
+        int driverOutputLatencySamples = 0;
+        int maxPluginLatencySamples = 0;
+        int masterPluginLatencySamples = 0;
+        int totalRoundTripSamples = 0;
+        double bufferMs = 0.0;
+        double inputMs = 0.0;
+        double outputMs = 0.0;
+        double pluginMs = 0.0;
+        double totalRoundTripMs = 0.0;
+        float lastCallbackMs = 0.0f;
+        float peakCallbackMs = 0.0f;
+    };
+    LatencyReport getLatencyReport() const;
+    void resetPeakCallbackMs() { peakCallbackMs.store(0.0f, std::memory_order_relaxed); }
 
     //  ---- Arranger Undo / Redo (message thread) ---------------------------------------------
     void pushUndoSnapshot();
@@ -382,6 +411,7 @@ public:
     plasticgen::PlasticGenEngine& getPlasticGen() { return plasticGen; }
     const plasticgen::PlasticGenEngine& getPlasticGen() const { return plasticGen; }
     void setPluginsAlwaysOnTop(bool onTop);
+    void setGlobalKeyHandler(std::function<bool(const juce::KeyPress&)> handler);
     juce::AudioPluginFormatManager& getPluginFormatManager() { return pluginFormatManager; }
     juce::KnownPluginList& getKnownPlugins() { return knownPlugins; }
     juce::StringArray getVst3Directories() const { return vst3Directories; }
@@ -591,6 +621,11 @@ private:
     double lastClockTime = 0.0;
     std::array<double, 24> clockIntervals {};
     int clockIntervalCount = 0, clockIntervalIndex = 0;
+
+    std::atomic<float> lastCallbackMs { 0.0f };
+    std::atomic<float> peakCallbackMs { 0.0f };
+    std::function<bool(const juce::KeyPress&)> globalKeyHandler;
+    bool pluginsAlwaysOnTop = false;
 
     bool settingsLoaded = false;
     std::atomic<bool> dirty { false };

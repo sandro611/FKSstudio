@@ -1504,6 +1504,58 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
             }
         }
     }
+    if (key.getModifiers().isShiftDown() && !key.getModifiers().isCommandDown()
+        && (key.getKeyCode() == 'V' || key.getKeyCode() == 'v' || key.getTextCharacter() == 'V' || key.getTextCharacter() == 'v'))
+    {
+        std::vector<ClipRef> toDup = multiSelection;
+        if (toDup.empty() && selectedLane >= 0 && selectedClipId >= 0)
+            toDup.push_back({ selectedLane, selectedClipId });
+
+        if (!toDup.empty())
+        {
+            engine.pushUndoSnapshot();
+            multiSelection.clear();
+            for (const auto& ref : toDup)
+            {
+                if (auto* lane = engine.getLane(ref.lane))
+                {
+                    if (auto existing = lane->getClips())
+                    {
+                        for (const auto& c : *existing)
+                        {
+                            if (c.id == ref.clipId)
+                            {
+                                Clip dup = c;
+                                dup.id = lane->nextClipId++;
+                                dup.startBeat = c.startBeat + c.lengthBeats;
+                                auto nextList = std::make_shared<ClipList>(*existing);
+                                nextList->push_back(dup);
+                                lane->setClips(std::move(nextList));
+                                multiSelection.push_back({ ref.lane, dup.id });
+                                selectedLane = ref.lane;
+                                selectedClipId = dup.id;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            refreshSize();
+            repaint();
+            return true;
+        }
+        if (selectedLane >= 0 && selectedLane < engine.getNumLanes())
+        {
+            const int created = engine.duplicateLane(selectedLane);
+            if (created >= 0)
+            {
+                selectedLane = created;
+                selectedClipId = -1;
+                repaint();
+                return true;
+            }
+        }
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         deleteSelected();
@@ -1598,6 +1650,19 @@ void LaneHeaders::rebuild()
                 laneObject->solo.store(h->solo.getToggleState());
         };
         addAndMakeVisible(header->solo);
+
+        header->recArmBtn.setButtonText("");
+        header->recArmBtn.setTooltip("Arm lane for recording");
+        header->recArmBtn.setToggleState(lane->recArm.load(), juce::dontSendNotification);
+        header->recArmBtn.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffe03b3b));
+        header->recArmBtn.onClick = [this, i, h = header.get()]
+        {
+            if (auto* laneObject = engine.getLane(i))
+                laneObject->recArm.store(h->recArmBtn.getToggleState());
+            repaint();
+        };
+        if (lane->type != LaneType::tracker)
+            addAndMakeVisible(header->recArmBtn);
 
         if (lane->type == LaneType::audio)
         {
@@ -1956,10 +2021,42 @@ void LaneHeaders::paint(juce::Graphics& g)
     for (size_t i = 0; i < headers.size(); ++i)
     {
         const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
+        const bool isSel = (static_cast<int>(i) == selectedLane);
+        if (isSel)
+        {
+            g.setColour(accent.withAlpha(0.14f));
+            g.fillRect(0, y, getWidth(), TimelineCanvas::laneHeight);
+            g.setColour(accent.withAlpha(0.85f));
+            g.drawRect(0, y, getWidth() - 1, TimelineCanvas::laneHeight - 1, 1);
+        }
         g.setColour(lineColour);
         g.drawHorizontalLine(y + TimelineCanvas::laneHeight - 1, 0.0f, static_cast<float>(getWidth()));
         g.setColour(trackColour(static_cast<int>(i)));
         g.fillRect(0, y + 4, 3, TimelineCanvas::laneHeight - 9);
+        if (headers[i]->type != LaneType::tracker)
+        {
+            const auto rb = headers[i]->recArmBtn.getBounds().toFloat().reduced(3.5f);
+            const bool armed = headers[i]->recArmBtn.getToggleState();
+            g.setColour(armed ? juce::Colour(0xffe03b3b) : panelRaised);
+            g.fillEllipse(rb);
+            g.setColour(armed ? juce::Colours::white.withAlpha(0.85f) : juce::Colour(0xffe03b3b).withAlpha(0.65f));
+            g.drawEllipse(rb, 1.3f);
+        }
+    }
+}
+
+void LaneHeaders::mouseDown(const juce::MouseEvent& event)
+{
+    if (event.y >= TimelineCanvas::rulerHeight)
+    {
+        const int idx = (event.y - TimelineCanvas::rulerHeight) / TimelineCanvas::laneHeight;
+        if (idx >= 0 && idx < static_cast<int>(headers.size()))
+        {
+            selectedLane = idx;
+            if (onLaneSelected)
+                onLaneSelected(idx);
+            repaint();
+        }
     }
 }
 
@@ -1972,14 +2069,22 @@ void LaneHeaders::resized()
         h.name.setBounds(10, y + 4, h.type == LaneType::vst ? (getWidth() - 60) : (getWidth() - 20), 18);
         if (h.type == LaneType::vst)
             h.vstUiBtn.setBounds(getWidth() - 46, y + 3, 38, 18);
-        h.mute.setBounds(8, y + 25, 26, 23);
-        h.solo.setBounds(36, y + 25, 26, 23);
-        h.edit.setBounds(68, y + 25, 68, 23);
+        h.mute.setBounds(8, y + 25, 24, 23);
+        h.solo.setBounds(34, y + 25, 24, 23);
+        if (h.type != LaneType::tracker)
+        {
+            h.recArmBtn.setBounds(60, y + 28, 17, 17);
+            h.edit.setBounds(80, y + 25, 56, 23);
+        }
+        else
+        {
+            h.edit.setBounds(64, y + 25, 68, 23);
+        }
         h.remove.setBounds(getWidth() - 38, y + 25, 28, 23);
         if (h.type == LaneType::midi || h.type == LaneType::vst)
         {
-            h.edit.setBounds(68, y + 25, 50, 23);
-            h.monitorBtn.setBounds(121, y + 25, 38, 23);
+            h.edit.setBounds(80, y + 25, 44, 23);
+            h.monitorBtn.setBounds(127, y + 25, 36, 23);
             const int avail = getWidth() - 16;
             const int chW = 42;
             const int devW = juce::jmax(36, (avail - chW * 2 - 6) / 2);

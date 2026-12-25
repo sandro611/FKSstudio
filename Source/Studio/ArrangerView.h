@@ -118,6 +118,10 @@ public:
     void rebuild();
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent& event) override;
+    void setSelectedLane(int lane) { selectedLane = lane; repaint(); }
+    int getSelectedLane() const { return selectedLane; }
+    std::function<void(int lane)> onLaneSelected;
     std::function<void(int lane)> onEditLane;
     std::function<void(int lane, int clipId)> onOpenMidiClip;
     std::function<void(int lane, int clipId)> onOpenAudioClip;
@@ -128,6 +132,7 @@ private:
         LaneType type = LaneType::tracker;
         juce::Label name;
         LetterToggle mute, solo;
+        juce::ToggleButton recArmBtn;
         juce::TextButton edit { "EDIT" };
         juce::TextButton remove { "X" };
         juce::ComboBox midiInBox;
@@ -143,6 +148,7 @@ private:
 
     StudioEngine& engine;
     std::vector<std::unique_ptr<Header>> headers;
+    int selectedLane = -1;
     // addButton moved to ArrangerView::pinnedAddButton so it never scrolls off-screen.
     std::unique_ptr<juce::FileChooser> audioChooser;
 };
