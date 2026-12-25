@@ -322,6 +322,7 @@ public:
     void clearSequenceSlot(int laneIndex, int slotIndex);
     bool loadSequenceAudio(int laneIndex, int slotIndex, const juce::File& file);
     void triggerSequence(int laneIndex, int slotIndex);
+    void triggerSequenceImmediate(int laneIndex, int slotIndex);
     void stopLaneSequence(int laneIndex);
     void triggerScene(int slotIndex);
     void stopScene(int slotIndex);

@@ -988,10 +988,10 @@ juce::Colour SequencesView::laneAccentColour(int laneIdx, LaneType type) const
     juce::ignoreUnused(laneIdx);
     switch (type)
     {
-        case LaneType::tracker: return accent;
-        case LaneType::audio:   return juce::Colour(0xffe09f3e);
-        case LaneType::midi:    return juce::Colour(0xff64b5f6);
-        case LaneType::vst:     return juce::Colour(0xffba68c8);
+        case LaneType::tracker: return juce::Colour(0xff4caf50); // Green (always)
+        case LaneType::audio:   return juce::Colour(0xffe6c229); // Yellow (always)
+        case LaneType::midi:    return juce::Colour(0xff64b5f6); // Blue (always)
+        case LaneType::vst:     return juce::Colour(0xffba68c8); // Purple (always)
     }
     return accent;
 }
@@ -1658,14 +1658,17 @@ void SequencesView::mouseDoubleClick(const juce::MouseEvent& e)
             if (getCellBounds(i, s).contains(e.getPosition()))
             {
                 selectSlot(i, s);
-                if (lane->type == LaneType::audio)
+                // Double-click play button switches the cell immediately (bypasses quantize)
+                if (getCellPlayBounds(i, s).contains(e.getPosition()) && lane->getSequenceSlot(s) != nullptr)
+                    engine.triggerSequenceImmediate(i, s);
+                else if (lane->type == LaneType::audio)
                     openAudioChooser(i, s);
                 else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
                     openFullPianoRoll(i, s);
                 else if (lane->getSequenceSlot(s) == nullptr)
                     createDefaultSlot(i, s);
                 else
-                    engine.triggerSequence(i, s);
+                    engine.triggerSequenceImmediate(i, s);
 
                 if (editorPanel != nullptr)
                     editorPanel->refreshFromSelection();

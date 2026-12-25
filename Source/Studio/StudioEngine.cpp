@@ -884,8 +884,33 @@ void StudioEngine::triggerSequence(int laneIndex, int slotIndex)
         return;
     if (lane->getSequenceSlot(slotIndex) == nullptr)
         return;
-    const int target = (lane->activeSeqSlot.load() == slotIndex) ? -1 : slotIndex;
-    queueLaneSequenceSwitch(*lane, target, playing.load(), position.load(), seqQuantizeBeats.load());
+    const int activeSlot = lane->activeSeqSlot.load();
+    const int target = (activeSlot == slotIndex) ? -1 : slotIndex;
+
+    double qBeats = seqQuantizeBeats.load();
+    // Single-click quantised switch: if global quantize is OFF, wait until the active cell finishes.
+    if (qBeats <= 0.0 && playing.load() && activeSlot >= 0)
+    {
+        if (const auto cur = lane->getSequenceSlot(activeSlot))
+            qBeats = cur->lengthBeats > 0.0 ? cur->lengthBeats : 4.0;
+        else
+            qBeats = 4.0;
+    }
+    queueLaneSequenceSwitch(*lane, target, playing.load(), position.load(), qBeats);
+}
+
+void StudioEngine::triggerSequenceImmediate(int laneIndex, int slotIndex)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || slotIndex < 0 || slotIndex >= numScenes.load())
+        return;
+    if (lane->getSequenceSlot(slotIndex) == nullptr)
+        return;
+    const int activeSlot = lane->activeSeqSlot.load();
+    const int target = (activeSlot == slotIndex) ? -1 : slotIndex;
+    if (target != activeSlot)
+        flushLaneActiveNotes(*lane);
+    queueLaneSequenceSwitch(*lane, target, playing.load(), position.load(), 0.0);
 }
 
 static void trackLaneActiveNote(Lane& lane, int note, bool isOn) noexcept
