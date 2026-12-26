@@ -352,6 +352,6 @@ FKSstudio/
 
 ## License
 
-The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under the **GNU General Public License v3 (GPLv3)**. Trademarks, logos, and branding—as well as separate standalone tools such as **PlasticGen Brain Creator**—are governed by separate terms. See [LICENSE](https://www.google.com/search?q=LICENSE) for full details and third-party notices.
+The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under the **GNU General Public License v3 (GPLv3)**. Trademarks, logos, and branding—as well as separate standalone tools such as **PlasticGen Brain Creator**—are governed by separate terms. See [LICENSE](LICENSE) for full details and third-party notices.
 
 **Ownership of Music:** All music, audio, MIDI patterns, and other creative works created with FKSstudio belong solely to the **Musician/Creator** who made them. FKSstudio claims no ownership, copyright, or royalties over your original output (subject to the terms of any third-party samples, instruments, or plugins you choose to use).
