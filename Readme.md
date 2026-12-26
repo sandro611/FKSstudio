@@ -145,7 +145,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 ### Navigation, transport & recording
 
 - **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (2-second pause, `juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`PG`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
-- **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU meter** (shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
+- **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU** and **RAM usage meters** (CPU shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 - **Arm-first recording (`REC` then `PLAY`)**:
   - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
   - **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio cell at the start beat.
@@ -174,7 +174,7 @@ On the **Arranger** timeline, left-drag on empty space to draw a **marquee selec
 Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizontal sequence launcher grid connected directly to every lane's existing instrument, Core Effects / VST3 rack, mono mode, gain, pan, mute, solo, and peak meters:
 
 - **Dynamic scenes (8–99)**: Starts with 8 scenes and lets you add or remove scenes up to **99 scenes** using **`+ SCENE`** / **`- SCENE`** or right-clicking any scene header. Lane headers stay pinned on the left while scene columns scroll smoothly horizontally via scrollbar or mouse wheel.
-- **Per-lane sequence cells**: Launch individual sequences (`>`) or whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
+- **Per-lane sequence cells**: Fixed lane accent colours regardless of theme (Tracker **Green**, Audio **Yellow**, MIDI **Blue**, VST **Purple**). **Single-click** `>` launches quantized (waiting for the active cell's length when global `QUANT` is `OFF`); **double-click** triggers immediately. Launch whole scene columns (`SCENE N`), stop a single lane (`[]`), or **`STOP ALL`** to return lanes to the arranger timeline. Cells display mini MIDI note previews, audio waveforms, tracker `PAT XX` badges, and live looping progress bars.
 - **Quantized start / stop (`QUANT`)**: Choose `OFF`, `1 Beat`, `1/2 Bar`, `1 Bar`, `2 Bars`, or `4 Bars` (default `1 Bar`). While playing, launches and stops queue cleanly to the next beat/bar boundary with blinking amber **`Q>`** / **`Q[]`** indicators.
 - **Quick record (`R`) & embedded Piano Roll**: Every Audio, MIDI, and VST cell has a red **`R`** button (plus **`REC SLOT`** in the inline editor) to record directly into that slot (24-bit WAV for audio, loop-wrapped MIDI notes). Selecting a MIDI/VST slot opens the full **Piano Roll** with velocity, expression, and random generator.
 - **Undo / Redo & keyboard shortcuts**: Dedicated **`UNDO`** / **`REDO`** buttons on the `SEQ` toolbar (plus `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`), and **`Delete` / `Backspace`** clears the selected sequence slot.
@@ -206,7 +206,7 @@ Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizonta
 
 ### Audio lane editing
 
-Audio lanes display waveforms and status badges on cells, with a **LOAD** button, OS file drag-and-drop, and right-click cell actions: **Sync to Tempo**, **Split**, **Copy**, **Reverse**, **Gain** (`0.25x`–`2.0x`), **Stretch** (`0.50x`–`2.00x`), **Join / Consolidate Lane**, and **Delete**.
+Audio lanes display waveforms and status badges on cells, with a **LOAD** button, OS file drag-and-drop, and right-click cell actions: **Sync to Tempo**, **Split**, **Copy**, **Reverse**, **Gain** (`0.25x`–`2.0x`), **Stretch** (`0.50x`–`2.00x`), **Join / Consolidate Lane**, **Bounce to new Lane**, and **Delete**. Right-clicking cells on **Tracker**, **MIDI**, **VST**, or **Audio** lanes and choosing **Bounce to new Lane** captures the isolated lane to a 24-bit WAV under `<appData>/FKStrackerStudio/Bounces/` and places it on a new `<LaneName> BOUNCE` audio lane.
 
 ### Automation Lanes & Record-Only mode
 
@@ -256,8 +256,9 @@ Open the **`PG`** page in the top bar for a native, in-process whole-song analyz
 - **Smarter `Auto` role detection**: Infers each lane's role from lane-name hints (such as `kick`, `drum`, `snare`, `hat`, `perc`, `clap`, `bass`, `sub`, `808`, `vox`, `vocal`, `fx`, `riser`, `lead`, `arp`, `chord`, `pad`, `key`, `piano`) and transient crest factor (`> 14.5 dB` routes to `KickDrums`) before falling back to MIDI and spectral heuristics.
 - **Genre, Target & One-Click Suggestions**: Choose from **12 genres** (`Rock`, `Pop`, `Electronic`, `Techno`, `House`, `Trance`, `R&B`, `Dubstep`, `Drum & Bass`, `Electro`, `Hip-Hop`, `Hardcore`) and **4 loudness/ceiling targets** (`Streaming -14 LUFS`, `Club / DJ -7 LUFS`, `Broadcast -23 LUFS`, `Rough Demo -12 LUFS`). Surfaces Arrangement, Mixing, and Mastering suggestions (clipping, headroom, 250 Hz masking, low-end phase/correlation, low-register MIDI clashes, overcrowding, flat energy contrast, low sub, dark top-end, and over-compression). Actionable cards include clickable **`APPLY`** buttons to apply lane gain, width/mono, dynamic mud cut, air shelf, `+12 st` MIDI transpose (with undo snapshot), or master loudness gain directly.
 - **Auto-Correct DSP**: Toggle **`AUTO-CORRECT`** globally (plus per-lane **`AUTO`** opt-in/out and manual **Role** overrides) to apply smoothed gain trim, stereo width scaling, a **dynamic 250 Hz peaking mud cut** (scaled proportionally to instantaneous low-mid energy above `-28 dBFS`), a 4 kHz air high shelf, K-weighted LUFS-driven master loudness targeting, and a Master Bus true-peak limiter (`80 ms` release).
-- **Whole-Song Composer & Interactive Blueprint**: Pick a **Genre**, **Mood** (`Neutral`, `Dark`, `Uplifting`, `Aggressive`, `Minimal`, `Chill`), **Length** (`Auto (Template)`, `1:30`, `2:30`, `3:30`, `5:00`, `6:30`, `8:00`), and **Template** (`Quick Sketch 32 Bars`, `Standard Song 64 Bars`, `Club Extended 96 Bars`), edit the **section blueprint strip** directly (**left-click** cycles section type, **right-click** adds 4 bars, **`Shift`-click** removes 4 bars; changing `Template` or `Length` refreshes the plan), then click **`COMPOSE TO ARRANGER`**. PlasticGen:
-  - Collects up to **8 source cell variations per lane** (Arranger cells first, then populated `SEQ` slots) and selects distinct variations across `Drop/Chorus`, `Breakdown`, and `Intro`/`Outro`.
+- **Whole-Song Composer & Interactive Blueprint**: Use the **Arranger / Writer** switch beside `COMPOSER` to choose between arranging existing material (**Arranger**) or creating new cells (**Writer**). Pick a **Genre**, **Mood** (`Neutral`, `Dark`, `Uplifting`, `Aggressive`, `Minimal`, `Chill`), **Length** (`Auto (Template)`, `1:30`, `2:30`, `3:30`, `5:00`, `6:30`, `8:00`), and **Template** (`Quick Sketch 32 Bars`, `Standard Song 64 Bars`, `Club Extended 96 Bars`), edit the **section blueprint strip** directly (**left-click** cycles section type, **right-click** adds 4 bars, **`Shift`-click** removes 4 bars; changing `Template` or `Length` refreshes the plan), then click **`COMPOSE TO ARRANGER`** / **`WRITE TO ARRANGER`**. PlasticGen:
+  - **Arranger mode**: Collects up to **8 source cell variations per lane** (Arranger cells first, then populated `SEQ` slots) and selects distinct variations across `Drop/Chorus`, `Breakdown`, and `Intro`/`Outro`.
+  - **Writer mode**: Uses FKSstudio's built-in **Beat RandomGen** (drums), **Acid RandomGen** (bass), and **Classic RandomGen** (chords, leads, and other non-audio roles) to generate **2 in-key variations per lane**—auto-creating `Drums`, `Bass`, `Chords`, and `Lead` MIDI lanes if the project has no lanes yet. Clicking again rolls fresh variations.
   - Scales section lengths proportionally to the requested duration at the current project BPM and applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt).
   - Writes real transition automation: `laneGain` automation lanes for Intro fade-ins, Build swells, and Outro fade-outs, Build MIDI note velocity ramps (`0.60x` -> `1.00x`), and scaled audio cell gains across transitions.
 - **Genre Brains (`.pgbrain` JSON models)**: Use **`LOAD BRAIN`**, **`SAVE BRAIN`**, and **`CLEAR BRAIN`** in the bottom Composer bar to swap in custom genre models overriding spectral/dynamic targets (`target`), section arrangement (`arrangement`), and per-role section rules (`roleRules`: `active`, `buildHpf`, `octaveLift`, `preDropMute`, `gainScale`, `sourceSlot`). Starter brains live in `PlasticGenBrains/` (`techno_warehouse.pgbrain`, `hiphop_boom_bap.pgbrain`).
@@ -302,6 +303,7 @@ FKSstudio/
 │   ├── Editor.h / Editor.cpp
 │   ├── TrackFx.h
 │   ├── FxPanel.h / FxPanel.cpp
+│   ├── Assets/ (fks_icon.png, fks_icon.ico, logo.png)
 │   └── Studio/
 │       ├── StudioEngine.h / StudioEngine.cpp
 │       ├── StudioMain.cpp
@@ -320,6 +322,8 @@ FKSstudio/
 │       ├── Analyzer.h
 │       ├── BeatToMidiProcessor.h / BeatToMidiProcessor.cpp
 │       ├── BeatToMidiEditor.h / BeatToMidiEditor.cpp
+│       ├── MachineDrumProcessor.h / MachineDrumProcessor.cpp
+│       ├── MachineDrumEditor.h / MachineDrumEditor.cpp
 │       ├── AudioClipPanel.h / AudioClipPanel.cpp
 │       ├── AutomationPanel.h / AutomationPanel.cpp
 │       ├── Loudness.h
@@ -344,6 +348,6 @@ FKSstudio/
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under the **GNU General Public License v3 (GPLv3)**. Trademarks, logos, and branding—as well as separate standalone tools such as **PlasticGen Brain Creator**—are governed by separate terms. See [LICENSE](LICENSE) for full details and third-party notices.
 
 **Ownership of Music:** All music, audio, MIDI patterns, and other creative works created with FKSstudio belong solely to the **Musician/Creator** who made them. FKSstudio claims no ownership, copyright, or royalties over your original output (subject to the terms of any third-party samples, instruments, or plugins you choose to use).
