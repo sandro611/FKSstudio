@@ -84,7 +84,7 @@ public:
     void prepare(double sampleRate)
     {
         sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
-        for (int c = 0; c < 2; ++c)
+        for (size_t c = 0; c < 2; ++c)
         {
             lpBass[c].setLowPass(sr, 165.0);
             hpBass[c].setHighPass(sr, 165.0);
@@ -102,7 +102,7 @@ public:
 
     void reset()
     {
-        for (int c = 0; c < 2; ++c)
+        for (size_t c = 0; c < 2; ++c)
         {
             lpBass[c].reset();
             hpBass[c].reset();

@@ -1,6 +1,7 @@
 #include "StemAnalyzerProcessor.h"
 #include "StemAnalyzerEditor.h"
 #include "CoreEffects.h"
+#include <algorithm>
 
 namespace stems
 {
@@ -154,9 +155,9 @@ bool StemAnalyzerAudioProcessor::analyzeAudioFile(const juce::File& file, StemAn
     offlineDsp.prepare(reader->sampleRate);
     const float f = focus.load(std::memory_order_relaxed);
 
-    const int blockSize = 4096;
+    const int chunkSize = 4096;
     const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
-    juce::AudioBuffer<float> block(2, blockSize);
+    juce::AudioBuffer<float> block(2, chunkSize);
     std::array<float, kNumStems> peaks {};
     std::array<double, kNumStems> sumSq {};
     std::array<float, kNumStems> sL {}, sR {};
@@ -164,7 +165,7 @@ bool StemAnalyzerAudioProcessor::analyzeAudioFile(const juce::File& file, StemAn
     juce::int64 pos = 0;
     while (pos < reader->lengthInSamples)
     {
-        const int n = static_cast<int>(juce::jmin<juce::int64>(blockSize, reader->lengthInSamples - pos));
+        const int n = static_cast<int>(std::min<juce::int64>(chunkSize, reader->lengthInSamples - pos));
         block.clear();
         reader->read(&block, 0, n, pos, true, numCh > 1);
         const float* inL = block.getReadPointer(0);
@@ -254,19 +255,19 @@ bool StemAnalyzerAudioProcessor::exportSeparatedStems(const juce::File& sourceFi
     StemSeparatorDSP offlineDsp;
     offlineDsp.prepare(reader->sampleRate);
     const float f = focus.load(std::memory_order_relaxed);
-    const int blockSize = 4096;
+    const int chunkSize = 4096;
     const int numCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
 
-    juce::AudioBuffer<float> inBlock(2, blockSize);
+    juce::AudioBuffer<float> inBlock(2, chunkSize);
     std::array<juce::AudioBuffer<float>, kNumStems> stemBlocks;
     for (int s = 0; s < kNumStems; ++s)
-        stemBlocks[static_cast<size_t>(s)].setSize(2, blockSize);
+        stemBlocks[static_cast<size_t>(s)].setSize(2, chunkSize);
 
     std::array<float, kNumStems> sL {}, sR {};
     juce::int64 pos = 0;
     while (pos < reader->lengthInSamples)
     {
-        const int n = static_cast<int>(juce::jmin<juce::int64>(blockSize, reader->lengthInSamples - pos));
+        const int n = static_cast<int>(std::min<juce::int64>(chunkSize, reader->lengthInSamples - pos));
         inBlock.clear();
         reader->read(&inBlock, 0, n, pos, true, numCh > 1);
         const float* inL = inBlock.getReadPointer(0);
