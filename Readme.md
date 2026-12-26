@@ -201,7 +201,7 @@ Open the **`SEQ`** page (between **`ARRANGER`** and **`MIXER`**) for a horizonta
 - **Random Notes Generator (3 selectable modes)**:
   - **Classic** – Scale-constrained random notes with selectable root, scale, octave range, and density (`DENS`).
   - **Acid RandomGen** – 16th-note 303 bassline generator with 9 scales (including **Min. Pent.**, **Phryg. Dom.**, and **Blues**), first-step root anchor, octave jumps, accents, and a **SLIDE** slider for legato note overlaps.
-  - **Beat RandomGen** – 6-lane General MIDI drum pattern generator (`Kick`, `Snare`, `Clap`, `Closed Hat`, `Open Hat`, `Perc`) with **House**, **Techno**, and **Breakbeat** templates, variation (`VAR`), last-4-step snare/perc **FILL** control, beat-weighted velocity humanization, and closed-hat choking of ringing open hats.
+  - **Beat RandomGen** – 6-lane General MIDI drum pattern generator (`Kick`, `Snare`, `Clap`, `Closed Hat`, `Open Hat`, `Perc`) with **House**, **Techno**, **Breakbeat**, **Hip Hop**, **Hardcore**, and **Rock** templates, variation (`VAR`), last-4-step snare/perc **FILL** control, beat-weighted velocity humanization, and closed-hat choking of ringing open hats.
 - MIDI and VST cells render miniature note previews on the Arranger timeline and persist inside project XML.
 
 ### Audio lane editing
@@ -236,7 +236,7 @@ Audio lanes display waveforms and status badges on cells, with a **LOAD** button
 - **CORE INSTRUMENTS** (shown at the top of the **`+ FX`** menu on non-Master lanes with a `* ` prefix and accent tint):
   - **SliceScrambler** (`Sampler`) – Built-in slice sampler and scrambler synced live to the active FKSstudio theme.
   - **Beat to MIDI** (`MIDI & Drums`) – Built-in onset and drum audio-to-MIDI analyzer synced live to the active FKSstudio theme.
-  - **FKS Machine** (`MIDI & Drums`) – 6-voice Elektron Machinedrum-inspired drum synthesizer (`TRX-BD` Kick `C1`, `TRX-SD` Snare `D1`, `TRX-CP` Clap `D#1`, `EFM-HH` Closed Hat `F#1`, `EFM-OH` Open Hat `A#1`, `EFM-PC` FM Perc `C#1`) with closed-hat choking, 5 built-in kits, kit randomizer, global 12-bit crush/drive/tone bus, and live FKS theme syncing.
+  - **MechDRUM** (`MIDI & Drums`) – 6-voice Elektron Machinedrum-inspired drum synthesizer (`TRX-BD` Kick `C1`, `TRX-SD` Snare `D1`, `TRX-CP` Clap `D#1`, `EFM-HH` Closed Hat `F#1`, `EFM-OH` Open Hat `A#1`, `EFM-PC` FM Perc `C#1`) with closed-hat choking, 5 built-in kits, kit randomizer, global 12-bit crush/drive/tone bus, and live FKS theme syncing.
 
 ### Bake (offline export & loudness)
 
