@@ -1,5 +1,6 @@
 #include "PlasticGenEngine.h"
 #include "StudioEngine.h"
+#include "PianoRollView.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +83,113 @@ ComposeSectionType parseSectionKey(const juce::String& s)
     if (k.contains("break"))     return ComposeSectionType::Breakdown;
     if (k.contains("outro"))     return ComposeSectionType::Outro;
     return ComposeSectionType::Verse;
+}
+
+int beatStyleForGenre(Genre genre)
+{
+    switch (genre)
+    {
+        case Genre::Techno:
+        case Genre::Electro:     return 1; // Techno
+        case Genre::DrumAndBass:
+        case Genre::Dubstep:     return 2; // Breakbeat
+        case Genre::HipHop:
+        case Genre::RnB:         return 3; // Hip Hop
+        case Genre::Hardcore:    return 4; // Hardcore
+        case Genre::Rock:
+        case Genre::Pop:         return 5; // Rock
+        case Genre::House:
+        case Genre::Trance:
+        case Genre::Electronic:
+        default:                 return 0; // House
+    }
+}
+
+Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType, int bpb, int variationIdx, uint64_t seedNonce)
+{
+    const int safeBpb = juce::jmax(1, bpb);
+    const int totalBeats = safeBpb * 4;
+
+    Clip c;
+    c.id = 0;
+    c.startBeat = 0;
+    c.lengthBeats = totalBeats;
+    c.pattern = 0;
+    c.nextNoteId = 1;
+
+    if (laneType == LaneType::tracker || laneType == LaneType::audio)
+        return c;
+
+    // Shared key & scale derived from Mood/Genre so Bass, Chords, and Lead stay in key.
+    int rootPc = 0;      // C
+    int scaleIdx = 2;    // Minor
+    if (mood == Mood::Dark)            { rootPc = 9; scaleIdx = 6; } // A Phrygian
+    else if (mood == Mood::Uplifting)  { rootPc = 0; scaleIdx = 1; } // C Major
+    else if (mood == Mood::Aggressive) { rootPc = 4; scaleIdx = 4; } // E Harmonic Minor
+    else if (mood == Mood::Minimal)    { rootPc = 0; scaleIdx = 2; } // C Minor
+    else if (mood == Mood::Chill)      { rootPc = 5; scaleIdx = 5; } // F Dorian
+    else if (genre == Genre::Pop || genre == Genre::Rock)
+                                       { rootPc = 0; scaleIdx = 1; } // C Major
+
+    const double varBoost = (variationIdx == 1) ? 0.16 : 0.0;
+    const uint64_t seed = 0x504C415354494347ULL
+                        ^ (static_cast<uint64_t>(static_cast<int>(genre)) * 0x9E3779B97F4A7C15ULL)
+                        ^ (static_cast<uint64_t>(static_cast<int>(mood)) * 0xBF58476D1CE4E5B9ULL)
+                        ^ (static_cast<uint64_t>(static_cast<int>(role)) * 0x94D049BB133111EBULL)
+                        ^ (static_cast<uint64_t>(variationIdx + 1) * 0xD1B54A32D192ED03ULL)
+                        ^ (seedNonce * 0xA24BAED4963EE407ULL);
+
+    if (role == TrackRole::KickDrums)
+    {
+        // Built-in Beat RandomGen (6-lane GM drum map: 36, 38, 39, 42, 46, 37)
+        const double variation = juce::jlimit(0.15, 0.95, (mood == Mood::Minimal ? 0.35 : 0.55) + varBoost);
+        const double fill = (variationIdx == 1) ? 0.55 : 0.20;
+        generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
+                             rootPc, scaleIdx, 1, 2,
+                             variation, /*modeIndex=*/2, beatStyleForGenre(genre),
+                             fill, 0.25, 24, 95, seed);
+    }
+    else if (role == TrackRole::BassSub)
+    {
+        // Built-in Acid RandomGen (303 bassline with accents & slides)
+        const double density = juce::jlimit(0.20, 0.90,
+            (mood == Mood::Minimal ? 0.38 : mood == Mood::Aggressive ? 0.68 : 0.52) + varBoost);
+        const double slide = (genre == Genre::Techno || genre == Genre::Trance || genre == Genre::House) ? 0.35 : 0.18;
+        generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
+                             rootPc, scaleIdx, 2, 3,
+                             density, /*modeIndex=*/1, 0,
+                             slide, 0.25, 24, 95, seed);
+    }
+    else if (role == TrackRole::ChordsKeys)
+    {
+        // Built-in Classic RandomGen (spacious in-key harmonic hits)
+        const double density = juce::jlimit(0.25, 0.85, 0.45 + varBoost);
+        generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
+                             rootPc, scaleIdx, 3, 4,
+                             density, /*modeIndex=*/0, 0,
+                             0.0, 2.0, 24, 95, seed);
+    }
+    else if (role == TrackRole::LeadSynth)
+    {
+        // Built-in Classic RandomGen (in-key melodic line)
+        const double density = juce::jlimit(0.20, 0.85,
+            (mood == Mood::Minimal ? 0.32 : 0.48) + varBoost);
+        const bool isFast = (genre == Genre::Techno || genre == Genre::DrumAndBass
+                             || genre == Genre::Trance || genre == Genre::Hardcore);
+        generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
+                             rootPc, scaleIdx, 4, 5,
+                             density, /*modeIndex=*/0, 0,
+                             0.0, isFast ? 0.25 : 0.5, 24, 95, seed);
+    }
+    else
+    {
+        // Vocals / FXAmbience / Auto: sparse in-key guide notes via Classic RandomGen
+        generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
+                             rootPc, scaleIdx, 4, 5,
+                             0.30, /*modeIndex=*/0, 0,
+                             0.0, 2.0, 24, 95, seed);
+    }
+    return c;
 }
 } // namespace
 
@@ -1641,6 +1749,19 @@ GenreBrain PlasticGenEngine::getLoadedBrain() const
 
 bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, ComposeTemplate tmpl)
 {
+    const bool isWriter = (getComposeMode() == ComposeMode::Writer);
+    const uint64_t seedNonce = isWriter ? (writerSeedCounter.fetch_add(1) + 1) : 0;
+
+    if (isWriter && engine.getNumLanes() <= 0)
+    {
+        static const char* starterNames[] = { "Drums", "Bass", "Chords", "Lead" };
+        for (const char* nm : starterNames)
+        {
+            if (auto* created = engine.addLane(LaneType::midi); created != nullptr)
+                created->name = nm;
+        }
+    }
+
     const int numLanes = juce::jmin(engine.getNumLanes(), kMaxLanes);
     if (numLanes <= 0)
         return false;
@@ -1673,36 +1794,52 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
         auto* lane = engine.getLane(i);
         if (lane == nullptr) continue;
 
-        // Gather ALL available source variations (Arranger clips first, then populated SEQ slots)
+        const TrackRole role = inferRole(laneSlots[static_cast<size_t>(i)], lane->name);
         std::vector<Clip> sources;
-        if (auto existing = lane->getClips(); existing != nullptr && !existing->empty())
+
+        if (isWriter)
         {
-            for (const auto& c : *existing)
-                sources.push_back(c);
-        }
-        for (int slotIdx = 0; slotIdx < maxSequenceSlots && sources.size() < 8; ++slotIdx)
-        {
-            if (auto slot = lane->getSequenceSlot(slotIdx); slot != nullptr && slot->hasContent)
+            // Writer mode: generate fresh cells using FKSstudio's built-in pattern generators.
+            if (lane->type == LaneType::audio)
+                continue;
+            const int numVars = (lane->type == LaneType::tracker) ? 1 : 2;
+            for (int v = 0; v < numVars; ++v)
             {
-                Clip c;
-                c.lengthBeats = juce::jmax(bpb, static_cast<int>(std::round(slot->lengthBeats)));
-                c.pattern = slot->pattern;
-                c.midiNotes = slot->midiNotes;
-                c.nextNoteId = slot->nextNoteId;
-                c.audioFile = slot->audioFile;
-                c.audioSampleRate = slot->audioSampleRate;
-                c.gain = slot->gain;
-                c.syncToTempo = slot->syncToTempo;
-                c.reverse = slot->reverse;
-                c.audioData = slot->audioData;
-                sources.push_back(std::move(c));
+                Clip starter = buildStarterCell(role, genre, mood, lane->type, bpb, v, seedNonce);
+                if (lane->type == LaneType::tracker || !starter.midiNotes.empty())
+                    sources.push_back(std::move(starter));
+            }
+        }
+        else
+        {
+            // Arranger mode: strictly arrange from existing Arranger cells and populated SEQ slots.
+            if (auto existing = lane->getClips(); existing != nullptr && !existing->empty())
+            {
+                for (const auto& c : *existing)
+                    sources.push_back(c);
+            }
+            for (int slotIdx = 0; slotIdx < maxSequenceSlots && sources.size() < 8; ++slotIdx)
+            {
+                if (auto slot = lane->getSequenceSlot(slotIdx); slot != nullptr && slot->hasContent)
+                {
+                    Clip c;
+                    c.lengthBeats = juce::jmax(bpb, static_cast<int>(std::round(slot->lengthBeats)));
+                    c.pattern = slot->pattern;
+                    c.midiNotes = slot->midiNotes;
+                    c.nextNoteId = slot->nextNoteId;
+                    c.audioFile = slot->audioFile;
+                    c.audioSampleRate = slot->audioSampleRate;
+                    c.gain = slot->gain;
+                    c.syncToTempo = slot->syncToTempo;
+                    c.reverse = slot->reverse;
+                    c.audioData = slot->audioData;
+                    sources.push_back(std::move(c));
+                }
             }
         }
 
         if (sources.empty())
             continue;
-
-        const TrackRole role = inferRole(laneSlots[static_cast<size_t>(i)], lane->name);
         ClipList newClips;
         std::vector<AutomationPoint> transitionPoints;
         int nextId = 1;

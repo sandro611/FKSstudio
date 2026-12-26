@@ -108,6 +108,23 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     composerLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     addAndMakeVisible(composerLabel);
 
+    composeModeBox.addItem("Arranger", 1);
+    composeModeBox.addItem("Writer", 2);
+    composeModeBox.setSelectedId(pg.getComposeMode() == plasticgen::ComposeMode::Writer ? 2 : 1,
+                                 juce::dontSendNotification);
+    composeModeBox.setTooltip("Arranger uses existing cells; Writer generates new cells");
+    composeModeBox.onChange = [this]
+    {
+        const bool isWriter = (composeModeBox.getSelectedId() == 2);
+        engine.getPlasticGen().setComposeMode(
+            isWriter ? plasticgen::ComposeMode::Writer : plasticgen::ComposeMode::Arranger);
+        composeBtn.setButtonText(isWriter ? "WRITE TO ARRANGER" : "COMPOSE TO ARRANGER");
+        composeBtn.setTooltip(isWriter
+            ? "Generate new cells using built-in pattern generators & arrange"
+            : "Arrange lanes strictly from existing cells");
+    };
+    addAndMakeVisible(composeModeBox);
+
     moodLabel.setText("MOOD", juce::dontSendNotification);
     moodLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     addAndMakeVisible(moodLabel);
@@ -161,22 +178,34 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     templateBox.onChange = [this] { refreshBlueprint(); };
     addAndMakeVisible(templateBox);
 
-    composeBtn.setTooltip("Arrange lanes using blueprint below");
+    const bool initWriter = (pg.getComposeMode() == plasticgen::ComposeMode::Writer);
+    composeBtn.setButtonText(initWriter ? "WRITE TO ARRANGER" : "COMPOSE TO ARRANGER");
+    composeBtn.setTooltip(initWriter
+        ? "Generate new cells using built-in pattern generators & arrange"
+        : "Arrange lanes strictly from existing cells");
     composeBtn.onClick = [this]
     {
         const auto genre = engine.getPlasticGen().getGenre();
         const auto tmpl = static_cast<plasticgen::ComposeTemplate>(
             juce::jlimit(0, 2, templateBox.getSelectedId() - 1));
+        const bool isWriter = (engine.getPlasticGen().getComposeMode() == plasticgen::ComposeMode::Writer);
         const bool ok = engine.getPlasticGen().composeArrangement(engine, genre, tmpl);
         if (ok)
         {
-            composerStatusLabel.setText("Composed with transitions (Ctrl+Z to undo).", juce::dontSendNotification);
+            rebuildLaneRows();
+            composerStatusLabel.setText(isWriter
+                ? "Wrote new cells & composed arrangement (Ctrl+Z to undo)."
+                : "Arranged from existing cells (Ctrl+Z to undo).",
+                juce::dontSendNotification);
             if (onArrangementComposed)
                 onArrangementComposed();
         }
         else
         {
-            composerStatusLabel.setText("Add at least one cell on any lane or SEQ slot first.", juce::dontSendNotification);
+            composerStatusLabel.setText(isWriter
+                ? "No writable lanes found (add a MIDI/VST/Tracker lane)."
+                : "Add at least one cell on any lane or SEQ slot, or switch to Writer.",
+                juce::dontSendNotification);
         }
     };
     addAndMakeVisible(composeBtn);
@@ -371,7 +400,7 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
     for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel, &brainLabel, &brainStatusLabel })
         lbl->setColour(juce::Label::textColourId, dimColour);
 
-    for (auto* box : { &genreBox, &purposeBox, &moodBox, &durationBox, &templateBox })
+    for (auto* box : { &genreBox, &purposeBox, &composeModeBox, &moodBox, &durationBox, &templateBox })
     {
         box->setColour(juce::ComboBox::backgroundColourId, raisedColour);
         box->setColour(juce::ComboBox::textColourId, textColour);
@@ -772,7 +801,9 @@ void PlasticGenView::resized()
 
     auto cbAll = composerBarRect.reduced(12, 8);
     auto cb = cbAll.removeFromTop(30);
-    composerLabel.setBounds(cb.removeFromLeft(84));
+    composerLabel.setBounds(cb.removeFromLeft(78));
+    composeModeBox.setBounds(cb.removeFromLeft(92));
+    cb.removeFromLeft(8);
     moodLabel.setBounds(cb.removeFromLeft(42));
     moodBox.setBounds(cb.removeFromLeft(110));
     cb.removeFromLeft(8);

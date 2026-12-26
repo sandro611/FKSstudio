@@ -9,6 +9,16 @@
 
 namespace studio
 {
+
+// Shared built-in pattern generator (Classic / Acid RandomGen / Beat RandomGen).
+// modeIndex: 0 = Classic, 1 = Acid RandomGen, 2 = Beat RandomGen
+// beatStyle: 0 = House, 1 = Techno, 2 = Breakbeat, 3 = Hip Hop, 4 = Hardcore, 5 = Rock
+void generatePatternNotes(std::vector<MidiNote>& notesOut, int& nextNoteId, double clipLengthBeats,
+                          int rootPitchClass, int scaleIndex, int octMin, int octMax,
+                          double density01, int modeIndex = 0, int beatStyle = 0,
+                          double aux01 = 0.25, double snapBeats = 0.25,
+                          int lowestNote = 24, int highestNote = 95,
+                          uint64_t seedOverride = 0);
 class PianoRollView final : public juce::Component,
                             private juce::Timer
 {

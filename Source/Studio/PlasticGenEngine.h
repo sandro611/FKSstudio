@@ -47,6 +47,12 @@ enum class ComposeTemplate : int
     ClubExtended      // 96 bars
 };
 
+enum class ComposeMode : int
+{
+    Arranger = 0,  // Arrange composition strictly from existing cells / SEQ slots
+    Writer         // Generate new cells using built-in pattern generators, then arrange
+};
+
 enum class ComposeSectionType : int
 {
     Intro = 0,
@@ -226,6 +232,9 @@ public:
     void setPurpose(UsePurpose p) { selectedPurpose.store(static_cast<int>(p)); }
     UsePurpose getPurpose() const { return static_cast<UsePurpose>(selectedPurpose.load()); }
 
+    void setComposeMode(ComposeMode m) { composeMode.store(static_cast<int>(m)); }
+    ComposeMode getComposeMode() const { return static_cast<ComposeMode>(composeMode.load()); }
+
     void setGlobalAutoCorrect(bool enabled) { globalAutoCorrect.store(enabled); }
     bool isGlobalAutoCorrectEnabled() const { return globalAutoCorrect.load(); }
 
@@ -342,6 +351,8 @@ private:
     std::atomic<int> selectedMood { static_cast<int>(Mood::Neutral) };
     std::atomic<int> targetDurationSec { 0 };
     std::atomic<int> selectedPurpose { static_cast<int>(UsePurpose::Streaming) };
+    std::atomic<int> composeMode { static_cast<int>(ComposeMode::Arranger) };
+    std::atomic<uint64_t> writerSeedCounter { 0 };
     std::atomic<bool> globalAutoCorrect { false };
     std::atomic<bool> liveAnalysis { true };
 

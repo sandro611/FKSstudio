@@ -80,6 +80,7 @@ private:
 
     // Bottom bar: Whole-Song Composer
     juce::Label composerLabel;
+    juce::ComboBox composeModeBox;
     juce::Label moodLabel;
     juce::ComboBox moodBox;
     juce::Label durationLabel;

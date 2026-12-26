@@ -536,8 +536,12 @@ void PianoRollView::Grid::quantizeNotes()
     repaint();
 }
 
-void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01,
-                                              int modeIndex, int beatStyle, double aux01)
+void generatePatternNotes(std::vector<MidiNote>& notesOut, int& nextNoteId, double clipLengthBeats,
+                          int rootPitchClass, int scaleIndex, int octMin, int octMax,
+                          double density01, int modeIndex, int beatStyle,
+                          double aux01, double snapBeats,
+                          int lowestNote, int highestNote,
+                          uint64_t seedOverride)
 {
     auto mixHash = [] (uint64_t x) -> uint64_t
     {
@@ -548,7 +552,10 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
     };
 
     std::random_device rd;
-    const uint64_t seed = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+    const uint64_t seed = (seedOverride != 0)
+        ? seedOverride
+        : ((static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd()));
+    const double clipLen = juce::jmax(0.25, clipLengthBeats);
 
     // -------------------------------------------------------------------------
     // Mode 2: Beat RandomGen (6-lane GM drum pattern generator)
@@ -622,69 +629,58 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
         const float humRange = 14.0f * 0.4f;
         const double step = 0.25; // 16th note
 
-        owner.engine.pushUndoSnapshot();
-        int lastId = -1;
-        owner.modifyTargetClip([&](Clip& c)
+        notesOut.clear();
+        const int totalSteps = juce::jmax(1, static_cast<int>(std::round(clipLen / step)));
+        for (int k = 0; k < totalSteps; ++k)
         {
-            c.midiNotes.clear();
-            const double clipLen = static_cast<double>(c.lengthBeats);
-            const int totalSteps = juce::jmax(1, static_cast<int>(std::round(clipLen / step)));
+            const double pos = k * step;
+            if (pos >= clipLen - 1.0e-6)
+                break;
+            const int stepInBar = k % 16;
+            const bool inFill = (k >= totalSteps - 4);
 
-            for (int k = 0; k < totalSteps; ++k)
+            for (int l = 0; l < numLanes; ++l)
             {
-                const double pos = k * step;
-                if (pos >= clipLen - 1.0e-6)
-                    break;
-                const int stepInBar = k % 16;
-                const bool inFill = (k >= totalSteps - 4);
+                const float t = templates[style][l][stepInBar];
+                float prob = (t >= 0.99f) ? 1.0f : juce::jmin(1.0f, t * variation * 2.0f);
+                if (fill > 0.0f && inFill && (l == 1 || l == 5))
+                    prob = juce::jmax(prob, fill * 0.9f);
 
-                for (int l = 0; l < numLanes; ++l)
+                juce::Random r(static_cast<juce::int64>(mixHash(mixHash(mixHash(seed) + static_cast<uint64_t>(k)) + static_cast<uint64_t>(l))));
+                const float hitRoll = r.nextFloat();
+                const float humRoll = r.nextFloat() * 2.0f - 1.0f;
+                if (hitRoll >= prob)
+                    continue;
+
+                int vel = laneBaseVel[l];
+                if (stepInBar % 4 == 0)      vel += 8;
+                else if (stepInBar % 2 == 1) vel -= 8;
+                vel = juce::jlimit(1, 127, vel + static_cast<int>(humRoll * humRange));
+
+                // Closed hat (lane 3) chokes any ringing open hat (lane 4)
+                if (l == 3)
                 {
-                    const float t = templates[style][l][stepInBar];
-                    float prob = (t >= 0.99f) ? 1.0f : juce::jmin(1.0f, t * variation * 2.0f);
-                    if (fill > 0.0f && inFill && (l == 1 || l == 5))
-                        prob = juce::jmax(prob, fill * 0.9f);
-
-                    juce::Random r(static_cast<juce::int64>(mixHash(mixHash(mixHash(seed) + static_cast<uint64_t>(k)) + static_cast<uint64_t>(l))));
-                    const float hitRoll = r.nextFloat();
-                    const float humRoll = r.nextFloat() * 2.0f - 1.0f;
-                    if (hitRoll >= prob)
-                        continue;
-
-                    int vel = laneBaseVel[l];
-                    if (stepInBar % 4 == 0)      vel += 8;
-                    else if (stepInBar % 2 == 1) vel -= 8;
-                    vel = juce::jlimit(1, 127, vel + static_cast<int>(humRoll * humRange));
-
-                    // Closed hat (lane 3) chokes any ringing open hat (lane 4)
-                    if (l == 3)
+                    for (auto& existing : notesOut)
                     {
-                        for (auto& existing : c.midiNotes)
+                        if (existing.note == defaultNotes[4]
+                            && existing.startBeat < pos
+                            && existing.startBeat + existing.lengthBeats > pos)
                         {
-                            if (existing.note == defaultNotes[4]
-                                && existing.startBeat < pos
-                                && existing.startBeat + existing.lengthBeats > pos)
-                            {
-                                existing.lengthBeats = juce::jmax(0.05, pos - existing.startBeat);
-                            }
+                            existing.lengthBeats = juce::jmax(0.05, pos - existing.startBeat);
                         }
                     }
-
-                    const double dur = (l == 4) ? (0.95 * step) : (0.45 * step);
-                    MidiNote mn;
-                    mn.id = c.nextNoteId++;
-                    mn.note = defaultNotes[l];
-                    mn.velocity = vel;
-                    mn.startBeat = pos;
-                    mn.lengthBeats = juce::jmin(dur, clipLen - pos);
-                    lastId = mn.id;
-                    c.midiNotes.push_back(mn);
                 }
+
+                const double dur = (l == 4) ? (0.95 * step) : (0.45 * step);
+                MidiNote mn;
+                mn.id = nextNoteId++;
+                mn.note = defaultNotes[l];
+                mn.velocity = vel;
+                mn.startBeat = pos;
+                mn.lengthBeats = juce::jmin(dur, clipLen - pos);
+                notesOut.push_back(mn);
             }
-        });
-        selectedNoteId = lastId;
-        owner.syncExpressionFromSelected();
-        repaint();
+        }
         return;
     }
 
@@ -722,77 +718,67 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
         const bool anchorRoot = true;
         const int baseRoot = juce::jlimit(lowestNote, highestNote, (octMin + 1) * 12 + rootPitchClass);
 
-        owner.engine.pushUndoSnapshot();
-        int lastId = -1;
-        owner.modifyTargetClip([&](Clip& c)
+        notesOut.clear();
+        const int totalSteps = juce::jmax(1, static_cast<int>(std::round(clipLen / step)));
+
+        struct AcidStep { bool active = false; int note = 36; int vel = 85; bool slide = false; };
+        std::vector<AcidStep> seq(static_cast<size_t>(totalSteps));
+
+        for (int k = 0; k < totalSteps; ++k)
         {
-            c.midiNotes.clear();
-            const double clipLen = static_cast<double>(c.lengthBeats);
-            const int totalSteps = juce::jmax(1, static_cast<int>(std::round(clipLen / step)));
+            juce::Random r(static_cast<juce::int64>(mixHash(mixHash(seed) + static_cast<uint64_t>(k))));
+            const bool isAnchor = anchorRoot && (k % 16 == 0);
+            if (!isAnchor && r.nextFloat() >= density)
+                continue;
 
-            struct AcidStep { bool active = false; int note = 36; int vel = 85; bool slide = false; };
-            std::vector<AcidStep> seq(static_cast<size_t>(totalSteps));
+            int semi = 0;
+            if (isAnchor || r.nextFloat() < rootBias)
+                semi = 0;
+            else
+                semi = intervals[static_cast<size_t>(r.nextInt(static_cast<int>(intervals.size())))];
 
-            for (int k = 0; k < totalSteps; ++k)
-            {
-                juce::Random r(static_cast<juce::int64>(mixHash(mixHash(seed) + static_cast<uint64_t>(k))));
-                const bool isAnchor = anchorRoot && (k % 16 == 0);
-                if (!isAnchor && r.nextFloat() >= density)
-                    continue;
+            int octShift = 0;
+            const float octRoll = r.nextFloat();
+            if (octRoll < octUpProb)
+                octShift = 12;
+            else if (octRoll < octUpProb + octDownProb)
+                octShift = -12;
 
-                int semi = 0;
-                if (isAnchor || r.nextFloat() < rootBias)
-                    semi = 0;
-                else
-                    semi = intervals[static_cast<size_t>(r.nextInt(static_cast<int>(intervals.size())))];
+            int note = baseRoot + semi + octShift;
+            while (note < lowestNote) note += 12;
+            while (note > highestNote) note -= 12;
 
-                int octShift = 0;
-                const float octRoll = r.nextFloat();
-                if (octRoll < octUpProb)
-                    octShift = 12;
-                else if (octRoll < octUpProb + octDownProb)
-                    octShift = -12;
+            const bool isAccent = (r.nextFloat() < accentProb);
+            const bool isSlide = (r.nextFloat() < slideProb);
 
-                int note = baseRoot + semi + octShift;
-                while (note < lowestNote) note += 12;
-                while (note > highestNote) note -= 12;
+            auto& st = seq[static_cast<size_t>(k)];
+            st.active = true;
+            st.note = note;
+            st.vel = isAccent ? accVel : baseVel;
+            st.slide = isSlide;
+        }
 
-                const bool isAccent = (r.nextFloat() < accentProb);
-                const bool isSlide = (r.nextFloat() < slideProb);
+        for (int k = 0; k < totalSteps; ++k)
+        {
+            const auto& st = seq[static_cast<size_t>(k)];
+            if (!st.active)
+                continue;
+            const double pos = k * step;
+            if (pos >= clipLen - 1.0e-6)
+                break;
 
-                auto& st = seq[static_cast<size_t>(k)];
-                st.active = true;
-                st.note = note;
-                st.vel = isAccent ? accVel : baseVel;
-                st.slide = isSlide;
-            }
+            const bool nextActive = (k + 1 < totalSteps) && seq[static_cast<size_t>(k + 1)].active;
+            // 303 slide: extend slightly past the next step for legato overlap
+            const double len = (st.slide && nextActive) ? (step * 1.08) : (step * gate);
 
-            for (int k = 0; k < totalSteps; ++k)
-            {
-                const auto& st = seq[static_cast<size_t>(k)];
-                if (!st.active)
-                    continue;
-                const double pos = k * step;
-                if (pos >= clipLen - 1.0e-6)
-                    break;
-
-                const bool nextActive = (k + 1 < totalSteps) && seq[static_cast<size_t>(k + 1)].active;
-                // 303 slide: extend slightly past the next step for legato overlap
-                const double len = (st.slide && nextActive) ? (step * 1.08) : (step * gate);
-
-                MidiNote mn;
-                mn.id = c.nextNoteId++;
-                mn.note = st.note;
-                mn.velocity = st.vel;
-                mn.startBeat = pos;
-                mn.lengthBeats = juce::jmin(len, clipLen - pos);
-                lastId = mn.id;
-                c.midiNotes.push_back(mn);
-            }
-        });
-        selectedNoteId = lastId;
-        owner.syncExpressionFromSelected();
-        repaint();
+            MidiNote mn;
+            mn.id = nextNoteId++;
+            mn.note = st.note;
+            mn.velocity = st.vel;
+            mn.startBeat = pos;
+            mn.lengthBeats = juce::jmin(len, clipLen - pos);
+            notesOut.push_back(mn);
+        }
         return;
     }
 
@@ -812,31 +798,41 @@ void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex
         return;
 
     const double step = snapBeats > 0.0 ? snapBeats : 0.25;
-    std::mt19937 rng(rd());
+    std::mt19937_64 rng(seed);
     std::uniform_real_distribution<double> prob(0.0, 1.0);
     std::uniform_int_distribution<size_t> pickNote(0, pool.size() - 1);
     std::uniform_int_distribution<int> pickVel(70, 120);
     std::uniform_int_distribution<int> pickLenSteps(1, 3);
 
+    notesOut.clear();
+    for (double b = 0.0; b < clipLen - 1.0e-6; b += step)
+    {
+        if (prob(rng) > density01)
+            continue;
+        MidiNote mn;
+        mn.id = nextNoteId++;
+        mn.note = pool[pickNote(rng)];
+        mn.velocity = pickVel(rng);
+        mn.startBeat = b;
+        mn.lengthBeats = juce::jmin(step * pickLenSteps(rng), clipLen - b);
+        notesOut.push_back(mn);
+    }
+}
+
+void PianoRollView::Grid::generateRandomNotes(int rootPitchClass, int scaleIndex, int octMin, int octMax, double density01,
+                                              int modeIndex, int beatStyle, double aux01)
+{
     owner.engine.pushUndoSnapshot();
     int lastId = -1;
     owner.modifyTargetClip([&](Clip& c)
     {
-        c.midiNotes.clear();
-        const double clipLen = static_cast<double>(c.lengthBeats);
-        for (double b = 0.0; b < clipLen - 1.0e-6; b += step)
-        {
-            if (prob(rng) > density01)
-                continue;
-            MidiNote mn;
-            mn.id = c.nextNoteId++;
-            mn.note = pool[pickNote(rng)];
-            mn.velocity = pickVel(rng);
-            mn.startBeat = b;
-            mn.lengthBeats = juce::jmin(step * pickLenSteps(rng), clipLen - b);
-            lastId = mn.id;
-            c.midiNotes.push_back(mn);
-        }
+        generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(c.lengthBeats),
+                             rootPitchClass, scaleIndex, octMin, octMax,
+                             density01, modeIndex, beatStyle, aux01,
+                             snapBeats > 0.0 ? snapBeats : 0.25,
+                             lowestNote, highestNote, 0);
+        if (!c.midiNotes.empty())
+            lastId = c.midiNotes.back().id;
     });
     selectedNoteId = lastId;
     owner.syncExpressionFromSelected();
