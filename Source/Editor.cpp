@@ -3115,8 +3115,8 @@ void FrankensteinAudioProcessorEditor::resized()
     scope.setBounds(scopeX, 288, juce::jmax(120, getWidth() - 230 - scopeX), 48);
     minimiseButton.setBounds(getWidth() - 46, 10, 32, 24);
     pinButton.setBounds(getWidth() - 126, 10, 74, 24);
-    logoImage.setBounds(34, 8, 46, 46);
-    subtitleLabel.setBounds(88, 24, 120, 14);
+    logoImage.setBounds(39, 13, 36, 36);
+    subtitleLabel.setBounds(82, 24, 120, 14);
     runButton.setBounds(left, 74, 70, 30);
     hostSyncButton.setBounds(100, 74, 100, 30);
     const int syncGap = hostSyncButton.isVisible() ? 0 : 106;
