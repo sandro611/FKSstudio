@@ -235,6 +235,12 @@ public:
     void setComposeMode(ComposeMode m) { composeMode.store(static_cast<int>(m)); }
     ComposeMode getComposeMode() const { return static_cast<ComposeMode>(composeMode.load()); }
 
+    void setIntensity(int percent) { intensityPercent.store(juce::jlimit(0, 100, percent)); }
+    int getIntensity() const { return intensityPercent.load(); }
+
+    void setPatternVariation(int percent) { patternVariationPercent.store(juce::jlimit(0, 100, percent)); }
+    int getPatternVariation() const { return patternVariationPercent.load(); }
+
     void setGlobalAutoCorrect(bool enabled) { globalAutoCorrect.store(enabled); }
     bool isGlobalAutoCorrectEnabled() const { return globalAutoCorrect.load(); }
 
@@ -352,6 +358,8 @@ private:
     std::atomic<int> targetDurationSec { 0 };
     std::atomic<int> selectedPurpose { static_cast<int>(UsePurpose::Streaming) };
     std::atomic<int> composeMode { static_cast<int>(ComposeMode::Arranger) };
+    std::atomic<int> intensityPercent { 50 };
+    std::atomic<int> patternVariationPercent { 50 };
     std::atomic<uint64_t> writerSeedCounter { 0 };
     std::atomic<bool> globalAutoCorrect { false };
     std::atomic<bool> liveAnalysis { true };

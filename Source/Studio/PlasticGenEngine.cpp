@@ -105,7 +105,8 @@ int beatStyleForGenre(Genre genre)
     }
 }
 
-Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType, int bpb, int variationIdx, uint64_t seedNonce)
+Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType,
+                      int bpb, int variationIdx, float variation01, uint64_t seedNonce)
 {
     const int safeBpb = juce::jmax(1, bpb);
     const int totalBeats = safeBpb * 4;
@@ -131,30 +132,38 @@ Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType,
     else if (genre == Genre::Pop || genre == Genre::Rock)
                                        { rootPc = 0; scaleIdx = 1; } // C Major
 
-    const double varBoost = (variationIdx == 1) ? 0.16 : 0.0;
+    const float clampedVar = juce::jlimit(0.0f, 1.0f, variation01);
+    const double varStep = static_cast<double>(variationIdx);
+    const double varBoost = varStep * (0.04 + 0.14 * static_cast<double>(clampedVar));
+    // Low variation reuses the base seed so cell patterns remain very similar;
+    // higher variation diverges seeds so each cell variation feels distinct.
+    const uint64_t varSeedPart = (clampedVar >= 0.35f)
+        ? (static_cast<uint64_t>(variationIdx + 1) * 0xD1B54A32D192ED03ULL)
+        : 0ULL;
     const uint64_t seed = 0x504C415354494347ULL
                         ^ (static_cast<uint64_t>(static_cast<int>(genre)) * 0x9E3779B97F4A7C15ULL)
                         ^ (static_cast<uint64_t>(static_cast<int>(mood)) * 0xBF58476D1CE4E5B9ULL)
                         ^ (static_cast<uint64_t>(static_cast<int>(role)) * 0x94D049BB133111EBULL)
-                        ^ (static_cast<uint64_t>(variationIdx + 1) * 0xD1B54A32D192ED03ULL)
+                        ^ varSeedPart
                         ^ (seedNonce * 0xA24BAED4963EE407ULL);
 
     if (role == TrackRole::KickDrums)
     {
         // Built-in Beat RandomGen (6-lane GM drum map: 36, 38, 39, 42, 46, 37)
-        const double variation = juce::jlimit(0.15, 0.95, (mood == Mood::Minimal ? 0.35 : 0.55) + varBoost);
-        const double fill = (variationIdx == 1) ? 0.55 : 0.20;
+        const double beatVar = juce::jlimit(0.15, 0.98, (mood == Mood::Minimal ? 0.30 : 0.45) + 0.25 * clampedVar + varBoost * 0.5);
+        const double fill = juce::jlimit(0.0, 0.95, 0.10 + 0.55 * clampedVar + (variationIdx % 2 == 1 ? 0.20 * clampedVar : 0.0));
         generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
                              rootPc, scaleIdx, 1, 2,
-                             variation, /*modeIndex=*/2, beatStyleForGenre(genre),
+                             beatVar, /*modeIndex=*/2, beatStyleForGenre(genre),
                              fill, 0.25, 24, 95, seed);
     }
     else if (role == TrackRole::BassSub)
     {
         // Built-in Acid RandomGen (303 bassline with accents & slides)
-        const double density = juce::jlimit(0.20, 0.90,
-            (mood == Mood::Minimal ? 0.38 : mood == Mood::Aggressive ? 0.68 : 0.52) + varBoost);
-        const double slide = (genre == Genre::Techno || genre == Genre::Trance || genre == Genre::House) ? 0.35 : 0.18;
+        const double density = juce::jlimit(0.20, 0.92,
+            (mood == Mood::Minimal ? 0.38 : mood == Mood::Aggressive ? 0.64 : 0.50) + varBoost * 0.8);
+        const double baseSlide = (genre == Genre::Techno || genre == Genre::Trance || genre == Genre::House) ? 0.30 : 0.16;
+        const double slide = juce::jlimit(0.0, 0.85, baseSlide + 0.20 * clampedVar * (variationIdx % 2));
         generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
                              rootPc, scaleIdx, 2, 3,
                              density, /*modeIndex=*/1, 0,
@@ -163,21 +172,23 @@ Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType,
     else if (role == TrackRole::ChordsKeys)
     {
         // Built-in Classic RandomGen (spacious in-key harmonic hits)
-        const double density = juce::jlimit(0.25, 0.85, 0.45 + varBoost);
+        const double density = juce::jlimit(0.22, 0.88, 0.40 + varBoost * 0.8);
+        const double snap = (clampedVar > 0.65f && variationIdx >= 2) ? 1.0 : 2.0;
         generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
                              rootPc, scaleIdx, 3, 4,
                              density, /*modeIndex=*/0, 0,
-                             0.0, 2.0, 24, 95, seed);
+                             0.0, snap, 24, 95, seed);
     }
     else if (role == TrackRole::LeadSynth)
     {
         // Built-in Classic RandomGen (in-key melodic line)
-        const double density = juce::jlimit(0.20, 0.85,
-            (mood == Mood::Minimal ? 0.32 : 0.48) + varBoost);
+        const double density = juce::jlimit(0.20, 0.88,
+            (mood == Mood::Minimal ? 0.30 : 0.46) + varBoost * 0.85);
         const bool isFast = (genre == Genre::Techno || genre == Genre::DrumAndBass
                              || genre == Genre::Trance || genre == Genre::Hardcore);
+        const int octMax = (clampedVar > 0.70f && variationIdx >= 1) ? 6 : 5;
         generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
-                             rootPc, scaleIdx, 4, 5,
+                             rootPc, scaleIdx, 4, octMax,
                              density, /*modeIndex=*/0, 0,
                              0.0, isFast ? 0.25 : 0.5, 24, 95, seed);
     }
@@ -186,10 +197,52 @@ Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType,
         // Vocals / FXAmbience / Auto: sparse in-key guide notes via Classic RandomGen
         generatePatternNotes(c.midiNotes, c.nextNoteId, static_cast<double>(totalBeats),
                              rootPc, scaleIdx, 4, 5,
-                             0.30, /*modeIndex=*/0, 0,
+                             juce::jlimit(0.18, 0.60, 0.28 + varBoost * 0.5), /*modeIndex=*/0, 0,
                              0.0, 2.0, 24, 95, seed);
     }
     return c;
+}
+
+bool pickExpressivePluginParam(const PluginRack& rack, int& outSlot, int& outParam, juce::String& outLabel)
+{
+    const int numSlots = rack.getNumSlots();
+    for (int s = 0; s < numSlots; ++s)
+    {
+        if (rack.isBypassed(s))
+            continue;
+        const int numParams = rack.getNumPluginParams(s);
+        if (numParams <= 0)
+            continue;
+
+        int chosen = -1;
+        int fallback = -1;
+        for (int p = 0; p < juce::jmin(numParams, 64); ++p)
+        {
+            const juce::String pname = rack.getPluginParamName(s, p).toLowerCase();
+            if (pname.contains("bypass") || pname.contains("mute") || pname.contains("enable"))
+                continue;
+            if (fallback < 0)
+                fallback = p;
+            if (pname.contains("cutoff") || pname.contains("filter") || pname.contains("freq")
+                || pname.contains("tone") || pname.contains("drive") || pname.contains("decay")
+                || pname.contains("res") || pname.contains("morph") || pname.contains("mix")
+                || pname.contains("depth"))
+            {
+                chosen = p;
+                break;
+            }
+        }
+        if (chosen < 0)
+            chosen = fallback;
+        if (chosen >= 0)
+        {
+            outSlot = s;
+            outParam = chosen;
+            outLabel = rack.getPluginName(s) + " " + rack.getPluginParamName(s, chosen);
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace
 
@@ -1751,6 +1804,16 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
 {
     const bool isWriter = (getComposeMode() == ComposeMode::Writer);
     const uint64_t seedNonce = isWriter ? (writerSeedCounter.fetch_add(1) + 1) : 0;
+    const int intensity = getIntensity();
+    const bool allowAutomation = (intensity > 50);
+    const float autoScale = allowAutomation
+        ? juce::jlimit(0.0f, 1.0f, static_cast<float>(intensity - 50) / 50.0f)
+        : 0.0f;
+    const bool allowInstrumentAuto = (intensity > 75);
+    const float instAutoScale = allowInstrumentAuto
+        ? juce::jlimit(0.0f, 1.0f, static_cast<float>(intensity - 75) / 25.0f)
+        : 0.0f;
+    const float variation01 = juce::jlimit(0.0f, 1.0f, static_cast<float>(getPatternVariation()) / 100.0f);
 
     if (isWriter && engine.getNumLanes() <= 0)
     {
@@ -1802,10 +1865,11 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
             // Writer mode: generate fresh cells using FKSstudio's built-in pattern generators.
             if (lane->type == LaneType::audio)
                 continue;
-            const int numVars = (lane->type == LaneType::tracker) ? 1 : 2;
+            const int numVars = (lane->type == LaneType::tracker) ? 1
+                : (variation01 < 0.20f ? 1 : (variation01 < 0.65f ? 2 : 4));
             for (int v = 0; v < numVars; ++v)
             {
-                Clip starter = buildStarterCell(role, genre, mood, lane->type, bpb, v, seedNonce);
+                Clip starter = buildStarterCell(role, genre, mood, lane->type, bpb, v, variation01, seedNonce);
                 if (lane->type == LaneType::tracker || !starter.midiNotes.empty())
                     sources.push_back(std::move(starter));
             }
@@ -1842,6 +1906,15 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
             continue;
         ClipList newClips;
         std::vector<AutomationPoint> transitionPoints;
+        std::vector<AutomationPoint> instAutoPoints;
+        int instSlot = -1;
+        int instParam = -1;
+        juce::String instParamLabel;
+        float instBaseVal = 0.5f;
+        const bool hasInstTarget = allowInstrumentAuto
+            && pickExpressivePluginParam(lane->fxRack, instSlot, instParam, instParamLabel);
+        if (hasInstTarget)
+            instBaseVal = juce::jlimit(0.0f, 1.0f, lane->fxRack.getPluginParamValue(instSlot, instParam));
         int nextId = 1;
         int dropCount = 0;
         bool hasTransitionCurve = false;
@@ -1879,44 +1952,93 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                 const int secEndBeat = (spec.startBar + effBars) * bpb;
                 const int pitchOffset = ((flags & SectionFlags::OctaveLift) != 0) ? 12 : 0;
 
-                // Pick source variation based on section type when multiple cells/SEQ slots exist.
+                // Pick source variation based on section type and pattern variation level.
                 size_t srcIdx = 0;
                 if (brainSourceSlot >= 0 && !sources.empty())
                     srcIdx = static_cast<size_t>(brainSourceSlot) % sources.size();
-                else if (sources.size() >= 2 && spec.type == ComposeSectionType::DropChorus)
-                    srcIdx = 1;
-                else if (sources.size() >= 3 && spec.type == ComposeSectionType::Breakdown)
-                    srcIdx = 2;
-                else if (sources.size() >= 2 && (spec.type == ComposeSectionType::Intro || spec.type == ComposeSectionType::Outro))
-                    srcIdx = sources.size() - 1;
+                else if (variation01 >= 0.20f)
+                {
+                    if (sources.size() >= 2 && spec.type == ComposeSectionType::DropChorus)
+                        srcIdx = (occ >= 1 && sources.size() >= 4) ? 3 : 1;
+                    else if (sources.size() >= 3 && spec.type == ComposeSectionType::Breakdown)
+                        srcIdx = 2;
+                    else if (sources.size() >= 2 && spec.type == ComposeSectionType::Build)
+                        srcIdx = (sources.size() >= 4) ? 2 : 1;
+                    else if (sources.size() >= 2 && (spec.type == ComposeSectionType::Intro || spec.type == ComposeSectionType::Outro))
+                        srcIdx = sources.size() - 1;
+                }
 
                 const Clip& chosen = sources[srcIdx];
                 const int srcLen = juce::jmax(bpb, chosen.lengthBeats);
                 const float laneGainNorm = juce::jlimit(0.0f, 1.0f, lane->gain.load() * 0.5f * brainGainScale);
 
-                // Transition automation curves for Intro fade-in, Build swell, Outro fade-out
-                if ((flags & SectionFlags::BuildHPF) != 0)
+                // Transition automation curves only when PlasticGen Intensity > 50%.
+                if (allowAutomation)
                 {
-                    hasTransitionCurve = true;
+                    if ((flags & SectionFlags::BuildHPF) != 0)
+                    {
+                        hasTransitionCurve = true;
+                        if (spec.type == ComposeSectionType::Intro)
+                        {
+                            const float startG = laneGainNorm * (1.0f - 0.65f * autoScale);
+                            transitionPoints.push_back({ static_cast<double>(secStartBeat), startG });
+                            transitionPoints.push_back({ static_cast<double>(secFullEndBeat), laneGainNorm });
+                        }
+                        else if (spec.type == ComposeSectionType::Build)
+                        {
+                            const float startG = laneGainNorm * (1.0f - 0.45f * autoScale);
+                            const float endG = juce::jlimit(0.0f, 1.0f, laneGainNorm * (1.0f + 0.05f * autoScale));
+                            transitionPoints.push_back({ static_cast<double>(secStartBeat), startG });
+                            transitionPoints.push_back({ static_cast<double>(secEndBeat), endG });
+                        }
+                        else if (spec.type == ComposeSectionType::Outro)
+                        {
+                            const float endG = laneGainNorm * (1.0f - autoScale);
+                            transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm });
+                            transitionPoints.push_back({ static_cast<double>(secFullEndBeat), endG });
+                        }
+                    }
+                    else
+                    {
+                        transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm });
+                    }
+                }
+
+                // Instrument/FX parameter automation when PlasticGen Intensity > 75%.
+                if (hasInstTarget)
+                {
+                    const auto clamp01 = [](float v) { return juce::jlimit(0.0f, 1.0f, v); };
+                    const double s0 = static_cast<double>(secStartBeat);
+                    const double s1 = static_cast<double>(secFullEndBeat);
                     if (spec.type == ComposeSectionType::Intro)
                     {
-                        transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm * 0.35f });
-                        transitionPoints.push_back({ static_cast<double>(secFullEndBeat), laneGainNorm });
+                        instAutoPoints.push_back({ s0, clamp01(instBaseVal - 0.25f * instAutoScale) });
+                        instAutoPoints.push_back({ s1, instBaseVal });
                     }
                     else if (spec.type == ComposeSectionType::Build)
                     {
-                        transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm * 0.55f });
-                        transitionPoints.push_back({ static_cast<double>(secEndBeat), laneGainNorm * 1.05f });
+                        instAutoPoints.push_back({ s0, clamp01(instBaseVal - 0.20f * instAutoScale) });
+                        instAutoPoints.push_back({ static_cast<double>(secEndBeat), clamp01(instBaseVal + 0.35f * instAutoScale) });
+                    }
+                    else if (spec.type == ComposeSectionType::DropChorus)
+                    {
+                        instAutoPoints.push_back({ s0, clamp01(instBaseVal + 0.10f * instAutoScale) });
+                        instAutoPoints.push_back({ 0.5 * (s0 + s1), clamp01(instBaseVal + 0.22f * instAutoScale) });
+                        instAutoPoints.push_back({ s1, clamp01(instBaseVal + 0.05f * instAutoScale) });
+                    }
+                    else if (spec.type == ComposeSectionType::Breakdown)
+                    {
+                        instAutoPoints.push_back({ s0, clamp01(instBaseVal - 0.22f * instAutoScale) });
                     }
                     else if (spec.type == ComposeSectionType::Outro)
                     {
-                        transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm });
-                        transitionPoints.push_back({ static_cast<double>(secFullEndBeat), 0.0f });
+                        instAutoPoints.push_back({ s0, instBaseVal });
+                        instAutoPoints.push_back({ s1, clamp01(instBaseVal - 0.30f * instAutoScale) });
                     }
-                }
-                else
-                {
-                    transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm });
+                    else
+                    {
+                        instAutoPoints.push_back({ s0, instBaseVal });
+                    }
                 }
 
                 for (int beat = secStartBeat; beat < secEndBeat; beat += srcLen)
@@ -1926,8 +2048,8 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     c.startBeat = beat;
                     c.lengthBeats = juce::jmin(srcLen, secEndBeat - beat);
 
-                    // Velocity ramp during Build sections for rising tension
-                    const bool isBuildRamp = (spec.type == ComposeSectionType::Build && !c.midiNotes.empty());
+                    // Velocity ramp during Build sections when automation is enabled (> 50%)
+                    const bool isBuildRamp = (allowAutomation && spec.type == ComposeSectionType::Build && !c.midiNotes.empty());
                     if (pitchOffset != 0 || isBuildRamp)
                     {
                         const double totalSpan = juce::jmax(1.0, static_cast<double>(secEndBeat - secStartBeat));
@@ -1940,20 +2062,20 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                                 const double frac = juce::jlimit(0.0, 1.0,
                                     (static_cast<double>(beat) + n.startBeat - secStartBeat) / totalSpan);
                                 n.velocity = juce::jlimit(1, 127,
-                                    static_cast<int>(std::round(n.velocity * (0.60 + 0.40 * frac))));
+                                    static_cast<int>(std::round(n.velocity * (1.0 - 0.40 * autoScale * (1.0 - frac)))));
                             }
                         }
                     }
 
                     // Gentle gain ramp on repeated audio cells during Intro/Outro/Build
-                    if ((flags & SectionFlags::BuildHPF) != 0 && lane->type == LaneType::audio)
+                    if (allowAutomation && (flags & SectionFlags::BuildHPF) != 0 && lane->type == LaneType::audio)
                     {
                         const float span = juce::jmax(1.0f, static_cast<float>(secEndBeat - secStartBeat));
                         const float frac = juce::jlimit(0.0f, 1.0f, static_cast<float>(beat - secStartBeat) / span);
                         if (spec.type == ComposeSectionType::Outro)
-                            c.gain *= (1.0f - 0.65f * frac);
+                            c.gain *= (1.0f - 0.65f * autoScale * frac);
                         else
-                            c.gain *= (0.45f + 0.55f * frac);
+                            c.gain *= (1.0f - 0.55f * autoScale * (1.0f - frac));
                     }
 
                     newClips.push_back(std::move(c));
@@ -1967,8 +2089,8 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
             lane->setClips(std::move(newClips));
             composedAny = true;
 
-            // Write real fade/swell automation lane for BuildHPF transitions
-            if (hasTransitionCurve && transitionPoints.size() >= 2)
+            // Write real fade/swell automation lane when Intensity > 50%
+            if (allowAutomation && hasTransitionCurve && transitionPoints.size() >= 2)
             {
                 AutomationParamDesc target;
                 target.kind = AutomationParamKind::laneGain;
@@ -1977,6 +2099,20 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                 const int autoId = engine.addAutomationLane(target);
                 if (autoId >= 0)
                     engine.setAutomationLanePoints(autoId, std::move(transitionPoints));
+            }
+
+            // Write instrument/FX plugin parameter automation when Intensity > 75%
+            if (hasInstTarget && instAutoPoints.size() >= 2)
+            {
+                AutomationParamDesc pTarget;
+                pTarget.kind = AutomationParamKind::pluginParam;
+                pTarget.laneIndex = i;
+                pTarget.pluginSlot = instSlot;
+                pTarget.pluginParamIndex = instParam;
+                pTarget.label = lane->name + " " + instParamLabel;
+                const int autoId = engine.addAutomationLane(pTarget);
+                if (autoId >= 0)
+                    engine.setAutomationLanePoints(autoId, std::move(instAutoPoints));
             }
         }
     }

@@ -88,6 +88,11 @@ private:
     juce::ComboBox templateBox;
     juce::TextButton composeBtn { "COMPOSE TO ARRANGER" };
     juce::Label composerStatusLabel;
+    juce::Label intensityLabel;
+    juce::Slider intensitySlider;
+    juce::Label variationLabel;
+    juce::Slider variationSlider;
+    juce::Label intensityHintLabel;
     juce::Label brainLabel;
     juce::TextButton loadBrainBtn { "LOAD BRAIN" };
     juce::TextButton saveBrainBtn { "SAVE BRAIN" };

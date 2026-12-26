@@ -215,6 +215,54 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     composerStatusLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
     addAndMakeVisible(composerStatusLabel);
 
+    auto updateIntensityHint = [this](int val)
+    {
+        if (val <= 50)
+            intensityHintLabel.setText("Patterns & arrangement only (no automation)", juce::dontSendNotification);
+        else if (val <= 75)
+            intensityHintLabel.setText("Adds lane gain transition automation", juce::dontSendNotification);
+        else
+            intensityHintLabel.setText("Adds gain + instrument/FX plugin automation", juce::dontSendNotification);
+    };
+
+    intensityLabel.setText("INTENSITY", juce::dontSendNotification);
+    intensityLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    addAndMakeVisible(intensityLabel);
+
+    intensitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    intensitySlider.setRange(0.0, 100.0, 1.0);
+    intensitySlider.setTextValueSuffix("%");
+    intensitySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+    intensitySlider.setValue(static_cast<double>(pg.getIntensity()), juce::dontSendNotification);
+    intensitySlider.setTooltip("0-50%: patterns & arrangement only. 51-75%: lane gain automation. 76-100%: adds instrument/FX automation.");
+    intensitySlider.onValueChange = [this, updateIntensityHint]
+    {
+        const int v = static_cast<int>(std::round(intensitySlider.getValue()));
+        engine.getPlasticGen().setIntensity(v);
+        updateIntensityHint(v);
+    };
+    addAndMakeVisible(intensitySlider);
+
+    variationLabel.setText("VARIATION", juce::dontSendNotification);
+    variationLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    addAndMakeVisible(variationLabel);
+
+    variationSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    variationSlider.setRange(0.0, 100.0, 1.0);
+    variationSlider.setTextValueSuffix("%");
+    variationSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+    variationSlider.setValue(static_cast<double>(pg.getPatternVariation()), juce::dontSendNotification);
+    variationSlider.setTooltip("Low keeps cell patterns similar; high adds more variation across sections.");
+    variationSlider.onValueChange = [this]
+    {
+        engine.getPlasticGen().setPatternVariation(static_cast<int>(std::round(variationSlider.getValue())));
+    };
+    addAndMakeVisible(variationSlider);
+
+    intensityHintLabel.setFont(juce::Font(juce::FontOptions(10.2f)));
+    updateIntensityHint(pg.getIntensity());
+    addAndMakeVisible(intensityHintLabel);
+
     brainLabel.setText("BRAIN", juce::dontSendNotification);
     brainLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     addAndMakeVisible(brainLabel);
@@ -397,7 +445,7 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
 
     for (auto* lbl : { &titleLabel, &composerLabel })
         lbl->setColour(juce::Label::textColourId, textColour);
-    for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel, &brainLabel, &brainStatusLabel })
+    for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel, &intensityLabel, &variationLabel, &intensityHintLabel, &brainLabel, &brainStatusLabel })
         lbl->setColour(juce::Label::textColourId, dimColour);
 
     for (auto* box : { &genreBox, &purposeBox, &composeModeBox, &moodBox, &durationBox, &templateBox })
@@ -413,6 +461,16 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
         tg->setColour(juce::ToggleButton::textColourId, textColour);
         tg->setColour(juce::ToggleButton::tickColourId, accentColour);
         tg->setColour(juce::ToggleButton::tickDisabledColourId, dimColour);
+    }
+
+    for (auto* sl : { &intensitySlider, &variationSlider })
+    {
+        sl->setColour(juce::Slider::backgroundColourId, raisedColour);
+        sl->setColour(juce::Slider::trackColourId, accentColour);
+        sl->setColour(juce::Slider::thumbColourId, textColour);
+        sl->setColour(juce::Slider::textBoxTextColourId, textColour);
+        sl->setColour(juce::Slider::textBoxBackgroundColourId, raisedColour);
+        sl->setColour(juce::Slider::textBoxOutlineColourId, lineColour);
     }
 
     for (auto* btn : { &analyzeBtn, &resetTimelineBtn, &loadBrainBtn, &saveBrainBtn, &clearBrainBtn })
@@ -796,7 +854,7 @@ void PlasticGenView::resized()
     analyzeBtn.setBounds(topBar.removeFromRight(108));
 
     auto body = bounds.reduced(12, 10);
-    composerBarRect = body.removeFromBottom(82);
+    composerBarRect = body.removeFromBottom(112);
     body.removeFromBottom(10);
 
     auto cbAll = composerBarRect.reduced(12, 8);
@@ -815,6 +873,16 @@ void PlasticGenView::resized()
     composeBtn.setBounds(cb.removeFromLeft(168));
     cb.removeFromLeft(12);
     composerStatusLabel.setBounds(cb);
+
+    cbAll.removeFromTop(6);
+    auto sb = cbAll.removeFromTop(24);
+    intensityLabel.setBounds(sb.removeFromLeft(78));
+    intensitySlider.setBounds(sb.removeFromLeft(180));
+    sb.removeFromLeft(16);
+    variationLabel.setBounds(sb.removeFromLeft(78));
+    variationSlider.setBounds(sb.removeFromLeft(180));
+    sb.removeFromLeft(14);
+    intensityHintLabel.setBounds(sb);
 
     cbAll.removeFromTop(6);
     auto bb = cbAll.removeFromTop(28);

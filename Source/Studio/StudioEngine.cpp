@@ -3037,6 +3037,9 @@ bool StudioEngine::saveProject(const juce::File& file)
         pgXml->setAttribute("purpose", static_cast<int>(plasticGen.getPurpose()));
         pgXml->setAttribute("autoCorrect", plasticGen.isGlobalAutoCorrectEnabled());
         pgXml->setAttribute("liveAnalysis", plasticGen.isLiveAnalysisEnabled());
+        pgXml->setAttribute("composeMode", static_cast<int>(plasticGen.getComposeMode()));
+        pgXml->setAttribute("intensity", plasticGen.getIntensity());
+        pgXml->setAttribute("patternVariation", plasticGen.getPatternVariation());
         for (int i = 0; i < static_cast<int>(lanes.size()); ++i)
         {
             auto* lp = pgXml->createNewChildElement("LANE");
@@ -3283,6 +3286,9 @@ bool StudioEngine::loadProject(const juce::File& file)
             plasticGen.setPurpose(static_cast<plasticgen::UsePurpose>(juce::jlimit(0, 3, pgXml->getIntAttribute("purpose", 0))));
             plasticGen.setGlobalAutoCorrect(pgXml->getBoolAttribute("autoCorrect", false));
             plasticGen.setLiveAnalysis(pgXml->getBoolAttribute("liveAnalysis", true));
+            plasticGen.setComposeMode(static_cast<plasticgen::ComposeMode>(juce::jlimit(0, 1, pgXml->getIntAttribute("composeMode", 0))));
+            plasticGen.setIntensity(pgXml->getIntAttribute("intensity", 50));
+            plasticGen.setPatternVariation(pgXml->getIntAttribute("patternVariation", 50));
             for (auto* lp : pgXml->getChildWithTagNameIterator("LANE"))
             {
                 const int idx = lp->getIntAttribute("index", -1);
