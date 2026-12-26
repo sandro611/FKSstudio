@@ -79,22 +79,29 @@ public:
         g.drawRoundedRectangle(b, 2.0f, 1.0f);
 
         const auto inner = b.reduced(1.5f);
-        if (level > 0.002f)
+        if (getHeight() >= getWidth())
         {
-            if (getHeight() >= getWidth())
+            const int numSegs = juce::jlimit(8, 24, static_cast<int>(inner.getHeight() / 8.0f));
+            const float gap = 2.0f;
+            const float segH = (inner.getHeight() - gap * static_cast<float>(numSegs - 1)) / static_cast<float>(numSegs);
+            for (int i = 0; i < numSegs; ++i)
             {
-                const float h = inner.getHeight() * level;
-                const auto fill = juce::Rectangle<float>(inner.getX(), inner.getBottom() - h, inner.getWidth(), h);
-                g.setColour(level > 0.88f ? warnCol : accCol);
-                g.fillRoundedRectangle(fill, 1.5f);
+                const float frac = static_cast<float>(i + 1) / static_cast<float>(numSegs);
+                const float y = inner.getBottom() - static_cast<float>(i + 1) * segH - static_cast<float>(i) * gap;
+                const juce::Rectangle<float> seg(inner.getX(), y, inner.getWidth(), juce::jmax(1.5f, segH));
+                const bool lit = level >= (frac - 0.5f / static_cast<float>(numSegs));
+                juce::Colour c = frac > 0.90f ? juce::Colour(0xffe04f4f)
+                               : (frac > 0.72f ? warnCol : accCol);
+                g.setColour(lit ? c : lineCol.withAlpha(0.32f));
+                g.fillRoundedRectangle(seg, 1.0f);
             }
-            else
-            {
-                const float w = inner.getWidth() * level;
-                const auto fill = juce::Rectangle<float>(inner.getX(), inner.getY(), w, inner.getHeight());
-                g.setColour(level > 0.88f ? warnCol : accCol);
-                g.fillRoundedRectangle(fill, 1.5f);
-            }
+        }
+        else if (level > 0.002f)
+        {
+            const float w = inner.getWidth() * level;
+            const auto fill = juce::Rectangle<float>(inner.getX(), inner.getY(), w, inner.getHeight());
+            g.setColour(level > 0.88f ? warnCol : accCol);
+            g.fillRoundedRectangle(fill, 1.5f);
         }
     }
 
@@ -717,36 +724,44 @@ struct DustyDeckView::MixerStrip : public juce::Component
     void resized() override
     {
         auto area = getLocalBounds().reduced(3, 5);
-        title.setBounds(area.removeFromTop(16));
-        area.removeFromTop(3);
 
-        auto placeKnob = [&area](juce::Slider& s, juce::Label& l, int h)
-        {
-            auto cell = area.removeFromTop(h);
-            l.setBounds(cell.removeFromBottom(11));
-            s.setBounds(cell);
-            area.removeFromTop(2);
-        };
-        const int knobH = juce::jlimit(48, 72, static_cast<int>(area.getHeight() * 0.145));
-        placeKnob(gainSlider, gainLbl, knobH);
-        placeKnob(hiSlider, hiLbl, knobH);
-        placeKnob(midSlider, midLbl, knobH);
-        placeKnob(loSlider, loLbl, knobH);
+        // Anchor fader row at the bottom (compact height with visible channel meter)
+        const int faderH = juce::jlimit(120, 220, static_cast<int>(area.getHeight() * 0.28));
+        auto faderRow = area.removeFromBottom(faderH);
+        meter->setBounds(faderRow.removeFromRight(14).reduced(0, 2));
+        faderRow.removeFromRight(4);
+        fader.setBounds(faderRow);
+        area.removeFromBottom(6);
 
-        hpBtn.setBounds(area.removeFromTop(20));
-        area.removeFromTop(3);
-
-        auto btns = area.removeFromTop(20);
+        // Assign / Mute row directly above fader
+        auto btns = area.removeFromBottom(20);
         const int bw = (btns.getWidth() - 3) / 2;
         xfBtn.setBounds(btns.removeFromLeft(bw));
         btns.removeFromLeft(3);
         muteBtn.setBounds(btns);
-        area.removeFromTop(5);
+        area.removeFromBottom(3);
 
-        auto faderRow = area;
-        meter->setBounds(faderRow.removeFromRight(8).reduced(0, 2));
-        faderRow.removeFromRight(2);
-        fader.setBounds(faderRow);
+        // Headphone-only send button
+        hpBtn.setBounds(area.removeFromBottom(20));
+        area.removeFromBottom(6);
+
+        // Place knobs bottom-up so extra space stays empty at the top
+        const int maxKnobArea = juce::jmax(160, area.getHeight() - 19);
+        const int knobH = juce::jlimit(44, 70, (maxKnobArea - 8) / 4);
+        auto placeKnobBottom = [&area](juce::Slider& s, juce::Label& l, int h)
+        {
+            auto cell = area.removeFromBottom(h);
+            l.setBounds(cell.removeFromBottom(11));
+            s.setBounds(cell);
+            area.removeFromBottom(2);
+        };
+        placeKnobBottom(loSlider, loLbl, knobH);
+        placeKnobBottom(midSlider, midLbl, knobH);
+        placeKnobBottom(hiSlider, hiLbl, knobH);
+        placeKnobBottom(gainSlider, gainLbl, knobH);
+
+        area.removeFromBottom(2);
+        title.setBounds(area.removeFromBottom(16));
     }
 };
 
