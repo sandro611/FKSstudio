@@ -255,7 +255,7 @@ public:
     std::atomic<bool> audioInputStereo { false };
     std::atomic<bool> inputMonitor { false };
 
-    // Live audio / MIDI recording state (message thread allocates before play()).
+    // Live audio / MIDI recording state (disk-streamed via ThreadedWriter; zero audio-thread allocations).
     struct RecordedMidiEvent
     {
         double beat = 0.0;
@@ -267,9 +267,9 @@ public:
     std::atomic<bool> recordActive { false };
     juce::SpinLock recLock;
     double recStartBeat = 0.0;
-    juce::AudioBuffer<float> recAudioBuffer;
-    int recAudioSamples = 0;
-    int recAudioMaxSamples = 0;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> recThreadedWriter;
+    juce::File recAudioFile;
+    int64_t recAudioSamples = 0;
     int recAudioChannels = 0;
     std::vector<RecordedMidiEvent> recMidiEvents;
 
@@ -536,6 +536,8 @@ private:
     std::atomic<bool> recordArmed { false };
     std::atomic<bool> recording { false };
     double recordStartBeat = 0.0;
+    juce::TimeSliceThread audioRecThread { "FKSAudioRecWriter" };
+    bool startLaneAudioWriter(Lane& lane, const juce::String& filePrefix, double sr);
     void finalizeRecording(double stopBeat);
     std::atomic<bool> autoRecordOnly { false };
     std::atomic<double> freeLfoTimeSec { 0.0 };

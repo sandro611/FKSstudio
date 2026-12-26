@@ -103,6 +103,7 @@ StudioEngine::StudioEngine()
     pluginFormatManager.addDefaultFormats();
     loadKnownPlugins();
     loadSettings();
+    audioRecThread.startThread();
     deviceManager.addChangeListener(this);
     deviceManager.addAudioCallback(this);
 }
@@ -119,8 +120,14 @@ StudioEngine::~StudioEngine()
     clockOut.reset();
 
     masterRack.clear();
-    const juce::ScopedLock scoped(lanesLock);
-    lanes.clear();
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        for (auto& lane : lanes)
+            if (lane != nullptr)
+                lane->recordActive.store(false);
+        lanes.clear();
+    }
+    audioRecThread.stopThread(5000);
 }
 
 juce::File StudioEngine::settingsFile()
@@ -1034,6 +1041,41 @@ double StudioEngine::getSequenceSwitchBeat(int laneIndex) const
     return -1.0;
 }
 
+bool StudioEngine::startLaneAudioWriter(Lane& lane, const juce::String& filePrefix, double sr)
+{
+    auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                             .getChildFile("FKStrackerStudio")
+                             .getChildFile("Recordings");
+    recordingsDir.createDirectory();
+    const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+    juce::File wavFile = recordingsDir.getChildFile(filePrefix + "_" + stamp + ".wav");
+    int suffix = 1;
+    while (wavFile.existsAsFile())
+        wavFile = recordingsDir.getChildFile(filePrefix + "_" + stamp + "_" + juce::String(suffix++) + ".wav");
+
+    const int channels = lane.audioInputStereo.load() ? 2 : 1;
+    auto outStream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream());
+    if (outStream == nullptr)
+        return false;
+
+    juce::WavAudioFormat wav;
+    auto* rawWriter = wav.createWriterFor(outStream.get(), sr, static_cast<unsigned int>(channels), 24, {}, 0);
+    if (rawWriter == nullptr)
+    {
+        outStream.reset();
+        wavFile.deleteFile();
+        return false;
+    }
+
+    outStream.release(); // owned by rawWriter
+    auto threaded = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(rawWriter, audioRecThread, 131072);
+    lane.recAudioChannels = channels;
+    lane.recAudioSamples = 0;
+    lane.recAudioFile = wavFile;
+    lane.recThreadedWriter = std::move(threaded);
+    return true;
+}
+
 void StudioEngine::toggleSequenceRecord(int laneIndex, int slotIndex)
 {
     auto* lane = getLane(laneIndex);
@@ -1062,17 +1104,18 @@ void StudioEngine::toggleSequenceRecord(int laneIndex, int slotIndex)
     }
 
     const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
-    const int maxRecSamples = static_cast<int>(sr * 120.0);
     {
         const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
         lane->recStartBeat = position.load();
         lane->recAudioSamples = 0;
+        lane->recThreadedWriter.reset();
+        lane->recAudioFile = juce::File();
         lane->recMidiEvents.clear();
         if (lane->type == LaneType::audio && lane->audioInputChannel.load() >= 0)
         {
-            lane->recAudioChannels = lane->audioInputStereo.load() ? 2 : 1;
-            lane->recAudioBuffer.setSize(lane->recAudioChannels, maxRecSamples, false, true, false);
-            lane->recAudioMaxSamples = lane->recAudioBuffer.getNumSamples();
+            const juce::String prefix = "seq_lane" + juce::String(laneIndex + 1) + "_s" + juce::String(slotIndex + 1);
+            if (!startLaneAudioWriter(*lane, prefix, sr))
+                return;
         }
         else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
         {
@@ -1106,54 +1149,31 @@ void StudioEngine::stopSequenceRecord(int laneIndex)
     lane->recordActive.store(false);
 
     const double stopBeat = position.load();
-    const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
-    auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                             .getChildFile("FKStrackerStudio")
-                             .getChildFile("Recordings");
 
     if (lane->type == LaneType::audio)
     {
-        juce::AudioBuffer<float> captured;
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+        juce::File wavFile;
+        int64_t nSamp = 0;
         {
             const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
-            const int nSamp = lane->recAudioSamples;
-            if (nSamp > 0 && lane->recAudioChannels > 0)
-            {
-                captured.setSize(lane->recAudioChannels, nSamp);
-                for (int c = 0; c < lane->recAudioChannels; ++c)
-                    captured.copyFrom(c, 0, lane->recAudioBuffer, c, 0, nSamp);
-            }
+            writer = std::move(lane->recThreadedWriter);
+            wavFile = lane->recAudioFile;
+            nSamp = lane->recAudioSamples;
             lane->recAudioSamples = 0;
-            lane->recAudioMaxSamples = 0;
-            lane->recAudioBuffer.setSize(0, 0);
+            lane->recAudioFile = juce::File();
         }
+        // Flush and close WAV file before reading it back into the sequence slot.
+        writer.reset();
 
-        if (captured.getNumSamples() > 0)
+        if (nSamp > 0 && wavFile.existsAsFile())
         {
             pushUndoSnapshot();
-            recordingsDir.createDirectory();
-            const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
-            juce::File wavFile = recordingsDir.getChildFile(
-                "seq_lane" + juce::String(laneIndex + 1) + "_s" + juce::String(slotIdx + 1) + "_" + stamp + ".wav");
-            int suffix = 1;
-            while (wavFile.existsAsFile())
-            {
-                wavFile = recordingsDir.getChildFile(
-                    "seq_lane" + juce::String(laneIndex + 1) + "_s" + juce::String(slotIdx + 1)
-                    + "_" + stamp + "_" + juce::String(suffix++) + ".wav");
-            }
-            juce::WavAudioFormat wav;
-            if (auto outStream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream()))
-            {
-                if (auto writer = std::unique_ptr<juce::AudioFormatWriter>(
-                        wav.createWriterFor(outStream.get(), sr, static_cast<unsigned int>(captured.getNumChannels()), 24, {}, 0)))
-                {
-                    outStream.release();
-                    writer->writeFromAudioSampleBuffer(captured, 0, captured.getNumSamples());
-                    writer.reset();
-                    loadSequenceAudio(laneIndex, slotIdx, wavFile);
-                }
-            }
+            loadSequenceAudio(laneIndex, slotIdx, wavFile);
+        }
+        else if (wavFile.existsAsFile())
+        {
+            wavFile.deleteFile();
         }
     }
     else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
@@ -1470,12 +1490,14 @@ void StudioEngine::play()
         {
             recordStartBeat = position.load();
             const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
-            const int maxRecSamples = static_cast<int>(sr * 120.0); // up to 2 min continuous take per lane
-            for (auto& lane : lanes)
+            for (size_t li = 0; li < lanes.size(); ++li)
             {
+                auto& lane = lanes[li];
                 const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
                 lane->recStartBeat = recordStartBeat;
                 lane->recAudioSamples = 0;
+                lane->recThreadedWriter.reset();
+                lane->recAudioFile = juce::File();
                 lane->recMidiEvents.clear();
                 if (!lane->recArm.load())
                 {
@@ -1483,10 +1505,11 @@ void StudioEngine::play()
                 }
                 else if (lane->type == LaneType::audio && lane->audioInputChannel.load() >= 0)
                 {
-                    lane->recAudioChannels = lane->audioInputStereo.load() ? 2 : 1;
-                    lane->recAudioBuffer.setSize(lane->recAudioChannels, maxRecSamples, false, true, false);
-                    lane->recAudioMaxSamples = lane->recAudioBuffer.getNumSamples();
-                    lane->recordActive.store(true);
+                    const juce::String prefix = "rec_lane" + juce::String(static_cast<int>(li) + 1);
+                    if (startLaneAudioWriter(*lane, prefix, sr))
+                        lane->recordActive.store(true);
+                    else
+                        lane->recordActive.store(false);
                 }
                 else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
                 {
@@ -1546,13 +1569,8 @@ void StudioEngine::finalizeRecording(double stopBeat)
 {
     bool anyRecorded = false;
     bool pushedUndo = false;
-    const double sr = sampleRate > 8000.0 ? sampleRate : 44100.0;
     const double recDelaySec = static_cast<double>(recordingDelayMs.load()) * 0.001;
     const double recDelayBeats = recDelaySec * (getTempo() / 60.0);
-
-    auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                             .getChildFile("FKStrackerStudio")
-                             .getChildFile("Recordings");
 
     const int numLanes = getNumLanes();
     for (int i = 0; i < numLanes; ++i)
@@ -1565,55 +1583,36 @@ void StudioEngine::finalizeRecording(double stopBeat)
 
         if (lane->type == LaneType::audio)
         {
-            juce::AudioBuffer<float> captured;
+            std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+            juce::File wavFile;
+            int64_t nSamp = 0;
             double startB = 0.0;
             {
                 const juce::SpinLock::ScopedLockType recScoped(lane->recLock);
-                const int nSamp = lane->recAudioSamples;
-                if (nSamp > 0 && lane->recAudioChannels > 0)
-                {
-                    captured.setSize(lane->recAudioChannels, nSamp);
-                    for (int c = 0; c < lane->recAudioChannels; ++c)
-                        captured.copyFrom(c, 0, lane->recAudioBuffer, c, 0, nSamp);
-                    startB = lane->recStartBeat;
-                }
+                writer = std::move(lane->recThreadedWriter);
+                wavFile = lane->recAudioFile;
+                nSamp = lane->recAudioSamples;
+                startB = lane->recStartBeat;
                 lane->recAudioSamples = 0;
-                lane->recAudioMaxSamples = 0;
-                lane->recAudioBuffer.setSize(0, 0);
+                lane->recAudioFile = juce::File();
             }
+            // Flush and close WAV file before loading it as an arranger cell.
+            writer.reset();
 
-            if (captured.getNumSamples() > 0)
+            if (nSamp > 0 && wavFile.existsAsFile())
             {
                 if (!pushedUndo)
                 {
                     pushUndoSnapshot();
                     pushedUndo = true;
                 }
-                recordingsDir.createDirectory();
-                const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
-                juce::File wavFile = recordingsDir.getChildFile(
-                    "rec_lane" + juce::String(i + 1) + "_" + stamp + ".wav");
-                int suffix = 1;
-                while (wavFile.existsAsFile())
-                {
-                    wavFile = recordingsDir.getChildFile(
-                        "rec_lane" + juce::String(i + 1) + "_" + stamp + "_" + juce::String(suffix++) + ".wav");
-                }
-
-                juce::WavAudioFormat wav;
-                if (auto outStream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream()))
-                {
-                    if (auto writer = std::unique_ptr<juce::AudioFormatWriter>(
-                            wav.createWriterFor(outStream.get(), sr, static_cast<unsigned int>(captured.getNumChannels()), 24, {}, 0)))
-                    {
-                        outStream.release();
-                        writer->writeFromAudioSampleBuffer(captured, 0, captured.getNumSamples());
-                        writer.reset();
-                        const int startBeatInt = juce::jmax(0, static_cast<int>(std::floor(startB + recDelayBeats)));
-                        if (loadAudioClip(i, startBeatInt, wavFile))
-                            anyRecorded = true;
-                    }
-                }
+                const int startBeatInt = juce::jmax(0, static_cast<int>(std::floor(startB + recDelayBeats)));
+                if (loadAudioClip(i, startBeatInt, wavFile))
+                    anyRecorded = true;
+            }
+            else if (wavFile.existsAsFile())
+            {
+                wavFile.deleteFile();
             }
         }
         else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
@@ -2286,13 +2285,11 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     if (isPlaying && lane->recordActive.load())
                     {
                         const juce::SpinLock::ScopedTryLockType recScoped(lane->recLock);
-                        if (recScoped.isLocked() && lane->recAudioSamples < lane->recAudioMaxSamples)
+                        if (recScoped.isLocked() && lane->recThreadedWriter != nullptr && count > 0)
                         {
-                            const int copyN = juce::jmin(count, lane->recAudioMaxSamples - lane->recAudioSamples);
-                            lane->recAudioBuffer.copyFrom(0, lane->recAudioSamples, liveInputData[inCh] + offset, copyN);
-                            if (lane->recAudioChannels > 1)
-                                lane->recAudioBuffer.copyFrom(1, lane->recAudioSamples, liveInputData[rCh] + offset, copyN);
-                            lane->recAudioSamples += copyN;
+                            const float* chans[2] = { liveInputData[inCh] + offset, liveInputData[rCh] + offset };
+                            lane->recThreadedWriter->write(chans, count);
+                            lane->recAudioSamples += count;
                         }
                     }
                 }
