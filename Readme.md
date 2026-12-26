@@ -4,7 +4,7 @@
 
 Notes run down the screen and tracks run across. Each pattern line can contain a note, slice, velocity, and effect command. Effects are timed within the line, allowing a note to start late, stop early, change pitch, or alter its playback behavior while it is playing.
 
-**FKStracker Studio** extends the tracker into a standalone multi-lane DAW with **Tracker**, **Audio**, **MIDI**, and **VST** lanes, a docked **Piano Roll**, **Automation Lanes**, a **Mixer** with stereo/mono modes and reorderable inserts, a **60-effect Core Effects** bundle, external **VST3 hosting**, live **audio & MIDI recording**, an offline **Bake** renderer, and an optional **GPU-accelerated OpenGL GUI**.
+**FKStracker Studio** extends the tracker into a standalone multi-lane DAW with **Tracker**, **Audio**, **MIDI**, and **VST** lanes, a docked **Piano Roll**, **Automation Lanes**, a **Mixer** with stereo/mono modes and reorderable inserts, a **62-effect Core Effects** bundle, a **DustyDeck** 4-deck DJ controller, external **VST3 hosting**, live **audio & MIDI recording**, an offline **Bake** renderer, and an optional **GPU-accelerated OpenGL GUI**.
 
 ## Contents
 
@@ -29,6 +29,7 @@ Notes run down the screen and tracks run across. Each pattern line can contain a
   - [Docked Mixer, Core Effects & VST3 Rack](#docked-mixer-core-effects--vst3-rack)
   - [Bake (offline export & loudness)](#bake-offline-export--loudness)
   - [PlasticGen (Experimental)](#plasticgen-experimental)
+  - [DustyDeck (4-Deck DJ Controller)](#dustydeck-4-deck-dj-controller)
   - [Preferences & GPU-accelerated OpenGL GUI](#preferences--gpu-accelerated-opengl-gui)
 - [Building and installation](#building-and-installation)
 - [Project layout](#project-layout)
@@ -211,7 +212,7 @@ Audio lanes display waveforms and status badges on cells, with a **LOAD** button
 ### Automation Lanes & Record-Only mode
 
 - Toggle the docked **Automation Panel** via the **`AUTO`** button next to `PG`. Its toolbar uses vector symbol buttons (`REFRESH`, `+ ADD`, `ARM REC`, `REC AUTO ONLY`, `ON/OFF`, `CLEAR`, `CLEAR ALL`, `DEL`, `LFO`, `SYNC`) with tooltips and a per-lane selector (`Master` or any lane). On the automation grid, **Middle-Click + Drag** pans horizontally, **`Ctrl / Cmd + Wheel`** zooms around the cursor, **`Shift + Drag`** draws points, and **Right-Click** deletes a point.
-- Toggle the right-side vertical **Sample Browser** dock via the **`SAMPLES`** folder button next to `AUTO` on both **Arranger** and **Sequences** pages. It syncs with the **Sample Browsing Directory** in `SORTER` Preferences, filters audio files live, matches the active FKS theme, supports **drag-and-drop** onto Arranger lanes and Sequence cells, and double-click loads samples at the playhead on the selected audio lane.
+- Toggle the right-side vertical **Sample Browser** dock via the **`SAMPLES`** folder button next to `AUTO` on **Arranger**, **Sequences**, and **DustyDeck** pages. It syncs with the **Sample Browsing Directory** in `SORTER` Preferences, filters audio files live, matches the active FKS theme, supports internal **drag-and-drop** (with themed preview pill) directly onto Arranger lanes, Sequence cells, and DustyDeck decks, and double-click loads samples at the playhead on the selected audio lane.
 - Automates **Master Gain**, **Lane Gain**, **Lane Pan**, **Lane Mute**, and any loaded **Core Effect / VST3 plugin parameter**.
 - Left-click to add/drag breakpoints, `Shift+drag` to draw curves, right-click to delete points.
 - Toggle **`REC AUTO`** (red button on transport or inside the panel) to arm record-only automation capturing parameter moves at 20 Hz without overwriting sequences.
@@ -229,9 +230,9 @@ Audio lanes display waveforms and status badges on cells, with a **LOAD** button
     - **Reverb & Delay (10)**: Space Designer, ChromaVerb, Quantec Room Simulator, SilverVerb, EnVerb, Delay Designer, Tape Delay, Tru-Tape Delay, Spring Box, Echo.
     - **Modulation (10)**: Chorus, Ensemble, Flanger, Phaser, Microphaser, Ringshifter, Rotor Cabinet, Scanner Vibrato, Tremolo, Spreader.
     - **Distortion & Filters (9)**: ChromaGlow, Bitcrusher, Clip Distortion, Overdrive, Phase Distortion, Vintage Drive, AutoFilter, EVOC 20 Filterbank/TrackOscillator, Spectral Gate.
-    - **Multi-Effects (5)**: Beat Breaker, Phat FX, Step FX, Remix FX, **FluxRack** (theme-synced multi-effects rack).
+    - **Multi-Effects (6)**: Beat Breaker, Phat FX, Step FX, Remix FX, **FluxRack** (theme-synced multi-effects rack), **StemDJMixer** (real-time 5-stem DJ mixer sharing the phase-coherent LR4 24 dB/oct splitter, with `KILL`/`S` solo, faders, meters, and `INST`/`ACAP`/`BEAT`/`RESET` macros).
     - **Amps, Pedals & Pitch (6)**: Amp Designer, Bass Amp Designer, Pedalboard, Pitch Correction, Pitch Shifter, Vocal Transformer.
-    - **Imaging, Metering & Utilities (9)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O, **MixerCore** (live 16-input audio patch bay synced to the FKS theme: detects active engine lanes, sums selected inputs with per-slot gain/mute/meters, and routes to Local Out or any target lane with optional `SEND ONLY` mode).
+    - **Imaging, Metering & Utilities (10)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O, **MixerCore** (live 16-input audio patch bay synced to the FKS theme: detects active engine lanes, sums selected inputs with per-slot gain/mute/meters, and routes to Local Out or any target lane with optional `SEND ONLY` mode), **StemAnalyzer** (5-stem real-time/offline analyzer & 24-bit WAV exporter for `DRUMS`, `BASS`, `VOCAL`, `MELODY`, `OTHER` powered by a phase-coherent 4-band Linkwitz-Riley 24 dB/oct crossover tree with all-pass compensation and per-band transient separation).
   - **VST3 EFFECTS** – External scanned `.vst3` plugins plus **Load `.vst3` File...** and **Scan VST3 Folders**.
 - Inserted Core Effects display with a `* ` prefix and accent tint on the channel strip to distinguish them from VST3 inserts.
 - **CORE INSTRUMENTS** (shown at the top of the **`+ FX`** menu on non-Master lanes with a `* ` prefix and accent tint):
@@ -246,6 +247,16 @@ Open the **`BAKE`** page to render the arrangement offline:
 - Formats: **WAV** (`16`/`24`/`32f`), **AIFF** (`16`/`24`), **FLAC** (`16`/`24`), **Ogg Vorbis** (`64–500 kbps`).
 - Sample rates: `44.1 / 48 / 88.2 / 96 kHz`, configurable tail (`0–16 s`), Master FX toggle, and metadata.
 - **Loudness normalization** (ITU-R BS.1770-4 / EBU R128): presets for Streaming (`-14 LUFS`), Podcast (`-16 LUFS`), Club (`-9 LUFS`), Live broadcast (`-23 LUFS`), or Raw, with a stereo-linked 5 ms look-ahead peak limiter (`< -1.0 dBFS`) and 16-bit TPDF dither.
+
+### DustyDeck (4-Deck DJ Controller)
+
+Open **DustyDeck** from the turntable **`DD`** icon in the top bar (next to `PG`). It mixes straight into the Studio output before the master FX chain and peak meters, even when the DAW transport is stopped, and matches the live FKS theme:
+
+- **4-Deck Pro Layout**: Decks **A & C** on the left, a **wide 4-channel DJ mixer** in the center (`GAIN`, large `HI`/`MID`/`LOW` 3-band EQ knobs with full kill, `HP` headphone-only send, `A`/`T`/`B` crossfader assign, `M` mute, vertical channel fader, live peak meter), and Decks **B & D** on the right.
+- **Loading & Waveforms**: Load tracks via **`LOAD`**, OS file drag-and-drop, or internal drag-and-drop from the docked **Sample Browser**. Interactive waveform strips support click/drag seeking, loop region shading, hot cue markers (`1`–`4`), and spinning mini platters.
+- **Sync, Keylock & Time-Stretching**: Automatic BPM estimation (`78–175 BPM`), `MASTER` deck clock (`M`), per-deck `SYNC` / `SYNC ALL`, ±25% tempo slider, momentary `<` / `>` nudge, and a per-deck **Keylock / Time-Stretch** selector reusing FKS's `StretchAlgos` engines (`OFF`, `PAUL`, `WSOLA`, `PAUL+`, `GRAIN`, `ESOLA`).
+- **Looping, Cues & FX**: Manual `IN`/`OUT`/`LOOP`, auto-loops (`1/2`, `1`, `2`, `4`, `8` beats), main `CUE`, 4 hot cues (`C1`–`C4`) with `CLR`, and compact per-deck FX (`FLT` bipolar LPF/HPF, tempo-synced `DLY` echo, `REV` wash, `GRIT` vinyl lo-fi).
+- **Headphone-Only Cue Send (`HP`)**: Toggle **`HP`** on any deck header or mixer strip to route that deck exclusively to the separate **Headphones** output pair chosen in **Preferences → Audio**—and not to Master.
 
 ### PlasticGen (Experimental)
 
@@ -262,6 +273,7 @@ Open the **`PG`** page in the top bar for a native, in-process whole-song analyz
   - **Writer mode**: Uses FKSstudio's built-in **Beat RandomGen** (drums), **Acid RandomGen** (bass), and **Classic RandomGen** (chords, leads, and other non-audio roles) to generate **2 in-key variations per lane**—auto-creating `Drums`, `Bass`, `Chords`, and `Lead` MIDI lanes if the project has no lanes yet. Clicking again rolls fresh variations.
   - Scales section lengths proportionally to the requested duration at the current project BPM and applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt).
   - Writes real transition automation: `laneGain` automation lanes for Intro fade-ins, Build swells, and Outro fade-outs, Build MIDI note velocity ramps (`0.60x` -> `1.00x`), and scaled audio cell gains across transitions.
+- **`BUILD MIX BUS` (`MixerCore` Integration)**: Creates or reuses a `PG MIX BUS` audio lane with `MixerCore` and automatically patches up to 16 active lanes with role-balanced initial gains.
 - **Custom Brains (`.pgbrain` JSON models)**: Use **`LOAD BRAIN`**, **`SAVE BRAIN`**, and **`CLEAR BRAIN`** in the bottom Composer bar to swap in custom genre models overriding spectral/dynamic targets (`target`), section arrangement (`arrangement`), and per-role section rules (`roleRules`: `active`, `buildHpf`, `octaveLift`, `preDropMute`, `gainScale`, `sourceSlot`). Starter brains live in `PlasticGenBrains/` (`techno_warehouse.pgbrain`, `hiphop_boom_bap.pgbrain`).
   - **Building custom brains (`tools/train_pgbrain.py`)**: Pure-Python CLI script (uses `numpy` automatically if installed for faster FFTs) that scans a folder of MIDI stems (`.mid`/`.midi` from any DAW for BPM range, bar length, roles, and per-section activity) and/or 16/24/32-bit PCM `.wav` files (for 4-band spectral balance, crest factor, low-mid mud, and mono-sub check):
     ```bash
@@ -276,6 +288,7 @@ Open **Preferences** from the top bar for four tabs:
 - **AUDIO** – Audio device type, output/input devices (up to 32 inputs), sample rate, buffer size, **`SET AS DEFAULT`** button (persists the active audio configuration for future launches), and the **GPU-accelerated UI (OpenGL)** toggle (`<userApplicationData>/FKStrackerStudio/gpu_ui.xml`).
   - **GPU-accelerated OpenGL GUI**: When enabled, FKStracker Studio attaches a `juce::OpenGLContext` to offload UI drawing (timeline, waveforms, piano roll, and meters) to the GPU, leaving more CPU headroom for audio and plugins. Audio DSP and VST3 plugins always run on the CPU for deterministic low latency.
 - **MIDI** – MIDI Clock In/Out routing.
+- **AUDIO** – Audio device selector (up to 32 output channels), latency meter, recording delay offset, **Headphones** separate stereo cue output pair (`Out 3-4`+, routes DustyDeck `HP` cue decks exclusively to headphones and not Master), default audio settings save, and optional GPU OpenGL UI toggle.
 - **SORTER** – Unified directory and plugin manager with **Sample Browsing Directory** (synced with the docked Sample Browser), **Output Directory** (recordings and exports; defaults to `<appData>/FKStrackerStudio/Recordings`), custom VST3 scan directories, **out-of-process crash-proof VST3 scanner** (child-process `--scan-vst3` probe with 15 s timeout and auto-blacklist), **Clear Blacklist** button, and discovered plugin list.
 - **MANUAL** – Scrollable built-in quick reference manual.
 
@@ -322,6 +335,11 @@ FKSstudio/
 │       ├── FluxRackEditor.h / FluxRackEditor.cpp
 │       ├── MixerCoreProcessor.h / MixerCoreProcessor.cpp
 │       ├── MixerCoreEditor.h / MixerCoreEditor.cpp
+│       ├── StemSeparatorDSP.h
+│       ├── StemAnalyzerProcessor.h / StemAnalyzerProcessor.cpp
+│       ├── StemAnalyzerEditor.h / StemAnalyzerEditor.cpp
+│       ├── StemDJMixerProcessor.h / StemDJMixerProcessor.cpp
+│       ├── StemDJMixerEditor.h / StemDJMixerEditor.cpp
 │       ├── Analyzer.h
 │       ├── BeatToMidiProcessor.h / BeatToMidiProcessor.cpp
 │       ├── BeatToMidiEditor.h / BeatToMidiEditor.cpp
@@ -333,7 +351,9 @@ FKSstudio/
 │       ├── Loudness.h
 │       ├── BakeView.h / BakeView.cpp
 │       ├── PlasticGenEngine.h / PlasticGenEngine.cpp
-│       └── PlasticGenView.h / PlasticGenView.cpp
+│       ├── PlasticGenView.h / PlasticGenView.cpp
+│       ├── DustyDeckEngine.h / DustyDeckEngine.cpp
+│       └── DustyDeckView.h / DustyDeckView.cpp
 ├── PlasticGenBrains/
 │   ├── techno_warehouse.pgbrain
 │   └── hiphop_boom_bap.pgbrain
