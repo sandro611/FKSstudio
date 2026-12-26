@@ -108,6 +108,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/BakeView.cpp
     Source/Studio/PlasticGenEngine.cpp
     Source/Studio/PlasticGenView.cpp
+    Source/Studio/DustyDeckEngine.cpp
+    Source/Studio/DustyDeckView.cpp
     Source/Studio/AutomationPanel.cpp
     Source/Studio/SampleBrowserPanel.cpp
     Source/Processor.cpp
