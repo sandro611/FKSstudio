@@ -353,7 +353,8 @@ private:
             B[half] = 0.0f;
             fftTransform(*size, A, B, true);
 
-            const float norm = 1.0f;
+            // fftTransform does not divide inverse FFT output by N.
+            const float norm = 1.0f / static_cast<float>(n);
             for (int i = 0; i < half; ++i)
             {
                 const float w0 = paulWin[static_cast<size_t>(i)];
