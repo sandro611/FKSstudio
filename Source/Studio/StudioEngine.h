@@ -11,6 +11,7 @@
 #include "PluginRack.h"
 #include "Loudness.h"
 #include "PlasticGenEngine.h"
+#include "DustyDeckEngine.h"
 
 //  FKStracker Studio: the engine behind the arranger. Every tracker lane is a complete FKStracker
 //  (8 tracks, 16 clips, all its effects) and the arranger decides when each of its clips plays.
@@ -422,6 +423,8 @@ public:
     PluginRack& getMasterRack() { return masterRack; }
     plasticgen::PlasticGenEngine& getPlasticGen() { return plasticGen; }
     const plasticgen::PlasticGenEngine& getPlasticGen() const { return plasticGen; }
+    DustyDeckEngine& getDustyDeck() { return dustyDeck; }
+    const DustyDeckEngine& getDustyDeck() const { return dustyDeck; }
     void setPluginsAlwaysOnTop(bool onTop);
     void setGlobalKeyHandler(std::function<bool(const juce::KeyPress&)> handler);
     juce::AudioPluginFormatManager& getPluginFormatManager() { return pluginFormatManager; }
@@ -542,6 +545,7 @@ private:
     juce::CriticalSection lanesLock;
     std::vector<std::unique_ptr<Lane>> lanes;
     plasticgen::PlasticGenEngine plasticGen;
+    DustyDeckEngine dustyDeck;
 
     std::atomic<bool> playing { false };
     std::atomic<int> numScenes { defaultSequenceScenes };

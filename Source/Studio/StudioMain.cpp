@@ -10,6 +10,7 @@
 #include "AudioClipPanel.h"
 #include "BakeView.h"
 #include "PlasticGenView.h"
+#include "DustyDeckView.h"
 #include "AutomationPanel.h"
 #include "SampleBrowserPanel.h"
 #include "../Editor.h"
@@ -1011,7 +1012,7 @@ class StudioMainComponent final : public juce::Component,
 {
 public:
     StudioMainComponent()
-        : arranger(engine), sequencesView(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), sampleBrowserPanel(engine), bakeView(engine), plasticGenView(engine)
+        : arranger(engine), sequencesView(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), sampleBrowserPanel(engine), bakeView(engine), plasticGenView(engine), dustyDeckView(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -1043,12 +1044,16 @@ public:
         plasticGenBtn.setRadioGroupId(1);
         plasticGenBtn.setClickingTogglesState(true);
         plasticGenBtn.setTooltip("PlasticGen");
+        dustyDeckBtn.setRadioGroupId(1);
+        dustyDeckBtn.setClickingTogglesState(true);
+        dustyDeckBtn.setTooltip("DustyDeck (4-Deck DJ Controller)");
         trackerBtn.setToggleState(true, juce::dontSendNotification);
         arrangerBtn.onClick = [this] { showPage(ActivePage::arranger); };
         seqBtn.onClick      = [this] { showPage(ActivePage::sequences); };
         trackerBtn.onClick  = [this] { showPage(ActivePage::tracker); };
         bakeBtn.onClick     = [this] { showPage(ActivePage::bake); };
         plasticGenBtn.onClick = [this] { showPage(ActivePage::plasticgen); };
+        dustyDeckBtn.onClick  = [this] { showPage(ActivePage::dustydeck); };
         plasticGenView.onArrangementComposed = [this]
         {
             refreshLanes();
@@ -1343,6 +1348,8 @@ public:
         addChildComponent(bakeView);
         addAndMakeVisible(plasticGenBtn);
         addChildComponent(plasticGenView);
+        addAndMakeVisible(dustyDeckBtn);
+        addChildComponent(dustyDeckView);
 
         arranger.onEditLane = [this](int lane)
         {
@@ -1423,6 +1430,8 @@ public:
         bakeBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
         plasticGenBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        dustyDeckBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
         autoBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
@@ -1529,6 +1538,7 @@ public:
         trackerViewport.setBounds(fullBody);
         bakeView.setBounds(fullBody);
         plasticGenView.setBounds(fullBody);
+        dustyDeckView.setBounds(pageBody);
         if (trackerEditor != nullptr)
             trackerEditor->setSize(juce::jmax(1100, fullBody.getWidth()), juce::jmax(640, fullBody.getHeight()));
     }
@@ -1577,7 +1587,7 @@ public:
     }
 
 private:
-    enum class ActivePage { arranger, sequences, tracker, bake, plasticgen };
+    enum class ActivePage { arranger, sequences, tracker, bake, plasticgen, dustydeck };
     ActivePage activePage = ActivePage::tracker;
 
     bool performUndo()
@@ -1686,7 +1696,8 @@ private:
         if (showMix)
             mixer.toFront(false);
 
-        const bool showSamples = showingSamples && (isArr || (isSeq && !seqRollOpen));
+        const bool isDD = (activePage == ActivePage::dustydeck);
+        const bool showSamples = showingSamples && (isArr || isDD || (isSeq && !seqRollOpen));
         sampleBrowserPanel.setVisible(showSamples);
         if (showSamples)
             sampleBrowserPanel.toFront(false);
@@ -1700,6 +1711,7 @@ private:
         const bool isTracker   = (page == ActivePage::tracker);
         const bool isBake      = (page == ActivePage::bake);
         const bool isPG        = (page == ActivePage::plasticgen);
+        const bool isDD        = (page == ActivePage::dustydeck);
         showingTracker = isTracker;
 
         arrangerBtn.setToggleState(isArranger, juce::dontSendNotification);
@@ -1707,6 +1719,7 @@ private:
         trackerBtn.setToggleState(isTracker, juce::dontSendNotification);
         bakeBtn.setToggleState(isBake, juce::dontSendNotification);
         plasticGenBtn.setToggleState(isPG, juce::dontSendNotification);
+        dustyDeckBtn.setToggleState(isDD, juce::dontSendNotification);
 
         arranger.setVisible(isArranger);
         sequencesView.setVisible(isSequences);
@@ -1714,6 +1727,7 @@ private:
         trackerViewport.setVisible(isTracker);
         bakeView.setVisible(isBake);
         plasticGenView.setVisible(isPG);
+        dustyDeckView.setVisible(isDD);
         if (isPG) plasticGenView.refreshLanes();
 
         if (isSequences)
@@ -1946,7 +1960,7 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<SymbolButton*> {
-                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &plasticGenBtn, &autoBtn, &samplesBtn,
+                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &plasticGenBtn, &dustyDeckBtn, &autoBtn, &samplesBtn,
                  &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn, &metronomeBtn,
                  &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn })
         {
@@ -1977,6 +1991,7 @@ private:
         sequencesView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         plasticGenView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        dustyDeckView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox, &timeSigBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
@@ -1999,6 +2014,7 @@ private:
     studio::SampleBrowserPanel sampleBrowserPanel;
     studio::BakeView bakeView;
     studio::PlasticGenView plasticGenView;
+    studio::DustyDeckView dustyDeckView;
     juce::Viewport trackerViewport;
     std::unique_ptr<FrankensteinAudioProcessorEditor> trackerEditor;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -2008,6 +2024,7 @@ private:
     SymbolButton trackerBtn  { "TRACKER", SymbolButton::Symbol::tracker, true };
     SymbolButton bakeBtn     { "BAKE", SymbolButton::Symbol::bake, true };
     SymbolButton plasticGenBtn { "PG", SymbolButton::Symbol::plasticGen, true };
+    SymbolButton dustyDeckBtn  { "DD", SymbolButton::Symbol::dustyDeck, true };
     SymbolButton mixerBtn    { "MIXER", SymbolButton::Symbol::mixer, true };
     SymbolButton autoBtn     { "AUTO", SymbolButton::Symbol::autoCurve, true };
     SymbolButton samplesBtn  { "SAMPLES", SymbolButton::Symbol::folder, true };

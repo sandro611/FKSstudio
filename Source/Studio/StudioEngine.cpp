@@ -1968,6 +1968,7 @@ void StudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     masterBuffer.setSize(2, maxChunk, false, true, false);
     masterRack.prepare(sampleRate, maxChunk);
     plasticGen.prepare(sampleRate, maxChunk);
+    dustyDeck.prepare(sampleRate, maxChunk);
     for (auto& lane : lanes)
         prepareLane(*lane);
 }
@@ -2092,6 +2093,20 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
 
     liveInputData = nullptr;
     liveInputChannels = 0;
+
+    // Mix DustyDeck 4-deck DJ controller directly into stereo output before master FX.
+    if (numOut >= 2)
+    {
+        float* djPtrs[2] = { out[0], out[1] };
+        juce::AudioBuffer<float> djSlice(djPtrs, 2, numSamples);
+        dustyDeck.process(djSlice);
+    }
+    else if (numOut == 1)
+    {
+        float* djPtrs[1] = { out[0] };
+        juce::AudioBuffer<float> djSlice(djPtrs, 1, numSamples);
+        dustyDeck.process(djSlice);
+    }
 
     // Run master VST3 insert chain in-place across stereo output.
     if (numOut >= 2)

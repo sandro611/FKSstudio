@@ -1,0 +1,991 @@
+#include "DustyDeckEngine.h"
+#include "../TrackerEngine.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace studio
+{
+struct DustyDeckStretchPool
+{
+    ft::StretchTables tables;
+    std::array<std::unique_ptr<ft::StretchEngine>, 5> engines;
+
+    void prepare()
+    {
+        tables.prepare();
+        if (engines[0] == nullptr)
+        {
+            engines[0] = std::make_unique<ft::Stretcher>();
+            engines[1] = std::make_unique<ft::WsolaStretcher>();
+            engines[2] = std::make_unique<ft::PaulOriginalStretcher>();
+            engines[3] = std::make_unique<ft::GranularStretcher>();
+            engines[4] = std::make_unique<ft::EsolaStretcher>();
+        }
+        for (auto& e : engines)
+            if (e != nullptr && !e->isAllocated())
+                e->allocate();
+    }
+
+    ft::StretchEngine* getEngine(int mode) const noexcept
+    {
+        const int idx = mode - 1;
+        if (idx >= 0 && idx < 5)
+            return engines[static_cast<size_t>(idx)].get();
+        return nullptr;
+    }
+
+    void stopAll() noexcept
+    {
+        for (auto& e : engines)
+            if (e != nullptr)
+                e->stop();
+    }
+};
+
+DustyDeckEngine::DeckState::DeckState()
+{
+    for (auto& c : cueSamples)
+        c.store(-1.0, std::memory_order_relaxed);
+}
+
+DustyDeckEngine::DeckState::~DeckState() = default;
+
+namespace
+{
+constexpr double kPi = 3.14159265358979323846;
+
+float eqNormToDb(float norm) noexcept
+{
+    const float n = juce::jlimit(0.0f, 1.0f, norm);
+    if (n <= 0.5f)
+        return (n * 2.0f - 1.0f) * 24.0f;
+    return (n - 0.5f) * 2.0f * 12.0f;
+}
+} // namespace
+
+void DustyDeckBiquad::setLowShelf(double sr, double freq, double gainDb) noexcept
+{
+    const double A = std::pow(10.0, gainDb / 40.0);
+    const double w0 = 2.0 * kPi * juce::jlimit(20.0, sr * 0.45, freq) / sr;
+    const double cosW = std::cos(w0);
+    const double sinW = std::sin(w0);
+    const double alpha = sinW * 0.5 * std::sqrt(2.0);
+    const double twoSqrtAAlpha = 2.0 * std::sqrt(A) * alpha;
+
+    const double a0 = (A + 1.0) + (A - 1.0) * cosW + twoSqrtAAlpha;
+    b0 = static_cast<float>((A * ((A + 1.0) - (A - 1.0) * cosW + twoSqrtAAlpha)) / a0);
+    b1 = static_cast<float>((2.0 * A * ((A - 1.0) - (A + 1.0) * cosW)) / a0);
+    b2 = static_cast<float>((A * ((A + 1.0) - (A - 1.0) * cosW - twoSqrtAAlpha)) / a0);
+    a1 = static_cast<float>((-2.0 * ((A - 1.0) + (A + 1.0) * cosW)) / a0);
+    a2 = static_cast<float>(((A + 1.0) + (A - 1.0) * cosW - twoSqrtAAlpha) / a0);
+}
+
+void DustyDeckBiquad::setHighShelf(double sr, double freq, double gainDb) noexcept
+{
+    const double A = std::pow(10.0, gainDb / 40.0);
+    const double w0 = 2.0 * kPi * juce::jlimit(20.0, sr * 0.45, freq) / sr;
+    const double cosW = std::cos(w0);
+    const double sinW = std::sin(w0);
+    const double alpha = sinW * 0.5 * std::sqrt(2.0);
+    const double twoSqrtAAlpha = 2.0 * std::sqrt(A) * alpha;
+
+    const double a0 = (A + 1.0) - (A - 1.0) * cosW + twoSqrtAAlpha;
+    b0 = static_cast<float>((A * ((A + 1.0) + (A - 1.0) * cosW + twoSqrtAAlpha)) / a0);
+    b1 = static_cast<float>((-2.0 * A * ((A - 1.0) + (A + 1.0) * cosW)) / a0);
+    b2 = static_cast<float>((A * ((A + 1.0) + (A - 1.0) * cosW - twoSqrtAAlpha)) / a0);
+    a1 = static_cast<float>((2.0 * ((A - 1.0) - (A + 1.0) * cosW)) / a0);
+    a2 = static_cast<float>(((A + 1.0) - (A - 1.0) * cosW - twoSqrtAAlpha) / a0);
+}
+
+void DustyDeckBiquad::setPeaking(double sr, double freq, double q, double gainDb) noexcept
+{
+    const double A = std::pow(10.0, gainDb / 40.0);
+    const double w0 = 2.0 * kPi * juce::jlimit(20.0, sr * 0.45, freq) / sr;
+    const double cosW = std::cos(w0);
+    const double sinW = std::sin(w0);
+    const double alpha = sinW / (2.0 * q);
+
+    const double a0 = 1.0 + alpha / A;
+    b0 = static_cast<float>((1.0 + alpha * A) / a0);
+    b1 = static_cast<float>((-2.0 * cosW) / a0);
+    b2 = static_cast<float>((1.0 - alpha * A) / a0);
+    a1 = static_cast<float>((-2.0 * cosW) / a0);
+    a2 = static_cast<float>((1.0 - alpha / A) / a0);
+}
+
+void DustyDeckBiquad::setLowPass(double sr, double freq, double q) noexcept
+{
+    const double w0 = 2.0 * kPi * juce::jlimit(25.0, sr * 0.46, freq) / sr;
+    const double cosW = std::cos(w0);
+    const double sinW = std::sin(w0);
+    const double alpha = sinW / (2.0 * q);
+    const double a0 = 1.0 + alpha;
+    b0 = static_cast<float>(((1.0 - cosW) * 0.5) / a0);
+    b1 = static_cast<float>((1.0 - cosW) / a0);
+    b2 = b0;
+    a1 = static_cast<float>((-2.0 * cosW) / a0);
+    a2 = static_cast<float>((1.0 - alpha) / a0);
+}
+
+void DustyDeckBiquad::setHighPass(double sr, double freq, double q) noexcept
+{
+    const double w0 = 2.0 * kPi * juce::jlimit(20.0, sr * 0.46, freq) / sr;
+    const double cosW = std::cos(w0);
+    const double sinW = std::sin(w0);
+    const double alpha = sinW / (2.0 * q);
+    const double a0 = 1.0 + alpha;
+    b0 = static_cast<float>(((1.0 + cosW) * 0.5) / a0);
+    b1 = static_cast<float>(-(1.0 + cosW) / a0);
+    b2 = b0;
+    a1 = static_cast<float>((-2.0 * cosW) / a0);
+    a2 = static_cast<float>((1.0 - alpha) / a0);
+}
+
+//==============================================================================
+DustyDeckEngine::DustyDeckEngine()
+{
+    for (auto& d : decks)
+        d.stretchPool = std::make_unique<DustyDeckStretchPool>();
+    prepare(44100.0, 512);
+}
+
+DustyDeckEngine::~DustyDeckEngine() = default;
+
+void DustyDeckEngine::prepare(double sampleRate, int)
+{
+    hostSampleRate = sampleRate > 8000.0 ? sampleRate : 44100.0;
+    const size_t maxDelay = static_cast<size_t>(hostSampleRate * 2.0) + 64;
+    const size_t c1 = static_cast<size_t>(hostSampleRate * 0.031) + 16;
+    const size_t c2 = static_cast<size_t>(hostSampleRate * 0.043) + 16;
+
+    for (auto& d : decks)
+    {
+        d.delayL.assign(maxDelay, 0.0f);
+        d.delayR.assign(maxDelay, 0.0f);
+        d.delayWrite = 0;
+
+        d.combL1.assign(c1, 0.0f);
+        d.combR1.assign(c1, 0.0f);
+        d.combL2.assign(c2, 0.0f);
+        d.combR2.assign(c2, 0.0f);
+        d.combPos1 = 0;
+        d.combPos2 = 0;
+        d.revLpL = 0.0f;
+        d.revLpR = 0.0f;
+
+        for (size_t c = 0; c < 2; ++c)
+        {
+            d.lowShelf[c].reset();
+            d.midPeak[c].reset();
+            d.highShelf[c].reset();
+            d.biFilter[c].reset();
+        }
+        d.lastEqLow = -1.0f;
+        d.lastEqMid = -1.0f;
+        d.lastEqHigh = -1.0f;
+        d.lastFilter = -99.0f;
+        d.gritCounter = 0;
+        d.gritHoldL = 0.0f;
+        d.gritHoldR = 0.0f;
+        if (d.stretchPool != nullptr)
+            d.stretchPool->prepare();
+        d.stretchDirty.store(true, std::memory_order_relaxed);
+    }
+}
+
+void DustyDeckEngine::release()
+{
+}
+
+void DustyDeckEngine::updatePeakAtomic(std::atomic<float>& target, float value) noexcept
+{
+    float prev = target.load(std::memory_order_relaxed);
+    while (value > prev && !target.compare_exchange_weak(prev, value, std::memory_order_relaxed))
+    {
+    }
+}
+
+std::vector<float> DustyDeckEngine::buildOverview(const juce::AudioBuffer<float>& buf, int numBins)
+{
+    const int n = buf.getNumSamples();
+    const int ch = buf.getNumChannels();
+    if (n <= 0 || ch <= 0 || numBins <= 0)
+        return {};
+    std::vector<float> peaks(static_cast<size_t>(numBins), 0.0f);
+    const double step = static_cast<double>(n) / static_cast<double>(numBins);
+    float globalMax = 0.001f;
+    for (int b = 0; b < numBins; ++b)
+    {
+        const int s0 = juce::jlimit(0, n - 1, static_cast<int>(b * step));
+        const int s1 = juce::jlimit(s0 + 1, n, static_cast<int>((b + 1) * step));
+        float m = 0.0f;
+        const int stride = juce::jmax(1, (s1 - s0) / 64);
+        for (int i = s0; i < s1; i += stride)
+        {
+            float v = std::abs(buf.getSample(0, i));
+            if (ch > 1)
+                v = juce::jmax(v, std::abs(buf.getSample(1, i)));
+            if (v > m)
+                m = v;
+        }
+        peaks[static_cast<size_t>(b)] = m;
+        if (m > globalMax)
+            globalMax = m;
+    }
+    const float inv = 1.0f / globalMax;
+    for (auto& p : peaks)
+        p *= inv;
+    return peaks;
+}
+
+double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double sr)
+{
+    const int n = buf.getNumSamples();
+    if (n < static_cast<int>(sr * 2.0) || sr < 8000.0)
+        return 120.0;
+
+    // Analyze up to 24 seconds from the middle for a reliable beat envelope.
+    const int maxLen = juce::jmin(n, static_cast<int>(sr * 24.0));
+    const int start = (n > maxLen * 2) ? (n / 3) : 0;
+    const int hop = juce::jmax(1, static_cast<int>(sr / 100.0)); // ~100 Hz envelope
+    const int envLen = maxLen / hop;
+    if (envLen < 200)
+        return 120.0;
+
+    std::vector<float> env(static_cast<size_t>(envLen), 0.0f);
+    const int ch = buf.getNumChannels();
+    for (int e = 0; e < envLen; ++e)
+    {
+        const int p = start + e * hop;
+        float sum = 0.0f;
+        const int cnt = juce::jmin(hop, n - p);
+        for (int i = 0; i < cnt; ++i)
+        {
+            float s = buf.getSample(0, p + i);
+            if (ch > 1)
+                s = 0.5f * (s + buf.getSample(1, p + i));
+            sum += s * s;
+        }
+        env[static_cast<size_t>(e)] = std::sqrt(sum / static_cast<float>(juce::jmax(1, cnt)));
+    }
+
+    // Positive first-difference onset strength curve.
+    std::vector<float> onset(static_cast<size_t>(envLen), 0.0f);
+    for (int e = 1; e < envLen; ++e)
+        onset[static_cast<size_t>(e)] = juce::jmax(0.0f, env[static_cast<size_t>(e)] - env[static_cast<size_t>(e - 1)]);
+
+    const double envRate = sr / static_cast<double>(hop);
+    const int minLag = juce::jmax(2, static_cast<int>(envRate * 60.0 / 180.0));
+    const int maxLag = juce::jmin(envLen / 2, static_cast<int>(envRate * 60.0 / 70.0));
+
+    double bestScore = -1.0;
+    int bestLag = minLag;
+    for (int lag = minLag; lag <= maxLag; ++lag)
+    {
+        double corr = 0.0;
+        const int limit = envLen - lag;
+        for (int i = 0; i < limit; ++i)
+            corr += static_cast<double>(onset[static_cast<size_t>(i)]) * onset[static_cast<size_t>(i + lag)];
+        // Prefer common DJ tempo range (100 - 150 BPM).
+        const double candBpm = 60.0 * envRate / static_cast<double>(lag);
+        const double weight = (candBpm >= 95.0 && candBpm <= 155.0) ? 1.15 : 1.0;
+        if (corr * weight > bestScore)
+        {
+            bestScore = corr * weight;
+            bestLag = lag;
+        }
+    }
+
+    if (bestScore <= 1.0e-6 || bestLag <= 0)
+        return 120.0;
+
+    double bpm = 60.0 * envRate / static_cast<double>(bestLag);
+    while (bpm < 78.0) bpm *= 2.0;
+    while (bpm > 175.0) bpm *= 0.5;
+    return std::round(bpm * 10.0) / 10.0;
+}
+
+bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& errorOut)
+{
+    if (deck < 0 || deck >= kNumDecks)
+    {
+        errorOut = "Invalid deck index.";
+        return false;
+    }
+    if (!file.existsAsFile())
+    {
+        errorOut = "File not found.";
+        return false;
+    }
+
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+    {
+        errorOut = "Unsupported or empty audio file.";
+        return false;
+    }
+
+    // Cap single DJ track buffer at 12 minutes to guard RAM.
+    const juce::int64 maxSamples = static_cast<juce::int64>(reader->sampleRate * 720.0);
+    const juce::int64 loadSamples = std::min<juce::int64>(reader->lengthInSamples, maxSamples);
+
+    auto data = std::make_shared<DustyDeckAudioData>();
+    data->sampleRate = reader->sampleRate;
+    data->numSamples = loadSamples;
+    data->durationSeconds = static_cast<double>(loadSamples) / juce::jmax(1.0, reader->sampleRate);
+    data->trackName = file.getFileNameWithoutExtension();
+    data->fullPath = file.getFullPathName();
+    data->buffer.setSize(2, static_cast<int>(loadSamples));
+    const bool stereo = reader->numChannels > 1;
+    reader->read(&data->buffer, 0, static_cast<int>(loadSamples), 0, true, stereo);
+    if (!stereo)
+        data->buffer.copyFrom(1, 0, data->buffer, 0, 0, static_cast<int>(loadSamples));
+
+    data->detectedBpm = estimateBpm(data->buffer, data->sampleRate);
+    data->overviewPeaks = buildOverview(data->buffer, 180);
+
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.playing.store(false, std::memory_order_relaxed);
+    d.playhead.store(0.0, std::memory_order_relaxed);
+    d.mainCueSample.store(0.0, std::memory_order_relaxed);
+    d.loopActive.store(false, std::memory_order_relaxed);
+    d.loopInSample.store(0.0, std::memory_order_relaxed);
+    d.loopOutSample.store(0.0, std::memory_order_relaxed);
+    d.detectedBpm.store(data->detectedBpm, std::memory_order_relaxed);
+    d.tempoRatio.store(1.0f, std::memory_order_relaxed);
+    d.stretchDirty.store(true, std::memory_order_relaxed);
+    for (auto& c : d.cueSamples)
+        c.store(-1.0, std::memory_order_relaxed);
+
+    {
+        const juce::SpinLock::ScopedLockType lock(d.dataLock);
+        d.audio = std::move(data);
+    }
+    return true;
+}
+
+void DustyDeckEngine::ejectTrack(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.playing.store(false, std::memory_order_relaxed);
+    d.playhead.store(0.0, std::memory_order_relaxed);
+    d.loopActive.store(false, std::memory_order_relaxed);
+    for (auto& c : d.cueSamples)
+        c.store(-1.0, std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType lock(d.dataLock);
+    d.audio.reset();
+}
+
+void DustyDeckEngine::setPlaying(int deck, bool shouldPlay)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    decks[static_cast<size_t>(deck)].playing.store(shouldPlay, std::memory_order_relaxed);
+}
+
+bool DustyDeckEngine::isPlaying(int deck) const
+{
+    return (deck >= 0 && deck < kNumDecks) && decks[static_cast<size_t>(deck)].playing.load(std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::togglePlay(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.playing.store(!d.playing.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::seekNormalized(int deck, double normPos)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    const juce::SpinLock::ScopedTryLockType lock(d.dataLock);
+    if (!lock.isLocked() || d.audio == nullptr)
+        return;
+    const double n = juce::jlimit(0.0, 1.0, normPos);
+    d.playhead.store(n * static_cast<double>(juce::jmax<juce::int64>(0, d.audio->numSamples - 1)), std::memory_order_relaxed);
+    d.stretchDirty.store(true, std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setMainCue(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.mainCueSample.store(d.playhead.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::triggerMainCue(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    if (d.playing.load(std::memory_order_relaxed))
+    {
+        d.playing.store(false, std::memory_order_relaxed);
+        d.playhead.store(d.mainCueSample.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        d.stretchDirty.store(true, std::memory_order_relaxed);
+    }
+    else
+    {
+        d.mainCueSample.store(d.playhead.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+}
+
+void DustyDeckEngine::triggerHotCue(int deck, int cueIdx)
+{
+    if (deck < 0 || deck >= kNumDecks || cueIdx < 0 || cueIdx >= kNumHotCues)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    const double pos = d.cueSamples[static_cast<size_t>(cueIdx)].load(std::memory_order_relaxed);
+    if (pos < 0.0)
+        d.cueSamples[static_cast<size_t>(cueIdx)].store(d.playhead.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    else
+    {
+        d.playhead.store(pos, std::memory_order_relaxed);
+        d.stretchDirty.store(true, std::memory_order_relaxed);
+    }
+}
+
+void DustyDeckEngine::clearHotCue(int deck, int cueIdx)
+{
+    if (deck < 0 || deck >= kNumDecks || cueIdx < 0 || cueIdx >= kNumHotCues)
+        return;
+    decks[static_cast<size_t>(deck)].cueSamples[static_cast<size_t>(cueIdx)].store(-1.0, std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::clearAllHotCues(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    for (auto& c : decks[static_cast<size_t>(deck)].cueSamples)
+        c.store(-1.0, std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setLoopIn(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.loopInSample.store(d.playhead.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setLoopOut(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    const double cur = d.playhead.load(std::memory_order_relaxed);
+    const double inP = d.loopInSample.load(std::memory_order_relaxed);
+    if (cur > inP + 1024.0)
+    {
+        d.loopOutSample.store(cur, std::memory_order_relaxed);
+        d.loopActive.store(true, std::memory_order_relaxed);
+        d.stretchDirty.store(true, std::memory_order_relaxed);
+    }
+}
+
+void DustyDeckEngine::toggleLoop(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    const bool active = d.loopActive.load(std::memory_order_relaxed);
+    if (!active && d.loopOutSample.load(std::memory_order_relaxed) <= d.loopInSample.load(std::memory_order_relaxed) + 512.0)
+    {
+        setAutoLoopBeats(deck, d.loopBeats.load(std::memory_order_relaxed));
+        return;
+    }
+    d.loopActive.store(!active, std::memory_order_relaxed);
+    d.stretchDirty.store(true, std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setAutoLoopBeats(int deck, double beats)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    double trackSr = 44100.0;
+    double maxPos = 0.0;
+    {
+        const juce::SpinLock::ScopedTryLockType lock(d.dataLock);
+        if (!lock.isLocked() || d.audio == nullptr)
+            return;
+        trackSr = d.audio->sampleRate;
+        maxPos = static_cast<double>(d.audio->numSamples);
+    }
+    const double bpm = juce::jmax(40.0, d.detectedBpm.load(std::memory_order_relaxed));
+    const double loopLen = (60.0 / bpm) * juce::jlimit(0.125, 32.0, beats) * trackSr;
+    const double inP = d.playhead.load(std::memory_order_relaxed);
+    const double outP = juce::jmin(maxPos, inP + loopLen);
+    if (outP > inP + 256.0)
+    {
+        d.loopBeats.store(beats, std::memory_order_relaxed);
+        d.loopInSample.store(inP, std::memory_order_relaxed);
+        d.loopOutSample.store(outP, std::memory_order_relaxed);
+        d.loopActive.store(true, std::memory_order_relaxed);
+        d.stretchDirty.store(true, std::memory_order_relaxed);
+    }
+}
+
+void DustyDeckEngine::exitLoop(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.loopActive.store(false, std::memory_order_relaxed);
+    d.stretchDirty.store(true, std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setTempoRatio(int deck, float ratio)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    decks[static_cast<size_t>(deck)].tempoRatio.store(juce::jlimit(0.5f, 1.5f, ratio), std::memory_order_relaxed);
+}
+
+float DustyDeckEngine::getTempoRatio(int deck) const
+{
+    return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].tempoRatio.load(std::memory_order_relaxed) : 1.0f;
+}
+
+void DustyDeckEngine::setNudge(int deck, float bend)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    decks[static_cast<size_t>(deck)].nudge.store(juce::jlimit(-1.0f, 1.0f, bend), std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setManualBpm(int deck, double bpm)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    decks[static_cast<size_t>(deck)].detectedBpm.store(juce::jlimit(40.0, 240.0, bpm), std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::setStretchMode(int deck, int mode)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    d.stretchMode.store(juce::jlimit(0, 5, mode), std::memory_order_relaxed);
+    d.stretchDirty.store(true, std::memory_order_relaxed);
+}
+
+int DustyDeckEngine::getStretchMode(int deck) const
+{
+    return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].stretchMode.load(std::memory_order_relaxed) : 0;
+}
+
+void DustyDeckEngine::setMasterDeck(int deck)
+{
+    if (deck >= 0 && deck < kNumDecks)
+        masterDeck.store(deck, std::memory_order_relaxed);
+}
+
+double DustyDeckEngine::getMasterBpm(double fallbackHostBpm) const
+{
+    const int md = juce::jlimit(0, kNumDecks - 1, masterDeck.load(std::memory_order_relaxed));
+    const auto& d = decks[static_cast<size_t>(md)];
+    const double det = d.detectedBpm.load(std::memory_order_relaxed);
+    const double eff = det * static_cast<double>(d.tempoRatio.load(std::memory_order_relaxed));
+    return eff > 20.0 ? eff : fallbackHostBpm;
+}
+
+void DustyDeckEngine::syncDeckToMaster(int deck, double fallbackHostBpm)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    const int md = juce::jlimit(0, kNumDecks - 1, masterDeck.load(std::memory_order_relaxed));
+    double targetBpm = fallbackHostBpm;
+    if (deck != md)
+        targetBpm = getMasterBpm(fallbackHostBpm);
+    else
+        targetBpm = fallbackHostBpm;
+
+    const double det = decks[static_cast<size_t>(deck)].detectedBpm.load(std::memory_order_relaxed);
+    if (det > 20.0)
+        setTempoRatio(deck, static_cast<float>(targetBpm / det));
+}
+
+void DustyDeckEngine::syncAllDecks(double fallbackHostBpm)
+{
+    const double targetBpm = getMasterBpm(fallbackHostBpm);
+    for (int i = 0; i < kNumDecks; ++i)
+    {
+        const double det = decks[static_cast<size_t>(i)].detectedBpm.load(std::memory_order_relaxed);
+        if (det > 20.0)
+            setTempoRatio(i, static_cast<float>(targetBpm / det));
+    }
+}
+
+void DustyDeckEngine::setGain(int deck, float g) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].gain.store(juce::jlimit(0.0f, 1.5f, g), std::memory_order_relaxed); }
+float DustyDeckEngine::getGain(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].gain.load(std::memory_order_relaxed) : 1.0f; }
+
+void DustyDeckEngine::setFader(int deck, float f) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].fader.store(juce::jlimit(0.0f, 1.0f, f), std::memory_order_relaxed); }
+float DustyDeckEngine::getFader(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].fader.load(std::memory_order_relaxed) : 0.85f; }
+
+void DustyDeckEngine::setMuted(int deck, bool m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].muted.store(m, std::memory_order_relaxed); }
+bool DustyDeckEngine::isMuted(int deck) const { return (deck >= 0 && deck < kNumDecks) && decks[static_cast<size_t>(deck)].muted.load(std::memory_order_relaxed); }
+
+void DustyDeckEngine::setPfl(int deck, bool p) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].pfl.store(p, std::memory_order_relaxed); }
+bool DustyDeckEngine::isPfl(int deck) const { return (deck >= 0 && deck < kNumDecks) && decks[static_cast<size_t>(deck)].pfl.load(std::memory_order_relaxed); }
+
+void DustyDeckEngine::setEqLow(int deck, float v) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].eqLow.store(juce::jlimit(0.0f, 1.0f, v), std::memory_order_relaxed); }
+float DustyDeckEngine::getEqLow(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].eqLow.load(std::memory_order_relaxed) : 0.5f; }
+
+void DustyDeckEngine::setEqMid(int deck, float v) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].eqMid.store(juce::jlimit(0.0f, 1.0f, v), std::memory_order_relaxed); }
+float DustyDeckEngine::getEqMid(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].eqMid.load(std::memory_order_relaxed) : 0.5f; }
+
+void DustyDeckEngine::setEqHigh(int deck, float v) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].eqHigh.store(juce::jlimit(0.0f, 1.0f, v), std::memory_order_relaxed); }
+float DustyDeckEngine::getEqHigh(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].eqHigh.load(std::memory_order_relaxed) : 0.5f; }
+
+void DustyDeckEngine::setCrossfaderAssign(int deck, int assign) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].xfaderAssign.store(juce::jlimit(0, 2, assign), std::memory_order_relaxed); }
+int DustyDeckEngine::getCrossfaderAssign(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].xfaderAssign.load(std::memory_order_relaxed) : 1; }
+
+void DustyDeckEngine::setFilter(int deck, float b) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].filter.store(juce::jlimit(-1.0f, 1.0f, b), std::memory_order_relaxed); }
+float DustyDeckEngine::getFilter(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].filter.load(std::memory_order_relaxed) : 0.0f; }
+
+void DustyDeckEngine::setDelayMix(int deck, float m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].delayMix.store(juce::jlimit(0.0f, 1.0f, m), std::memory_order_relaxed); }
+float DustyDeckEngine::getDelayMix(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].delayMix.load(std::memory_order_relaxed) : 0.0f; }
+
+void DustyDeckEngine::setReverbMix(int deck, float m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].reverbMix.store(juce::jlimit(0.0f, 1.0f, m), std::memory_order_relaxed); }
+float DustyDeckEngine::getReverbMix(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].reverbMix.load(std::memory_order_relaxed) : 0.0f; }
+
+void DustyDeckEngine::setGritMix(int deck, float m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].gritMix.store(juce::jlimit(0.0f, 1.0f, m), std::memory_order_relaxed); }
+float DustyDeckEngine::getGritMix(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].gritMix.load(std::memory_order_relaxed) : 0.0f; }
+
+void DustyDeckEngine::setCrossfader(float pos) { crossfader.store(juce::jlimit(-1.0f, 1.0f, pos), std::memory_order_relaxed); }
+void DustyDeckEngine::setMasterGain(float g) { masterGain.store(juce::jlimit(0.0f, 1.5f, g), std::memory_order_relaxed); }
+
+void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
+{
+    const int numOutCh = outputBuffer.getNumChannels();
+    const int numSamples = outputBuffer.getNumSamples();
+    if (numOutCh <= 0 || numSamples <= 0)
+        return;
+
+    const float xf = crossfader.load(std::memory_order_relaxed);
+    const float xfNorm = (xf + 1.0f) * 0.5f; // 0 = A, 1 = B
+    const float xfGainA = std::cos(xfNorm * static_cast<float>(kPi * 0.5));
+    const float xfGainB = std::sin(xfNorm * static_cast<float>(kPi * 0.5));
+    const float mGain = masterGain.load(std::memory_order_relaxed);
+
+    float* outL = outputBuffer.getWritePointer(0);
+    float* outR = numOutCh > 1 ? outputBuffer.getWritePointer(1) : nullptr;
+    float maxMasterL = 0.0f;
+    float maxMasterR = 0.0f;
+
+    for (size_t di = 0; di < static_cast<size_t>(kNumDecks); ++di)
+    {
+        auto& d = decks[di];
+        if (!d.playing.load(std::memory_order_relaxed))
+            continue;
+
+        const juce::SpinLock::ScopedTryLockType lock(d.dataLock);
+        if (!lock.isLocked() || d.audio == nullptr || d.audio->numSamples <= 1)
+            continue;
+
+        const auto& buf = d.audio->buffer;
+        const juce::int64 totalFrames = d.audio->numSamples;
+        const float* srcL = buf.getReadPointer(0);
+        const float* srcR = buf.getReadPointer(1);
+        const double srRatio = d.audio->sampleRate / juce::jmax(8000.0, hostSampleRate);
+        const float nudgeBend = d.nudge.load(std::memory_order_relaxed) * 0.04f;
+        const double step = static_cast<double>(juce::jlimit(0.25f, 2.0f, d.tempoRatio.load(std::memory_order_relaxed) + nudgeBend)) * srRatio;
+
+        const float eqL = d.eqLow.load(std::memory_order_relaxed);
+        const float eqM = d.eqMid.load(std::memory_order_relaxed);
+        const float eqH = d.eqHigh.load(std::memory_order_relaxed);
+        const float flt = d.filter.load(std::memory_order_relaxed);
+
+        if (std::abs(eqL - d.lastEqLow) > 1.0e-4f)
+        {
+            const double db = static_cast<double>(eqNormToDb(eqL));
+            d.lowShelf[0].setLowShelf(hostSampleRate, 220.0, db);
+            d.lowShelf[1].setLowShelf(hostSampleRate, 220.0, db);
+            d.lastEqLow = eqL;
+        }
+        if (std::abs(eqM - d.lastEqMid) > 1.0e-4f)
+        {
+            const double db = static_cast<double>(eqNormToDb(eqM));
+            d.midPeak[0].setPeaking(hostSampleRate, 1000.0, 0.9, db);
+            d.midPeak[1].setPeaking(hostSampleRate, 1000.0, 0.9, db);
+            d.lastEqMid = eqM;
+        }
+        if (std::abs(eqH - d.lastEqHigh) > 1.0e-4f)
+        {
+            const double db = static_cast<double>(eqNormToDb(eqH));
+            d.highShelf[0].setHighShelf(hostSampleRate, 3800.0, db);
+            d.highShelf[1].setHighShelf(hostSampleRate, 3800.0, db);
+            d.lastEqHigh = eqH;
+        }
+        const bool filterActive = std::abs(flt) > 0.03f;
+        if (std::abs(flt - d.lastFilter) > 1.0e-4f)
+        {
+            if (flt < -0.03f)
+            {
+                const double t = 1.0 - static_cast<double>(-flt);
+                const double fc = 140.0 * std::pow(18000.0 / 140.0, t);
+                d.biFilter[0].setLowPass(hostSampleRate, fc, 1.35);
+                d.biFilter[1].setLowPass(hostSampleRate, fc, 1.35);
+            }
+            else if (flt > 0.03f)
+            {
+                const double t = static_cast<double>(flt);
+                const double fc = 30.0 * std::pow(7500.0 / 30.0, t);
+                d.biFilter[0].setHighPass(hostSampleRate, fc, 1.35);
+                d.biFilter[1].setHighPass(hostSampleRate, fc, 1.35);
+            }
+            d.lastFilter = flt;
+        }
+
+        const float dlyMix = d.delayMix.load(std::memory_order_relaxed);
+        const float revMix = d.reverbMix.load(std::memory_order_relaxed);
+        const float grit = d.gritMix.load(std::memory_order_relaxed);
+        const float effBpm = static_cast<float>(juce::jmax(40.0, d.detectedBpm.load(std::memory_order_relaxed) * d.tempoRatio.load(std::memory_order_relaxed)));
+        const size_t delayLen = d.delayL.size();
+        const size_t delaySamples = delayLen > 128
+            ? static_cast<size_t>(juce::jlimit(64.0, static_cast<double>(delayLen - 32), (60.0 / effBpm) * 0.75 * hostSampleRate))
+            : 1;
+
+        const bool muted = d.muted.load(std::memory_order_relaxed);
+        const int assign = d.xfaderAssign.load(std::memory_order_relaxed);
+        const float xfG = (assign == 0) ? xfGainA : ((assign == 2) ? xfGainB : 1.0f);
+        const float targetGain = muted ? 0.0f : (d.gain.load(std::memory_order_relaxed) * d.fader.load(std::memory_order_relaxed) * xfG * mGain);
+        const float eqKillL = (eqL <= 0.02f) ? 0.0f : 1.0f;
+        const float eqKillM = (eqM <= 0.02f) ? 0.0f : 1.0f;
+        const float eqKillH = (eqH <= 0.02f) ? 0.0f : 1.0f;
+        const float killAll = (eqKillL < 0.5f && eqKillM < 0.5f && eqKillH < 0.5f) ? 0.0f : 1.0f;
+
+        const bool loopOn = d.loopActive.load(std::memory_order_relaxed);
+        const double loopIn = d.loopInSample.load(std::memory_order_relaxed);
+        const double loopOut = d.loopOutSample.load(std::memory_order_relaxed);
+
+        const int sMode = juce::jlimit(0, 5, d.stretchMode.load(std::memory_order_relaxed));
+        const float effTempo = juce::jlimit(0.25f, 2.0f, d.tempoRatio.load(std::memory_order_relaxed) + nudgeBend);
+        ft::StretchEngine* sEng = (sMode > 0 && d.stretchPool != nullptr) ? d.stretchPool->getEngine(sMode) : nullptr;
+
+        double pos = d.playhead.load(std::memory_order_relaxed);
+        if (sEng != nullptr)
+        {
+            const bool needRestart = d.stretchDirty.exchange(false, std::memory_order_acq_rel)
+                                  || d.activeStretchMode != sMode
+                                  || !sEng->isRunning();
+            if (needRestart)
+            {
+                d.stretchPool->stopAll();
+                ft::SampleSource sampleSrc;
+                sampleSrc.left = srcL;
+                sampleSrc.right = srcR;
+                sampleSrc.frames = static_cast<int>(totalFrames);
+                sampleSrc.sampleRate = d.audio->sampleRate;
+                const int rStart = loopOn ? juce::jlimit(0, sampleSrc.frames - 1, static_cast<int>(loopIn)) : 0;
+                const int rEnd = (loopOn && loopOut > loopIn + 256.0)
+                    ? juce::jlimit(rStart + 1, sampleSrc.frames, static_cast<int>(loopOut))
+                    : sampleSrc.frames;
+                const int log2Sz = (sMode == 2 || sMode == 5) ? 11 : 12; // 2048 for WSOLA/ESOLA, 4096 for Paul/Granular
+                sEng->start(&d.stretchPool->tables, log2Sz, sampleSrc, rStart, rEnd, loopOn, false,
+                            juce::jlimit(static_cast<double>(rStart), static_cast<double>(rEnd - 1), pos),
+                            srRatio, static_cast<uint32_t>(0x464B5300u + static_cast<uint32_t>(di)));
+                sEng->setBlur(sMode == 3 ? 0.35f : 0.0f);
+                d.activeStretchMode = sMode;
+            }
+            sEng->setRate(srRatio);
+            sEng->setStretch(1.0 / static_cast<double>(effTempo), false);
+        }
+        else if (d.activeStretchMode != 0)
+        {
+            if (d.stretchPool != nullptr)
+                d.stretchPool->stopAll();
+            d.activeStretchMode = 0;
+        }
+
+        float deckMaxL = 0.0f;
+        float deckMaxR = 0.0f;
+        const size_t c1Len = d.combL1.size();
+        const size_t c2Len = d.combL2.size();
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float l = 0.0f;
+            float r = 0.0f;
+
+            if (sEng != nullptr)
+            {
+                if (sEng->isFinished())
+                {
+                    d.playing.store(false, std::memory_order_relaxed);
+                    pos = 0.0;
+                    break;
+                }
+                sEng->render(l, r);
+                pos = sEng->currentPosition();
+            }
+            else
+            {
+                if (loopOn && loopOut > loopIn + 256.0 && pos >= loopOut)
+                    pos = loopIn + std::fmod(pos - loopIn, loopOut - loopIn);
+
+                if (pos >= static_cast<double>(totalFrames - 1))
+                {
+                    d.playing.store(false, std::memory_order_relaxed);
+                    pos = 0.0;
+                    break;
+                }
+
+                const auto idx0 = static_cast<int>(pos);
+                const int idx1 = juce::jmin(idx0 + 1, static_cast<int>(totalFrames - 1));
+                const float frac = static_cast<float>(pos - static_cast<double>(idx0));
+                l = srcL[idx0] + (srcL[idx1] - srcL[idx0]) * frac;
+                r = srcR[idx0] + (srcR[idx1] - srcR[idx0]) * frac;
+            }
+
+            // 3-band DJ EQ
+            l = d.highShelf[0].process(d.midPeak[0].process(d.lowShelf[0].process(l))) * killAll;
+            r = d.highShelf[1].process(d.midPeak[1].process(d.lowShelf[1].process(r))) * killAll;
+
+            // Bipolar DJ Filter
+            if (filterActive)
+            {
+                l = d.biFilter[0].process(l);
+                r = d.biFilter[1].process(r);
+            }
+
+            // Dusty vinyl grit (sample-rate reduction + gentle saturation)
+            if (grit > 0.01f)
+            {
+                const int hold = 1 + static_cast<int>(grit * 10.0f);
+                if (d.gritCounter++ >= hold)
+                {
+                    d.gritCounter = 0;
+                    const float steps = 64.0f - grit * 50.0f;
+                    d.gritHoldL = std::round(l * steps) / steps;
+                    d.gritHoldR = std::round(r * steps) / steps;
+                }
+                const float satL = std::tanh(d.gritHoldL * (1.0f + grit * 2.2f));
+                const float satR = std::tanh(d.gritHoldR * (1.0f + grit * 2.2f));
+                l += (satL - l) * grit;
+                r += (satR - r) * grit;
+            }
+
+            // Tempo-synced stereo echo/delay
+            if (delayLen > 128)
+            {
+                const size_t readIdx = (d.delayWrite + delayLen - delaySamples) % delayLen;
+                const float dL = d.delayL[readIdx];
+                const float dR = d.delayR[readIdx];
+                const float fb = 0.46f * (0.35f + 0.65f * dlyMix);
+                d.delayL[d.delayWrite] = l + dR * fb;
+                d.delayR[d.delayWrite] = r + dL * fb;
+                d.delayWrite = (d.delayWrite + 1) % delayLen;
+                if (dlyMix > 0.005f)
+                {
+                    l += dL * dlyMix * 0.72f;
+                    r += dR * dlyMix * 0.72f;
+                }
+            }
+
+            // Lightweight stereo reverb wash
+            if (c1Len > 8 && c2Len > 8 && revMix > 0.005f)
+            {
+                const float inMono = 0.5f * (l + r);
+                const float oL1 = d.combL1[d.combPos1];
+                const float oR1 = d.combR1[d.combPos1];
+                const float oL2 = d.combL2[d.combPos2];
+                const float oR2 = d.combR2[d.combPos2];
+                const float damp = 0.45f;
+                d.revLpL = d.revLpL * damp + (oL1 + oL2) * 0.5f * (1.0f - damp);
+                d.revLpR = d.revLpR * damp + (oR1 + oR2) * 0.5f * (1.0f - damp);
+                d.combL1[d.combPos1] = inMono + d.revLpL * 0.74f;
+                d.combR1[d.combPos1] = inMono + d.revLpR * 0.76f;
+                d.combL2[d.combPos2] = inMono + oL2 * 0.70f;
+                d.combR2[d.combPos2] = inMono + oR2 * 0.72f;
+                d.combPos1 = (d.combPos1 + 1) % c1Len;
+                d.combPos2 = (d.combPos2 + 1) % c2Len;
+                l += d.revLpL * revMix * 0.65f;
+                r += d.revLpR * revMix * 0.65f;
+            }
+
+            d.smoothGain += (targetGain - d.smoothGain) * 0.01f;
+            const float ol = l * d.smoothGain;
+            const float or_ = r * d.smoothGain;
+
+            outL[i] += ol;
+            if (outR != nullptr)
+                outR[i] += or_;
+
+            deckMaxL = juce::jmax(deckMaxL, std::abs(ol));
+            deckMaxR = juce::jmax(deckMaxR, std::abs(or_));
+            if (sEng == nullptr)
+                pos += step;
+        }
+
+        d.playhead.store(pos, std::memory_order_relaxed);
+        updatePeakAtomic(d.peakL, deckMaxL);
+        updatePeakAtomic(d.peakR, deckMaxR);
+    }
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        maxMasterL = juce::jmax(maxMasterL, std::abs(outL[i]));
+        if (outR != nullptr)
+            maxMasterR = juce::jmax(maxMasterR, std::abs(outR[i]));
+    }
+    updatePeakAtomic(masterPeakL, maxMasterL);
+    updatePeakAtomic(masterPeakR, numOutCh > 1 ? maxMasterR : maxMasterL);
+}
+
+DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
+{
+    DustyDeckStatus st;
+    if (deck < 0 || deck >= kNumDecks)
+        return st;
+    auto& d = decks[static_cast<size_t>(deck)];
+    st.playing = d.playing.load(std::memory_order_relaxed);
+    st.detectedBpm = d.detectedBpm.load(std::memory_order_relaxed);
+    st.tempoRatio = d.tempoRatio.load(std::memory_order_relaxed);
+    st.effectiveBpm = st.detectedBpm * static_cast<double>(st.tempoRatio);
+    st.loopActive = d.loopActive.load(std::memory_order_relaxed);
+    st.loopBeats = d.loopBeats.load(std::memory_order_relaxed);
+    st.peakL = d.peakL.exchange(0.0f, std::memory_order_relaxed);
+    st.peakR = d.peakR.exchange(0.0f, std::memory_order_relaxed);
+
+    const double ph = d.playhead.load(std::memory_order_relaxed);
+    const double lIn = d.loopInSample.load(std::memory_order_relaxed);
+    const double lOut = d.loopOutSample.load(std::memory_order_relaxed);
+
+    const juce::SpinLock::ScopedTryLockType lock(d.dataLock);
+    if (lock.isLocked() && d.audio != nullptr)
+    {
+        st.loaded = true;
+        st.trackName = d.audio->trackName;
+        st.durationSeconds = d.audio->durationSeconds;
+        const double denom = static_cast<double>(juce::jmax<juce::int64>(1, d.audio->numSamples));
+        st.positionNorm = juce::jlimit(0.0, 1.0, ph / denom);
+        st.positionSeconds = ph / juce::jmax(1.0, d.audio->sampleRate);
+        st.loopInNorm = juce::jlimit(0.0, 1.0, lIn / denom);
+        st.loopOutNorm = juce::jlimit(0.0, 1.0, lOut / denom);
+        st.overviewPeaks = d.audio->overviewPeaks;
+        for (int c = 0; c < kNumHotCues; ++c)
+        {
+            const double cp = d.cueSamples[static_cast<size_t>(c)].load(std::memory_order_relaxed);
+            st.cueNorms[static_cast<size_t>(c)] = cp >= 0.0 ? juce::jlimit(0.0, 1.0, cp / denom) : -1.0;
+        }
+    }
+    return st;
+}
+
+void DustyDeckEngine::consumeMasterPeaks(float& outL, float& outR)
+{
+    outL = masterPeakL.exchange(0.0f, std::memory_order_relaxed);
+    outR = masterPeakR.exchange(0.0f, std::memory_order_relaxed);
+}
+} // namespace studio

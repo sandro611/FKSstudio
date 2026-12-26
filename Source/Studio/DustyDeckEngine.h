@@ -1,0 +1,230 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+namespace studio
+{
+struct DustyDeckAudioData
+{
+    juce::AudioBuffer<float> buffer;
+    double sampleRate = 44100.0;
+    juce::int64 numSamples = 0;
+    double durationSeconds = 0.0;
+    double detectedBpm = 120.0;
+    juce::String trackName;
+    juce::String fullPath;
+    std::vector<float> overviewPeaks;
+};
+
+struct DustyDeckBiquad
+{
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
+    float a1 = 0.0f, a2 = 0.0f;
+    float z1 = 0.0f, z2 = 0.0f;
+
+    void reset() noexcept { z1 = z2 = 0.0f; }
+
+    void setLowShelf(double sr, double freq, double gainDb) noexcept;
+    void setHighShelf(double sr, double freq, double gainDb) noexcept;
+    void setPeaking(double sr, double freq, double q, double gainDb) noexcept;
+    void setLowPass(double sr, double freq, double q) noexcept;
+    void setHighPass(double sr, double freq, double q) noexcept;
+
+    inline float process(float x) noexcept
+    {
+        const float y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
+
+struct DustyDeckStatus
+{
+    bool loaded = false;
+    bool playing = false;
+    juce::String trackName;
+    double durationSeconds = 0.0;
+    double positionNorm = 0.0;
+    double positionSeconds = 0.0;
+    double detectedBpm = 120.0;
+    double effectiveBpm = 120.0;
+    float tempoRatio = 1.0f;
+    bool loopActive = false;
+    double loopInNorm = 0.0;
+    double loopOutNorm = 0.0;
+    double loopBeats = 4.0;
+    std::array<double, 4> cueNorms { -1.0, -1.0, -1.0, -1.0 };
+    std::vector<float> overviewPeaks;
+    float peakL = 0.0f;
+    float peakR = 0.0f;
+};
+
+struct DustyDeckStretchPool;
+
+class DustyDeckEngine
+{
+public:
+    static constexpr int kNumDecks = 4;
+    static constexpr int kNumHotCues = 4;
+
+    DustyDeckEngine();
+    ~DustyDeckEngine();
+
+    void prepare(double sampleRate, int maxBlockSize);
+    void release();
+    void process(juce::AudioBuffer<float>& outputBuffer);
+
+    bool loadTrack(int deck, const juce::File& file, juce::String& errorOut);
+    void ejectTrack(int deck);
+
+    void setPlaying(int deck, bool shouldPlay);
+    bool isPlaying(int deck) const;
+    void togglePlay(int deck);
+
+    void seekNormalized(int deck, double normPos);
+    void setMainCue(int deck);
+    void triggerMainCue(int deck);
+
+    void triggerHotCue(int deck, int cueIdx);
+    void clearHotCue(int deck, int cueIdx);
+    void clearAllHotCues(int deck);
+
+    void setLoopIn(int deck);
+    void setLoopOut(int deck);
+    void toggleLoop(int deck);
+    void setAutoLoopBeats(int deck, double beats);
+    void exitLoop(int deck);
+
+    void setTempoRatio(int deck, float ratio);
+    float getTempoRatio(int deck) const;
+    void setNudge(int deck, float bend); // -1, 0, +1
+    void setManualBpm(int deck, double bpm);
+
+    // 0 = Off (vinyl pitch), 1 = Paulstretch, 2 = WSOLA, 3 = Paul Original, 4 = Granular, 5 = ESOLA
+    void setStretchMode(int deck, int mode);
+    int getStretchMode(int deck) const;
+
+    void setMasterDeck(int deck);
+    int getMasterDeck() const { return masterDeck.load(std::memory_order_relaxed); }
+    void syncDeckToMaster(int deck, double fallbackHostBpm);
+    void syncAllDecks(double fallbackHostBpm);
+
+    // Per-channel mixer
+    void setGain(int deck, float gain);
+    float getGain(int deck) const;
+    void setFader(int deck, float fader);
+    float getFader(int deck) const;
+    void setMuted(int deck, bool muted);
+    bool isMuted(int deck) const;
+    void setPfl(int deck, bool enabled);
+    bool isPfl(int deck) const;
+    void setEqLow(int deck, float norm);   // 0..1 (0.5 neutral, 0 kill)
+    float getEqLow(int deck) const;
+    void setEqMid(int deck, float norm);   // 0..1 (0.5 neutral, 0 kill)
+    float getEqMid(int deck) const;
+    void setEqHigh(int deck, float norm);  // 0..1 (0.5 neutral, 0 kill)
+    float getEqHigh(int deck) const;
+    void setCrossfaderAssign(int deck, int assign); // 0 = A, 1 = THRU, 2 = B
+    int getCrossfaderAssign(int deck) const;
+
+    // Per-deck FX
+    void setFilter(int deck, float bipolar); // -1 LPF, 0 off, +1 HPF
+    float getFilter(int deck) const;
+    void setDelayMix(int deck, float mix);
+    float getDelayMix(int deck) const;
+    void setReverbMix(int deck, float mix);
+    float getReverbMix(int deck) const;
+    void setGritMix(int deck, float mix);
+    float getGritMix(int deck) const;
+
+    // Master mixer
+    void setCrossfader(float pos); // -1 A .. +1 B
+    float getCrossfader() const { return crossfader.load(std::memory_order_relaxed); }
+    void setMasterGain(float gain);
+    float getMasterGain() const { return masterGain.load(std::memory_order_relaxed); }
+
+    DustyDeckStatus getDeckStatus(int deck);
+    void consumeMasterPeaks(float& outL, float& outR);
+    double getMasterBpm(double fallbackHostBpm) const;
+
+private:
+    struct DeckState
+    {
+        juce::SpinLock dataLock;
+        std::shared_ptr<const DustyDeckAudioData> audio;
+
+        std::atomic<bool> playing { false };
+        std::atomic<double> playhead { 0.0 };
+        std::atomic<double> detectedBpm { 120.0 };
+        std::atomic<float> tempoRatio { 1.0f };
+        std::atomic<float> nudge { 0.0f };
+        std::atomic<int> stretchMode { 0 };
+        std::atomic<bool> stretchDirty { true };
+        int activeStretchMode = 0;
+        std::unique_ptr<DustyDeckStretchPool> stretchPool;
+
+        std::atomic<double> mainCueSample { 0.0 };
+        std::array<std::atomic<double>, kNumHotCues> cueSamples;
+
+        std::atomic<bool> loopActive { false };
+        std::atomic<double> loopInSample { 0.0 };
+        std::atomic<double> loopOutSample { 0.0 };
+        std::atomic<double> loopBeats { 4.0 };
+
+        std::atomic<float> gain { 1.0f };
+        std::atomic<float> fader { 0.85f };
+        std::atomic<bool> muted { false };
+        std::atomic<bool> pfl { false };
+        std::atomic<float> eqLow { 0.5f };
+        std::atomic<float> eqMid { 0.5f };
+        std::atomic<float> eqHigh { 0.5f };
+        std::atomic<int> xfaderAssign { 1 }; // 0=A, 1=THRU, 2=B
+
+        std::atomic<float> filter { 0.0f };
+        std::atomic<float> delayMix { 0.0f };
+        std::atomic<float> reverbMix { 0.0f };
+        std::atomic<float> gritMix { 0.0f };
+
+        std::atomic<float> peakL { 0.0f };
+        std::atomic<float> peakR { 0.0f };
+
+        // Audio-thread DSP state
+        std::array<DustyDeckBiquad, 2> lowShelf, midPeak, highShelf, biFilter;
+        float lastEqLow = -1.0f, lastEqMid = -1.0f, lastEqHigh = -1.0f, lastFilter = -99.0f;
+        float smoothGain = 0.85f;
+        int gritCounter = 0;
+        float gritHoldL = 0.0f, gritHoldR = 0.0f;
+
+        // Pre-allocated delay buffer (stereo, up to 2 seconds)
+        std::vector<float> delayL;
+        std::vector<float> delayR;
+        size_t delayWrite = 0;
+
+        // Lightweight Schroeder reverb comb buffers
+        std::vector<float> combL1, combR1, combL2, combR2;
+        size_t combPos1 = 0, combPos2 = 0;
+        float revLpL = 0.0f, revLpR = 0.0f;
+
+        DeckState();
+        ~DeckState();
+    };
+
+    static double estimateBpm(const juce::AudioBuffer<float>& buf, double sr);
+    static std::vector<float> buildOverview(const juce::AudioBuffer<float>& buf, int numBins);
+    static void updatePeakAtomic(std::atomic<float>& target, float value) noexcept;
+
+    double hostSampleRate = 44100.0;
+    std::array<DeckState, kNumDecks> decks;
+    std::atomic<int> masterDeck { 0 };
+    std::atomic<float> crossfader { 0.0f };
+    std::atomic<float> masterGain { 1.0f };
+    std::atomic<float> masterPeakL { 0.0f };
+    std::atomic<float> masterPeakR { 0.0f };
+};
+} // namespace studio
