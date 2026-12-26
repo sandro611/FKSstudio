@@ -186,6 +186,21 @@ public:
 
     void updateStatus(const DustyDeckStatus& st, juce::Colour deckAcc)
     {
+        if (st.lockContended)
+            return;
+
+        const bool changed = (status.loaded != st.loaded)
+                          || (status.trackName != st.trackName)
+                          || (status.overviewPeaks.size() != st.overviewPeaks.size())
+                          || (std::abs(status.positionNorm - st.positionNorm) > 0.0004)
+                          || (status.loopActive != st.loopActive)
+                          || (std::abs(status.loopInNorm - st.loopInNorm) > 0.0004)
+                          || (std::abs(status.loopOutNorm - st.loopOutNorm) > 0.0004)
+                          || (status.cueNorms != st.cueNorms)
+                          || (acc != deckAcc);
+        if (!changed)
+            return;
+
         status = st;
         acc = deckAcc;
         repaint();
@@ -1020,8 +1035,11 @@ void DustyDeckView::timerCallback()
         const auto onAcc = dAcc.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white;
         auto& dc = *deckCards[static_cast<size_t>(i)];
 
-        dc.trackLabel.setText(st.loaded ? st.trackName : "Empty Deck", juce::dontSendNotification);
-        dc.bpmLabel.setText(juce::String(st.effectiveBpm, 1) + " BPM", juce::dontSendNotification);
+        if (!st.lockContended)
+        {
+            dc.trackLabel.setText(st.loaded ? st.trackName : "Empty Deck", juce::dontSendNotification);
+            dc.bpmLabel.setText(juce::String(st.effectiveBpm, 1) + " BPM", juce::dontSendNotification);
+        }
         const bool hpOn = dj.isPfl(i);
         dc.hpBtn.setToggleState(hpOn, juce::dontSendNotification);
         dc.hpBtn.setColour(juce::TextButton::buttonColourId, hpOn ? commandColour : raisedCol);
@@ -1058,8 +1076,11 @@ void DustyDeckView::timerCallback()
         if (std::abs(dc.tempoSlider.getValue() - static_cast<double>(st.tempoRatio)) > 0.002 && !dc.tempoSlider.isMouseButtonDown())
             dc.tempoSlider.setValue(static_cast<double>(st.tempoRatio), juce::dontSendNotification);
 
-        dc.waveform->updateStatus(st, dAcc);
-        dc.platter->setState(st.playing, static_cast<float>(st.positionNorm), dAcc, bgCol, raisedCol, lineCol, textCol);
+        if (!st.lockContended)
+        {
+            dc.waveform->updateStatus(st, dAcc);
+            dc.platter->setState(st.playing, static_cast<float>(st.positionNorm), dAcc, bgCol, raisedCol, lineCol, textCol);
+        }
 
         const float pk = juce::jmax(st.peakL, st.peakR);
         smoothedDeckPeaks[static_cast<size_t>(i)] = juce::jmax(pk, smoothedDeckPeaks[static_cast<size_t>(i)] * 0.80f);

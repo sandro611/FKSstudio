@@ -46,6 +46,7 @@ struct DustyDeckBiquad
 
 struct DustyDeckStatus
 {
+    bool lockContended = false;
     bool loaded = false;
     bool playing = false;
     juce::String trackName;
@@ -106,6 +107,13 @@ public:
     float getTempoRatio(int deck) const;
     void setNudge(int deck, float bend); // -1, 0, +1
     void setManualBpm(int deck, double bpm);
+
+    // Lightweight sample-browser audition & BPM analyzer (shares Studio audio device)
+    bool startPreview(const juce::File& file, double& outBpm, juce::String& errorOut);
+    void stopPreview();
+    bool isPreviewPlaying() const { return previewPlaying.load(std::memory_order_relaxed); }
+    juce::String getPreviewFilePath() const;
+    static double analyzeFileBpm(const juce::File& file);
 
     // 0 = Off (vinyl pitch), 1 = Paulstretch, 2 = WSOLA, 3 = Paul Original, 4 = Granular, 5 = ESOLA
     void setStretchMode(int deck, int mode);
@@ -229,5 +237,11 @@ private:
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
+
+    juce::SpinLock previewLock;
+    std::shared_ptr<DustyDeckAudioData> previewAudio;
+    std::atomic<bool> previewPlaying { false };
+    std::atomic<double> previewPos { 0.0 };
+    juce::String previewPath;
 };
 } // namespace studio

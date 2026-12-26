@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include <functional>
+#include <map>
 #include <vector>
 
 #include "../Shared.h"
@@ -10,7 +11,8 @@
 
 namespace studio
 {
-class SampleBrowserPanel final : public juce::Component
+class SampleBrowserPanel final : public juce::Component,
+                                 private juce::Timer
 {
 public:
     explicit SampleBrowserPanel(StudioEngine& engineToUse);
@@ -67,11 +69,18 @@ private:
     void chooseFolder();
     void navigateTo(const juce::File& dir);
     void updateFilteredEntries();
+    void timerCallback() override;
+    void togglePreviewSelected();
+    void requestBpmAnalysis(const juce::File& file);
+    void updatePreviewBar(const juce::File& file);
 
     StudioEngine& engine;
     juce::File currentDir;
     std::vector<Entry> allEntries;
     std::vector<Entry> filteredEntries;
+    std::map<juce::String, double> bpmCache;
+    std::map<juce::String, bool> bpmInFlight;
+    juce::File selectedAudioFile;
     EntryListModel listModel;
 
     juce::Label titleLabel { {}, "SAMPLES" };
@@ -83,6 +92,9 @@ private:
     juce::Label pathLabel;
     juce::TextEditor searchBox;
     DragListBox fileList;
+    juce::TextButton previewBtn { "PLAY" };
+    juce::Label bpmLabel { {}, "-- BPM" };
+    juce::Label previewNameLabel { {}, "Select a track" };
     juce::Label footerLabel;
 
     std::unique_ptr<juce::FileChooser> chooser;

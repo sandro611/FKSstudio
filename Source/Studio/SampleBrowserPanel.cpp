@@ -61,9 +61,21 @@ void SampleBrowserPanel::EntryListModel::paintListBoxItem(int row, juce::Graphic
         g.drawLine(wx + 3.0f, cy - 5.0f, wx + 3.0f, cy + 5.0f, 1.3f);
         g.drawLine(wx + 6.0f, cy - 3.0f, wx + 6.0f, cy + 3.0f, 1.3f);
 
+        const auto path = e.file.getFullPathName();
+        const auto it = owner.bpmCache.find(path);
+        const bool hasBpm = (it != owner.bpmCache.end() && it->second > 0.0);
+        const int rightReserve = hasBpm ? 104 : 52;
+
         g.setColour(selected ? textColour : textColour.withAlpha(0.9f));
         g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::plain)));
-        g.drawText(e.displayName, 21, 0, juce::jmax(10, width - 70), height, juce::Justification::centredLeft, true);
+        g.drawText(e.displayName, 21, 0, juce::jmax(10, width - 21 - rightReserve), height, juce::Justification::centredLeft, true);
+
+        if (hasBpm)
+        {
+            g.setColour(accent);
+            g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+            g.drawText(juce::String(it->second, 1) + " BPM", width - 102, 0, 50, height, juce::Justification::centredRight, true);
+        }
 
         g.setColour(dimText);
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::plain)));
@@ -88,11 +100,21 @@ void SampleBrowserPanel::EntryListModel::selectedRowsChanged(int lastRowSelected
     {
         const auto& e = owner.filteredEntries[static_cast<size_t>(lastRowSelected)];
         if (e.isDirectory)
+        {
+            owner.selectedAudioFile = juce::File();
+            owner.bpmLabel.setText("-- BPM", juce::dontSendNotification);
+            owner.previewNameLabel.setText("Folder selected", juce::dontSendNotification);
             owner.footerLabel.setText("Folder  |  double-click to open", juce::dontSendNotification);
+        }
         else
+        {
+            owner.selectedAudioFile = e.file;
+            owner.updatePreviewBar(e.file);
+            owner.requestBpmAnalysis(e.file);
             owner.footerLabel.setText(e.file.getFileExtension().toUpperCase().trimCharactersAtStart(".")
                                       + "  |  " + e.meta + "  |  drag to lane/cell",
                                       juce::dontSendNotification);
+        }
     }
 }
 
@@ -220,6 +242,18 @@ SampleBrowserPanel::SampleBrowserPanel(StudioEngine& engineToUse)
     fileList.setOutlineThickness(1);
     addAndMakeVisible(fileList);
 
+    previewBtn.setTooltip("Preview selected audio file");
+    previewBtn.onClick = [this] { togglePreviewSelected(); };
+    addAndMakeVisible(previewBtn);
+
+    bpmLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    bpmLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(bpmLabel);
+
+    previewNameLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::plain)));
+    previewNameLabel.setMinimumHorizontalScale(0.75f);
+    addAndMakeVisible(previewNameLabel);
+
     footerLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::plain)));
     footerLabel.setText("Drag audio onto Arranger or SEQ", juce::dontSendNotification);
     addAndMakeVisible(footerLabel);
@@ -230,6 +264,8 @@ SampleBrowserPanel::SampleBrowserPanel(StudioEngine& engineToUse)
 
 SampleBrowserPanel::~SampleBrowserPanel()
 {
+    stopTimer();
+    engine.getDustyDeck().stopPreview();
     fileList.setModel(nullptr);
     setLookAndFeel(nullptr);
 }
@@ -255,11 +291,13 @@ void SampleBrowserPanel::applyFksTheme()
     pathLabel.setColour(juce::Label::textColourId, dimText);
     footerLabel.setColour(juce::Label::textColourId, dimText);
 
-    for (auto* b : { &folderBtn, &upBtn, &refreshBtn, &closeBtn })
+    for (auto* b : { &folderBtn, &upBtn, &refreshBtn, &closeBtn, &previewBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, panelRaised);
         b->setColour(juce::TextButton::textColourOffId, textColour);
     }
+    bpmLabel.setColour(juce::Label::textColourId, accent);
+    previewNameLabel.setColour(juce::Label::textColourId, textColour);
     searchBox.setTextToShowWhenEmpty("Filter samples...", dimText);
     searchBox.setColour(juce::TextEditor::backgroundColourId, background);
     searchBox.setColour(juce::TextEditor::textColourId, textColour);
@@ -348,6 +386,105 @@ void SampleBrowserPanel::updateFilteredEntries()
                         juce::dontSendNotification);
 }
 
+void SampleBrowserPanel::updatePreviewBar(const juce::File& file)
+{
+    if (!file.existsAsFile())
+    {
+        bpmLabel.setText("-- BPM", juce::dontSendNotification);
+        previewNameLabel.setText("Select a track", juce::dontSendNotification);
+        return;
+    }
+    const auto path = file.getFullPathName();
+    previewNameLabel.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
+    const auto it = bpmCache.find(path);
+    if (it != bpmCache.end() && it->second > 0.0)
+        bpmLabel.setText(juce::String(it->second, 1) + " BPM", juce::dontSendNotification);
+    else
+        bpmLabel.setText("... BPM", juce::dontSendNotification);
+}
+
+void SampleBrowserPanel::requestBpmAnalysis(const juce::File& file)
+{
+    if (!file.existsAsFile())
+        return;
+    const auto path = file.getFullPathName();
+    if (bpmCache.find(path) != bpmCache.end() || bpmInFlight[path])
+        return;
+
+    bpmInFlight[path] = true;
+    juce::Component::SafePointer<SampleBrowserPanel> safe(this);
+    juce::Thread::launch([safe, file, path]()
+    {
+        const double bpm = DustyDeckEngine::analyzeFileBpm(file);
+        juce::MessageManager::callAsync([safe, path, bpm]()
+        {
+            if (safe == nullptr)
+                return;
+            safe->bpmInFlight.erase(path);
+            if (bpm > 0.0)
+                safe->bpmCache[path] = bpm;
+            if (safe->selectedAudioFile.getFullPathName() == path)
+            {
+                safe->bpmLabel.setText(bpm > 0.0 ? (juce::String(bpm, 1) + " BPM") : "-- BPM",
+                                       juce::dontSendNotification);
+            }
+            safe->fileList.repaint();
+        });
+    });
+}
+
+void SampleBrowserPanel::togglePreviewSelected()
+{
+    auto& dj = engine.getDustyDeck();
+    const bool playing = dj.isPreviewPlaying();
+    const auto selPath = selectedAudioFile.getFullPathName();
+    if (playing && (selPath.isEmpty() || dj.getPreviewFilePath() == selPath))
+    {
+        dj.stopPreview();
+        stopTimer();
+        previewBtn.setButtonText("PLAY");
+        previewBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        previewBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        return;
+    }
+
+    if (!selectedAudioFile.existsAsFile())
+        return;
+
+    double detectedBpm = 0.0;
+    juce::String err;
+    if (dj.startPreview(selectedAudioFile, detectedBpm, err))
+    {
+        if (detectedBpm > 0.0)
+        {
+            bpmCache[selPath] = detectedBpm;
+            bpmLabel.setText(juce::String(detectedBpm, 1) + " BPM", juce::dontSendNotification);
+            fileList.repaint();
+        }
+        const auto onAcc = accent.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white;
+        previewBtn.setButtonText("STOP");
+        previewBtn.setColour(juce::TextButton::buttonColourId, accent);
+        previewBtn.setColour(juce::TextButton::textColourOffId, onAcc);
+        previewNameLabel.setText(selectedAudioFile.getFileNameWithoutExtension(), juce::dontSendNotification);
+        startTimerHz(10);
+    }
+    else
+    {
+        previewNameLabel.setText("Preview failed: " + err, juce::dontSendNotification);
+    }
+}
+
+void SampleBrowserPanel::timerCallback()
+{
+    if (!engine.getDustyDeck().isPreviewPlaying())
+    {
+        stopTimer();
+        previewBtn.setButtonText("PLAY");
+        previewBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        previewBtn.setColour(juce::TextButton::textColourOffId, textColour);
+    }
+}
+
 void SampleBrowserPanel::chooseFolder()
 {
     chooser = std::make_unique<juce::FileChooser>("Choose Sample Directory", currentDir);
@@ -369,6 +506,7 @@ void SampleBrowserPanel::paint(juce::Graphics& g)
     g.setColour(lineColour);
     g.drawVerticalLine(0, 0.0f, static_cast<float>(getHeight()));
     g.drawHorizontalLine(33, 0.0f, static_cast<float>(getWidth()));
+    g.drawHorizontalLine(getHeight() - 55, 0.0f, static_cast<float>(getWidth()));
     g.drawHorizontalLine(getHeight() - 23, 0.0f, static_cast<float>(getWidth()));
 }
 
@@ -388,6 +526,13 @@ void SampleBrowserPanel::resized()
 
     auto footer = area.removeFromBottom(23).reduced(6, 2);
     footerLabel.setBounds(footer);
+
+    auto previewBar = area.removeFromBottom(32).reduced(6, 4);
+    previewBtn.setBounds(previewBar.removeFromLeft(46));
+    previewBar.removeFromLeft(6);
+    bpmLabel.setBounds(previewBar.removeFromRight(68));
+    previewBar.removeFromRight(4);
+    previewNameLabel.setBounds(previewBar);
 
     area = area.reduced(6, 4);
     pathLabel.setBounds(area.removeFromTop(16));

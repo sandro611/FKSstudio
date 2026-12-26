@@ -306,6 +306,91 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     return std::round(bpm * 10.0) / 10.0;
 }
 
+double DustyDeckEngine::analyzeFileBpm(const juce::File& file)
+{
+    if (!file.existsAsFile())
+        return 0.0;
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
+        return 0.0;
+
+    // Analyze up to 60 seconds for fast, accurate browser BPM estimation
+    const juce::int64 maxAnalyze = static_cast<juce::int64>(reader->sampleRate * 60.0);
+    const juce::int64 readSamples = std::min<juce::int64>(reader->lengthInSamples, maxAnalyze);
+    if (readSamples < static_cast<juce::int64>(reader->sampleRate * 0.5))
+        return 0.0;
+
+    juce::AudioBuffer<float> buf(2, static_cast<int>(readSamples));
+    const bool stereo = reader->numChannels > 1;
+    reader->read(&buf, 0, static_cast<int>(readSamples), 0, true, stereo);
+    if (!stereo)
+        buf.copyFrom(1, 0, buf, 0, 0, static_cast<int>(readSamples));
+    return estimateBpm(buf, reader->sampleRate);
+}
+
+bool DustyDeckEngine::startPreview(const juce::File& file, double& outBpm, juce::String& errorOut)
+{
+    outBpm = 0.0;
+    if (!file.existsAsFile())
+    {
+        errorOut = "File not found.";
+        return false;
+    }
+
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+    {
+        errorOut = "Unsupported or empty audio file.";
+        return false;
+    }
+
+    // Cap single preview buffer at 5 minutes to stay responsive and light on RAM
+    const juce::int64 maxSamples = static_cast<juce::int64>(reader->sampleRate * 300.0);
+    const juce::int64 loadSamples = std::min<juce::int64>(reader->lengthInSamples, maxSamples);
+
+    auto data = std::make_shared<DustyDeckAudioData>();
+    data->sampleRate = reader->sampleRate;
+    data->numSamples = loadSamples;
+    data->durationSeconds = static_cast<double>(loadSamples) / juce::jmax(1.0, reader->sampleRate);
+    data->trackName = file.getFileNameWithoutExtension();
+    data->fullPath = file.getFullPathName();
+    data->buffer.setSize(2, static_cast<int>(loadSamples));
+    const bool stereo = reader->numChannels > 1;
+    reader->read(&data->buffer, 0, static_cast<int>(loadSamples), 0, true, stereo);
+    if (!stereo)
+        data->buffer.copyFrom(1, 0, data->buffer, 0, 0, static_cast<int>(loadSamples));
+
+    data->detectedBpm = estimateBpm(data->buffer, data->sampleRate);
+    outBpm = data->detectedBpm;
+
+    {
+        const juce::SpinLock::ScopedLockType lock(previewLock);
+        previewAudio = std::move(data);
+        previewPath = file.getFullPathName();
+        previewPos.store(0.0, std::memory_order_relaxed);
+        previewPlaying.store(true, std::memory_order_relaxed);
+    }
+    return true;
+}
+
+void DustyDeckEngine::stopPreview()
+{
+    previewPlaying.store(false, std::memory_order_relaxed);
+    previewPos.store(0.0, std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType lock(previewLock);
+    previewPath.clear();
+}
+
+juce::String DustyDeckEngine::getPreviewFilePath() const
+{
+    const juce::SpinLock::ScopedTryLockType lock(const_cast<juce::SpinLock&>(previewLock));
+    return lock.isLocked() ? previewPath : juce::String();
+}
+
 bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& errorOut)
 {
     if (deck < 0 || deck >= kNumDecks)
@@ -1014,6 +1099,40 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
         updatePeakAtomic(d.peakR, deckMaxR);
     }
 
+    // Mix Sample Browser audition preview into master output
+    if (previewPlaying.load(std::memory_order_relaxed))
+    {
+        const juce::SpinLock::ScopedTryLockType pLock(previewLock);
+        if (pLock.isLocked() && previewAudio != nullptr && previewAudio->numSamples > 1)
+        {
+            const float* pSrcL = previewAudio->buffer.getReadPointer(0);
+            const float* pSrcR = previewAudio->buffer.getReadPointer(previewAudio->buffer.getNumChannels() > 1 ? 1 : 0);
+            const double pTotal = static_cast<double>(previewAudio->numSamples - 1);
+            const double pStep = previewAudio->sampleRate / juce::jmax(1.0, hostSampleRate);
+            double pPos = previewPos.load(std::memory_order_relaxed);
+            constexpr float pGain = 0.85f;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                if (pPos >= pTotal)
+                {
+                    previewPlaying.store(false, std::memory_order_relaxed);
+                    pPos = 0.0;
+                    break;
+                }
+                const int idx0 = static_cast<int>(pPos);
+                const int idx1 = idx0 + 1;
+                const float frac = static_cast<float>(pPos - static_cast<double>(idx0));
+                const float l = (pSrcL[idx0] + (pSrcL[idx1] - pSrcL[idx0]) * frac) * pGain;
+                const float r = (pSrcR[idx0] + (pSrcR[idx1] - pSrcR[idx0]) * frac) * pGain;
+                outL[i] += l;
+                if (outR != nullptr)
+                    outR[i] += r;
+                pPos += pStep;
+            }
+            previewPos.store(pPos, std::memory_order_relaxed);
+        }
+    }
+
     for (int i = 0; i < numSamples; ++i)
     {
         maxMasterL = juce::jmax(maxMasterL, std::abs(outL[i]));
@@ -1044,7 +1163,12 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
     const double lOut = d.loopOutSample.load(std::memory_order_relaxed);
 
     const juce::SpinLock::ScopedTryLockType lock(d.dataLock);
-    if (lock.isLocked() && d.audio != nullptr)
+    if (!lock.isLocked())
+    {
+        st.lockContended = true;
+        return st;
+    }
+    if (d.audio != nullptr)
     {
         st.loaded = true;
         st.trackName = d.audio->trackName;
