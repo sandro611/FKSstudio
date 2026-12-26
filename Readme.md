@@ -1,4 +1,4 @@
-# FKStracker & FKSstudio
+#  FKStracker & FKSstudio
 
 **FKStracker** is an eight-track, sample-based tracker instrument available as a VST3 plugin and standalone application.
 
