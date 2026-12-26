@@ -39,6 +39,11 @@ public:
         onZoomAtMouse = std::move(cb);
     }
 
+    void setPanCallback(std::function<void(int)> cb)
+    {
+        onPanByDeltaX = std::move(cb);
+    }
+
     void setPixelsPerBeat(double newPpb)
     {
         pixelsPerBeat = juce::jlimit(kMinPixelsPerBeat, kMaxPixelsPerBeat, newPpb);
@@ -50,7 +55,7 @@ public:
 
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
-        if (event.mods.isAltDown() && std::abs(wheel.deltaY) > 1.0e-4f)
+        if ((event.mods.isCtrlDown() || event.mods.isCommandDown()) && std::abs(wheel.deltaY) > 1.0e-4f)
         {
             const double factor = (wheel.deltaY > 0.0f) ? 1.2 : (1.0 / 1.2);
             const double nextPpb = juce::jlimit(kMinPixelsPerBeat, kMaxPixelsPerBeat, pixelsPerBeat * factor);
@@ -240,6 +245,14 @@ public:
 
     void mouseDown(const juce::MouseEvent& event) override
     {
+        if (event.mods.isMiddleButtonDown())
+        {
+            panning = true;
+            lastPanScreenX = event.getScreenX();
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+
         if (selectedAutoId < 0)
             return;
 
@@ -286,6 +299,16 @@ public:
 
     void mouseDrag(const juce::MouseEvent& event) override
     {
+        if (panning)
+        {
+            const int sx = event.getScreenX();
+            const int dx = sx - lastPanScreenX;
+            lastPanScreenX = sx;
+            if (onPanByDeltaX != nullptr && dx != 0)
+                onPanByDeltaX(dx);
+            return;
+        }
+
         if (selectedAutoId < 0)
             return;
 
@@ -317,6 +340,11 @@ public:
 
     void mouseUp(const juce::MouseEvent&) override
     {
+        if (panning)
+        {
+            panning = false;
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+        }
         draggingIndex = -1;
         drawing = false;
     }
@@ -415,8 +443,11 @@ private:
     int selectedAutoId = -1;
     int draggingIndex = -1;
     bool drawing = false;
+    bool panning = false;
+    int lastPanScreenX = 0;
     double pixelsPerBeat = kDefaultPixelsPerBeat;
     std::function<void(double, int)> onZoomAtMouse;
+    std::function<void(int)> onPanByDeltaX;
     std::function<void(const juce::String&)> onStatus;
 };
 
@@ -509,12 +540,10 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     paramBox.setTooltip("Choose a parameter for the selected lane or its instrument");
     addAndMakeVisible(paramBox);
 
-    styleAutoButton(refreshBtn, false);
     refreshBtn.setTooltip("Refresh available lane and plugin parameters");
     refreshBtn.onClick = [this] { refreshParameterList(); };
     addAndMakeVisible(refreshBtn);
 
-    styleAutoButton(addBtn, false);
     addBtn.setTooltip("Add an automation lane for the selected parameter");
     addBtn.onClick = [this]
     {
@@ -528,7 +557,6 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(addBtn);
 
-    styleAutoButton(armBtn, true, true);
     armBtn.setTooltip("Arm the selected automation lane for recording");
     armBtn.onClick = [this]
     {
@@ -539,7 +567,6 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(armBtn);
 
-    styleAutoButton(recOnlyBtn, true, true);
     recOnlyBtn.setTooltip("Record only automation while playing (leaves MIDI and audio cells untouched)");
     recOnlyBtn.onClick = [this]
     {
@@ -551,7 +578,6 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(recOnlyBtn);
 
-    styleAutoButton(enableBtn, true);
     enableBtn.setTooltip("Enable or bypass playback of the selected automation lane");
     enableBtn.onClick = [this]
     {
@@ -562,7 +588,6 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(enableBtn);
 
-    styleAutoButton(clearBtn, false);
     clearBtn.setTooltip("Clear all points from the selected automation lane");
     clearBtn.onClick = [this]
     {
@@ -572,7 +597,6 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(clearBtn);
 
-    styleAutoButton(clearAllBtn, false);
     clearAllBtn.setTooltip("Remove all automation lanes");
     clearAllBtn.onClick = [this]
     {
@@ -582,7 +606,6 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(clearAllBtn);
 
-    styleAutoButton(deleteBtn, false);
     deleteBtn.setTooltip("Remove the selected automation lane");
     deleteBtn.onClick = [this]
     {
@@ -617,12 +640,10 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
         s.setColour(juce::Slider::textBoxBackgroundColourId, panelRaised);
     };
 
-    styleAutoButton(lfoEnableBtn, true);
     lfoEnableBtn.setTooltip("Toggle LFO modulation");
     lfoEnableBtn.onClick = [this] { pushLfoSettings(); };
     addAndMakeVisible(lfoEnableBtn);
 
-    styleAutoButton(lfoSyncBtn, true);
     lfoSyncBtn.setTooltip("Sync LFO to host tempo (off = Hz)");
     lfoSyncBtn.setToggleState(true, juce::dontSendNotification);
     lfoSyncBtn.onClick = [this]
@@ -706,6 +727,10 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
         const int newCanvasX = static_cast<int>(std::lround(beatUnderMouse * canvas->getPixelsPerBeat()));
         viewport.setViewPosition(juce::jmax(0, newCanvasX - viewRelX), viewport.getViewPositionY());
         canvas->repaint();
+    });
+    canvas->setPanCallback([this](int dx)
+    {
+        viewport.setViewPosition(juce::jmax(0, viewport.getViewPositionX() - dx), viewport.getViewPositionY());
     });
     viewport.setViewedComponent(canvas.get(), false);
     viewport.setScrollBarsShown(false, true);
@@ -869,7 +894,7 @@ void AutomationPanel::syncToolbarButtons()
     deleteBtn.setEnabled(hasLane);
     armBtn.setToggleState(hasLane && lane->armed, juce::dontSendNotification);
     enableBtn.setToggleState(hasLane && lane->enabled, juce::dontSendNotification);
-    enableBtn.setButtonText(hasLane && !lane->enabled ? "OFF" : "ON");
+    enableBtn.setTooltip(hasLane && !lane->enabled ? "Enable playback of the selected automation lane (currently OFF)" : "Bypass playback of the selected automation lane (currently ON)");
 
     lfoEnableBtn.setEnabled(hasLane);
     lfoSyncBtn.setEnabled(hasLane);
@@ -942,30 +967,31 @@ void AutomationPanel::resized()
     top.removeFromLeft(4);
     paramBox.setBounds(top.removeFromLeft(196));
     top.removeFromLeft(4);
-    refreshBtn.setBounds(top.removeFromLeft(66));
+    const int symW = 28;
+    refreshBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(4);
-    addBtn.setBounds(top.removeFromLeft(58));
+    addBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(10);
-    armBtn.setBounds(top.removeFromLeft(74));
+    armBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(4);
-    recOnlyBtn.setBounds(top.removeFromLeft(110));
+    recOnlyBtn.setBounds(top.removeFromLeft(30));
     top.removeFromLeft(6);
-    enableBtn.setBounds(top.removeFromLeft(44));
+    enableBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(4);
-    clearBtn.setBounds(top.removeFromLeft(54));
+    clearBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(4);
-    clearAllBtn.setBounds(top.removeFromLeft(74));
+    clearAllBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(4);
-    deleteBtn.setBounds(top.removeFromLeft(42));
+    deleteBtn.setBounds(top.removeFromLeft(symW));
 
     closeBtn.setBounds(top.removeFromRight(28));
     top.removeFromRight(8);
     statusLabel.setBounds(top);
 
     auto lfoBar = getLocalBounds().withTrimmedTop(36).removeFromTop(30).reduced(8, 4);
-    lfoEnableBtn.setBounds(lfoBar.removeFromLeft(44));
+    lfoEnableBtn.setBounds(lfoBar.removeFromLeft(30));
     lfoBar.removeFromLeft(4);
-    lfoSyncBtn.setBounds(lfoBar.removeFromLeft(46));
+    lfoSyncBtn.setBounds(lfoBar.removeFromLeft(30));
     lfoBar.removeFromLeft(6);
     lfoShapeBox.setBounds(lfoBar.removeFromLeft(78));
     lfoBar.removeFromLeft(10);
