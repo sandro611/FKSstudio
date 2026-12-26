@@ -44,8 +44,11 @@ private:
     juce::Label titleLabel { {}, "DUSTYDECK  //  4-DECK DJ" };
     juce::Label masterBpmLabel;
     juce::TextButton syncAllBtn { "SYNC ALL" };
-    juce::Label xfLabel { {}, "X-FADER  A <-> B" };
+    juce::Label xfLabel { {}, "CROSSFADER" };
+    juce::Label xfLeftLabel { {}, "A" };
+    juce::Label xfRightLabel { {}, "B" };
     juce::Slider crossfaderSlider;
+    juce::Rectangle<int> xfBoxBounds;
     juce::Label masterGainLabel { {}, "DJ OUT" };
     juce::Slider masterGainSlider;
     std::unique_ptr<MeterBar> masterMeter;

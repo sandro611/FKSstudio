@@ -420,7 +420,7 @@ void DustyDeckEngine::seekNormalized(int deck, double normPos)
     if (!lock.isLocked() || d.audio == nullptr)
         return;
     const double n = juce::jlimit(0.0, 1.0, normPos);
-    d.playhead.store(n * static_cast<double>(juce::jmax<juce::int64>(0, d.audio->numSamples - 1)), std::memory_order_relaxed);
+    d.playhead.store(n * static_cast<double>(std::max<juce::int64>(0, d.audio->numSamples - 1)), std::memory_order_relaxed);
     d.stretchDirty.store(true, std::memory_order_relaxed);
 }
 
@@ -1049,7 +1049,7 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
         st.loaded = true;
         st.trackName = d.audio->trackName;
         st.durationSeconds = d.audio->durationSeconds;
-        const double denom = static_cast<double>(juce::jmax<juce::int64>(1, d.audio->numSamples));
+        const double denom = static_cast<double>(std::max<juce::int64>(1, d.audio->numSamples));
         st.positionNorm = juce::jlimit(0.0, 1.0, ph / denom);
         st.positionSeconds = ph / juce::jmax(1.0, d.audio->sampleRate);
         st.loopInNorm = juce::jlimit(0.0, 1.0, lIn / denom);

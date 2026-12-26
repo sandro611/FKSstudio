@@ -615,14 +615,14 @@ struct DustyDeckView::DeckCard : public juce::Component
 
         area.removeFromTop(6);
 
-        // Basic FX row (smaller compact rotary knobs)
-        auto fxRow = area.removeFromTop(juce::jlimit(34, 42, area.getHeight()));
+        // Basic FX row (balanced compact rotary knobs)
+        auto fxRow = area.removeFromTop(juce::jlimit(46, 56, area.getHeight()));
         fxLabel.setBounds(fxRow.removeFromLeft(20));
-        const int fxW = juce::jmax(30, fxRow.getWidth() / 4);
+        const int fxW = juce::jmax(38, fxRow.getWidth() / 4);
         auto placeFx = [](juce::Rectangle<int> cell, juce::Slider& s, juce::Label& l)
         {
-            l.setBounds(cell.removeFromBottom(10));
-            const int sz = juce::jmin(cell.getWidth(), cell.getHeight(), 28);
+            l.setBounds(cell.removeFromBottom(11));
+            const int sz = juce::jmin(cell.getWidth(), cell.getHeight(), 42);
             s.setBounds(cell.withSizeKeepingCentre(sz, sz));
         };
         placeFx(fxRow.removeFromLeft(fxW), fltSlider, fltLbl);
@@ -766,11 +766,20 @@ DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
     syncAllBtn.onClick = [this] { engine.getDustyDeck().syncAllDecks(engine.getTempo()); };
     addAndMakeVisible(syncAllBtn);
 
-    xfLabel.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    xfLabel.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
     xfLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(xfLabel);
 
+    xfLeftLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    xfLeftLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(xfLeftLabel);
+
+    xfRightLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    xfRightLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(xfRightLabel);
+
     crossfaderSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    crossfaderSlider.setTooltip("Crossfade between deck side A (decks A/C) and deck side B (decks B/D). Double-click to center.");
     crossfaderSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     crossfaderSlider.setRange(-1.0, 1.0, 0.01);
     crossfaderSlider.setValue(0.0, juce::dontSendNotification);
@@ -878,6 +887,8 @@ void DustyDeckView::applyTheme()
     titleLabel.setColour(juce::Label::textColourId, accentCol);
     masterBpmLabel.setColour(juce::Label::textColourId, textCol);
     xfLabel.setColour(juce::Label::textColourId, dimCol);
+    xfLeftLabel.setColour(juce::Label::textColourId, deckColour(0));
+    xfRightLabel.setColour(juce::Label::textColourId, deckColour(1));
     masterGainLabel.setColour(juce::Label::textColourId, dimCol);
     masterMeter->setColours(bgCol, accentCol, warnColour, lineCol);
 
@@ -1026,6 +1037,20 @@ void DustyDeckView::paint(juce::Graphics& g)
     g.fillRect(0, 0, getWidth(), 44);
     g.setColour(lineCol);
     g.drawHorizontalLine(44, 0.0f, static_cast<float>(getWidth()));
+
+    if (!xfBoxBounds.isEmpty())
+    {
+        auto box = xfBoxBounds.toFloat();
+        g.setColour(panelCol);
+        g.fillRoundedRectangle(box, 6.0f);
+        g.setColour(lineCol);
+        g.drawRoundedRectangle(box.reduced(0.5f), 6.0f, 1.0f);
+
+        // Center detent tick under crossfader track
+        const float cx = box.getCentreX();
+        g.setColour(dimCol.withAlpha(0.45f));
+        g.drawVerticalLine(static_cast<int>(cx), box.getY() + 18.0f, box.getBottom() - 6.0f);
+    }
 }
 
 void DustyDeckView::resized()
@@ -1046,13 +1071,6 @@ void DustyDeckView::resized()
     masterGainLabel.setBounds(top.removeFromRight(46));
     top.removeFromRight(14);
 
-    // Crossfader in remaining center space
-    if (top.getWidth() > 120)
-    {
-        xfLabel.setBounds(top.removeFromLeft(96));
-        crossfaderSlider.setBounds(top.removeFromLeft(juce::jmin(200, top.getWidth())));
-    }
-
     auto body = area.reduced(8, 8);
     const int gap = 8;
     const int mixerW = juce::jlimit(330, 460, static_cast<int>(body.getWidth() * 0.34));
@@ -1072,6 +1090,18 @@ void DustyDeckView::resized()
     deckCards[1]->setBounds(rightCol.removeFromTop(deckH));
     rightCol.removeFromTop(gap);
     deckCards[3]->setBounds(rightCol);
+
+    // Bottom crossfader bay underneath all 4 mixer strips
+    xfBoxBounds = midCol.removeFromBottom(50);
+    midCol.removeFromBottom(6);
+    {
+        auto xfInner = xfBoxBounds.reduced(10, 4);
+        xfLabel.setBounds(xfInner.removeFromTop(14));
+        auto row = xfInner;
+        xfLeftLabel.setBounds(row.removeFromLeft(22));
+        xfRightLabel.setBounds(row.removeFromRight(22));
+        crossfaderSlider.setBounds(row.reduced(6, 0));
+    }
 
     const int stripGap = 5;
     const int stripW = (midCol.getWidth() - stripGap * 3) / 4;
