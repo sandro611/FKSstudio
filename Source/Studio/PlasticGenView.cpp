@@ -1,4 +1,5 @@
 #include "PlasticGenView.h"
+#include "MixerCoreProcessor.h"
 #include <cmath>
 
 namespace studio
@@ -343,6 +344,97 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     };
     addAndMakeVisible(clearBrainBtn);
 
+    mixBusBtn.setTooltip("Create or update a PG MIX BUS audio lane using MixerCore and patch all active lanes into it");
+    mixBusBtn.onClick = [this]
+    {
+        int busIdx = -1;
+        const int numLanes = engine.getNumLanes();
+        for (int i = 0; i < numLanes; ++i)
+        {
+            if (auto* l = engine.getLane(i); l != nullptr && l->type == LaneType::audio && l->name.equalsIgnoreCase("PG MIX BUS"))
+            {
+                busIdx = i;
+                break;
+            }
+        }
+        if (busIdx < 0)
+        {
+            if (auto* added = engine.addLane(LaneType::audio))
+            {
+                added->name = "PG MIX BUS";
+                busIdx = engine.getNumLanes() - 1;
+            }
+        }
+        auto* busLane = engine.getLane(busIdx);
+        if (busLane == nullptr)
+        {
+            brainStatusLabel.setText("Mix Bus error: could not create audio lane", juce::dontSendNotification);
+            return;
+        }
+
+        mixercore::MixerCoreAudioProcessor* mc = busLane->cachedMixerCore.load(std::memory_order_acquire);
+        if (mc == nullptr)
+        {
+            juce::String err;
+            if (!engine.addLaneCoreEffect(busIdx, "core_mixercore", err))
+            {
+                brainStatusLabel.setText("Mix Bus error: " + err, juce::dontSendNotification);
+                return;
+            }
+            mc = busLane->cachedMixerCore.load(std::memory_order_acquire);
+        }
+        if (mc == nullptr)
+        {
+            brainStatusLabel.setText("Mix Bus error: MixerCore not ready", juce::dontSendNotification);
+            return;
+        }
+
+        // Clear previous slots and patch all other lanes with role-balanced initial gains.
+        for (int s = 0; s < mixercore::kMaxPatchInputs; ++s)
+        {
+            mc->setInputSourceLane(s, -1);
+            mc->setInputMuted(s, false);
+        }
+
+        int patched = 0;
+        const int totalNow = engine.getNumLanes();
+        const auto& pgRef = engine.getPlasticGen();
+        for (int i = 0; i < totalNow && patched < mixercore::kMaxPatchInputs; ++i)
+        {
+            if (i == busIdx)
+                continue;
+            auto* src = engine.getLane(i);
+            if (src == nullptr)
+                continue;
+
+            float roleGain = 0.90f;
+            const auto role = pgRef.getLaneRoleOverride(i);
+            switch (role)
+            {
+                case plasticgen::TrackRole::KickDrums:  roleGain = 1.00f; break;
+                case plasticgen::TrackRole::BassSub:    roleGain = 0.95f; break;
+                case plasticgen::TrackRole::ChordsKeys: roleGain = 0.80f; break;
+                case plasticgen::TrackRole::LeadSynth:  roleGain = 0.85f; break;
+                case plasticgen::TrackRole::FXAmbience: roleGain = 0.65f; break;
+                default: break;
+            }
+
+            mc->setInputSourceLane(patched, i);
+            mc->setInputGain(patched, roleGain);
+            mc->setInputMuted(patched, false);
+            ++patched;
+        }
+
+        mc->setOutputGain(1.0f);
+        mc->setTargetLaneIndex(-1);
+        mc->setLocalOutMuted(false);
+        rebuildLaneRows();
+        brainStatusLabel.setText("PG MIX BUS ready: patched " + juce::String(patched) + " lane(s) via MixerCore",
+                                 juce::dontSendNotification);
+        repaint();
+    };
+    addAndMakeVisible(mixBusBtn);
+
     brainStatusLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
     brainStatusLabel.setText(pg.hasLoadedBrain() ? ("Loaded: " + pg.getLoadedBrainName()) : "Built-in rules active",
                              juce::dontSendNotification);
@@ -479,7 +571,7 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
         sl->setColour(juce::Slider::textBoxOutlineColourId, lineColour);
     }
 
-    for (auto* btn : { &analyzeBtn, &resetTimelineBtn, &loadBrainBtn, &saveBrainBtn, &clearBrainBtn })
+    for (auto* btn : { &analyzeBtn, &resetTimelineBtn, &loadBrainBtn, &saveBrainBtn, &clearBrainBtn, &mixBusBtn })
     {
         btn->setColour(juce::TextButton::buttonColourId, raisedColour);
         btn->setColour(juce::TextButton::textColourOffId, textColour);
@@ -898,6 +990,8 @@ void PlasticGenView::resized()
     saveBrainBtn.setBounds(bb.removeFromLeft(108));
     bb.removeFromLeft(6);
     clearBrainBtn.setBounds(bb.removeFromLeft(108));
+    bb.removeFromLeft(10);
+    mixBusBtn.setBounds(bb.removeFromLeft(122));
     bb.removeFromLeft(12);
     brainStatusLabel.setBounds(bb);
 

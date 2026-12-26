@@ -97,6 +97,7 @@ private:
     juce::TextButton loadBrainBtn { "LOAD BRAIN" };
     juce::TextButton saveBrainBtn { "SAVE BRAIN" };
     juce::TextButton clearBrainBtn { "CLEAR BRAIN" };
+    juce::TextButton mixBusBtn { "BUILD MIX BUS" };
     juce::Label brainStatusLabel;
     std::unique_ptr<juce::FileChooser> brainChooser;
 
