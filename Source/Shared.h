@@ -351,6 +351,7 @@ public:
         minus,
         themeMode,
         plasticGen,
+        dustyDeck,
         cellection,
         pianoRoll,
         headphones,
@@ -892,6 +893,16 @@ public:
                     moon.closeSubPath();
                     g.fillPath(moon);
                 }
+                break;
+            }
+            case Symbol::dustyDeck:
+            {
+                // Vector vinyl turntable platter + spindle + tonearm
+                const float r = 6.2f;
+                g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.5f);
+                g.drawEllipse(cx - 2.3f, cy - 2.3f, 4.6f, 4.6f, 1.2f);
+                g.fillEllipse(cx - 0.9f, cy - 0.9f, 1.8f, 1.8f);
+                g.drawLine(cx + r * 0.72f, cy - r * 0.72f, cx + 2.8f, cy + 1.8f, 1.4f);
                 break;
             }
             case Symbol::plasticGen:
