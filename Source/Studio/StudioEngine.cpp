@@ -2438,25 +2438,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     else if (msg.isAllNotesOff() || msg.isAllSoundOff())
                         for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
                 }
-                if (lane->hasSendIn.exchange(false, std::memory_order_acq_rel)
-                && lane->sendInBuffer.getNumSamples() >= count && lane->sendInBuffer.getNumChannels() >= 2)
-            {
-                if (channels > 0)
-                    juce::FloatVectorOperations::add(part.getWritePointer(0), lane->sendInBuffer.getReadPointer(0), count);
-                if (channels > 1)
-                    juce::FloatVectorOperations::add(part.getWritePointer(1), lane->sendInBuffer.getReadPointer(1), count);
-                lane->sendInBuffer.clear(0, count);
-            }
-            lane->fxRack.process(part, lane->midi);
-            lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, count),
-                                                channels > 1 ? part.getMagnitude(1, 0, count) : 0.0f),
-                                     std::memory_order_relaxed);
+                lane->fxRack.process(part, lane->midi);
             }
             else
                 lane->fxRack.process(part);
-            lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, segment),
-                                                channels > 1 ? part.getMagnitude(1, 0, segment) : 0.0f),
-                                     std::memory_order_relaxed);
 
             // Track live lane peak for MixerCore signal detection.
             const float liveAudioMag = juce::jmax(part.getMagnitude(0, 0, count),
@@ -2730,7 +2715,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                         for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
                 }
             }
+            if (lane->hasSendIn.exchange(false, std::memory_order_acq_rel)
+                && lane->sendInBuffer.getNumSamples() >= count && lane->sendInBuffer.getNumChannels() >= 2)
+            {
+                if (channels > 0)
+                    juce::FloatVectorOperations::add(part.getWritePointer(0), lane->sendInBuffer.getReadPointer(0), count);
+                if (channels > 1)
+                    juce::FloatVectorOperations::add(part.getWritePointer(1), lane->sendInBuffer.getReadPointer(1), count);
+                lane->sendInBuffer.clear(0, count);
+            }
             lane->fxRack.process(part, lane->midi);
+            lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, count),
+                                                channels > 1 ? part.getMagnitude(1, 0, count) : 0.0f),
+                                     std::memory_order_relaxed);
 
             if (audible)
             {
@@ -2902,7 +2899,19 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     }
                 }
             }
+            if (lane->hasSendIn.exchange(false, std::memory_order_acq_rel)
+                && lane->sendInBuffer.getNumSamples() >= done + segment && lane->sendInBuffer.getNumChannels() >= 2)
+            {
+                if (channels > 0)
+                    juce::FloatVectorOperations::add(part.getWritePointer(0), lane->sendInBuffer.getReadPointer(0, done), segment);
+                if (channels > 1)
+                    juce::FloatVectorOperations::add(part.getWritePointer(1), lane->sendInBuffer.getReadPointer(1, done), segment);
+                lane->sendInBuffer.clear(done, segment);
+            }
             lane->fxRack.process(part);
+            lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, segment),
+                                                channels > 1 ? part.getMagnitude(1, 0, segment) : 0.0f),
+                                     std::memory_order_relaxed);
             plasticGen.processLane(static_cast<int>(pgLaneIdx), part, lane->midi, startBeat, getBeatsPerBar(), isPlaying);
 
             if (audible)

@@ -1123,7 +1123,7 @@ public:
             const int laneIdx = juce::jmax(0, laneBox.getSelectedId() - 1);
             if (auto* lane = engine.getLane(laneIdx); lane != nullptr && lane->type == studio::LaneType::audio)
             {
-                const int startBeat = juce::jmax(0, static_cast<int>(std::floor(engine.getPosition())));
+                const int startBeat = juce::jmax(0, static_cast<int>(std::floor(engine.getPositionBeats())));
                 if (engine.loadAudioClip(laneIdx, startBeat, file))
                     arranger.lanesChanged();
             }
