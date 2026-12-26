@@ -444,8 +444,9 @@ struct DustyDeckView::DeckCard : public juce::Component
         };
         addAndMakeVisible(nudgePlus);
 
-        tempoSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-        tempoSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 16);
+        tempoSlider.setSliderStyle(juce::Slider::LinearVertical);
+        tempoSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 16);
+        tempoSlider.setTooltip("Pitch / tempo fader (-25% to +25%). Double-click to reset to 0.0%.");
         tempoSlider.setRange(0.75, 1.25, 0.001);
         tempoSlider.setValue(1.0, juce::dontSendNotification);
         tempoSlider.setDoubleClickReturnValue(true, 1.0);
@@ -461,6 +462,7 @@ struct DustyDeckView::DeckCard : public juce::Component
         addAndMakeVisible(tempoSlider);
 
         tempoLabel.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        tempoLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(tempoLabel);
 
         stretchBox.addItem("OFF", 1);
@@ -567,63 +569,83 @@ struct DustyDeckView::DeckCard : public juce::Component
         waveform->setBounds(area.removeFromTop(wfH));
         area.removeFromTop(6);
 
-        // Transport + spinning platter
-        auto mid = area.removeFromTop(58);
-        const int platSz = juce::jmin(58, mid.getHeight());
+        // Transport + spinning platter + keylock selector
+        auto mid = area.removeFromTop(48);
+        const int platSz = juce::jmin(48, mid.getHeight());
         platter->setBounds(mid.removeFromLeft(platSz));
         mid.removeFromLeft(8);
 
-        auto tRow1 = mid.removeFromTop(26);
-        playBtn.setBounds(tRow1.removeFromLeft(52));
-        tRow1.removeFromLeft(4);
-        cueBtn.setBounds(tRow1.removeFromLeft(44));
-        tRow1.removeFromLeft(4);
-        syncBtn.setBounds(tRow1.removeFromLeft(48));
-        tRow1.removeFromLeft(4);
-        nudgeMinus.setBounds(tRow1.removeFromLeft(24));
-        tRow1.removeFromLeft(2);
-        nudgePlus.setBounds(tRow1.removeFromLeft(24));
+        auto tRow = mid.withSizeKeepingCentre(mid.getWidth(), 26);
+        stretchBox.setBounds(tRow.removeFromRight(68));
+        tRow.removeFromRight(6);
+        playBtn.setBounds(tRow.removeFromLeft(52));
+        tRow.removeFromLeft(4);
+        cueBtn.setBounds(tRow.removeFromLeft(44));
+        tRow.removeFromLeft(4);
+        syncBtn.setBounds(tRow.removeFromLeft(48));
+        tRow.removeFromLeft(4);
+        nudgeMinus.setBounds(tRow.removeFromLeft(24));
+        tRow.removeFromLeft(2);
+        nudgePlus.setBounds(tRow.removeFromLeft(24));
 
-        mid.removeFromTop(4);
-        auto tRow2 = mid.removeFromTop(22);
-        tempoLabel.setBounds(tRow2.removeFromLeft(38));
-        stretchBox.setBounds(tRow2.removeFromRight(62));
-        tRow2.removeFromRight(4);
-        tempoSlider.setBounds(tRow2);
+        area.removeFromTop(8);
 
-        area.removeFromTop(6);
+        // Mirrored bottom split:
+        // Left decks (A/C): controls on LEFT, vertical tempo fader on RIGHT (near mixer)
+        // Right decks (B/D): vertical tempo fader on LEFT (near mixer), controls on RIGHT
+        const bool isRightDeck = (index == 1 || index == 3);
+        const int tempoColW = 58;
+        juce::Rectangle<int> tempoCol;
+        if (isRightDeck)
+        {
+            tempoCol = area.removeFromLeft(tempoColW);
+            area.removeFromLeft(10);
+        }
+        else
+        {
+            tempoCol = area.removeFromRight(tempoColW);
+            area.removeFromRight(10);
+        }
+
+        tempoLabel.setBounds(tempoCol.removeFromTop(14));
+        tempoCol.removeFromTop(2);
+        tempoSlider.setBounds(tempoCol);
+
+        auto controls = area;
 
         // Cues row
-        auto cueRow = area.removeFromTop(22);
-        const int cBtnW = juce::jmax(28, (cueRow.getWidth() - 40) / 5);
+        auto cueRow = controls.removeFromTop(24);
+        const int clrW = 36;
+        const int cBtnW = juce::jmax(28, (cueRow.getWidth() - clrW - 12) / 4);
         for (auto& b : hotCueBtns)
         {
             b.setBounds(cueRow.removeFromLeft(cBtnW));
             cueRow.removeFromLeft(3);
         }
-        clearCuesBtn.setBounds(cueRow.removeFromLeft(34));
+        clearCuesBtn.setBounds(cueRow);
 
-        area.removeFromTop(5);
+        controls.removeFromTop(6);
 
         // Loops row
-        auto loopRow = area.removeFromTop(22);
-        loopInBtn.setBounds(loopRow.removeFromLeft(32));
+        auto loopRow = controls.removeFromTop(24);
+        loopInBtn.setBounds(loopRow.removeFromLeft(30));
         loopRow.removeFromLeft(3);
-        loopOutBtn.setBounds(loopRow.removeFromLeft(34));
+        loopOutBtn.setBounds(loopRow.removeFromLeft(32));
         loopRow.removeFromLeft(3);
-        loopToggle.setBounds(loopRow.removeFromLeft(44));
+        loopToggle.setBounds(loopRow.removeFromLeft(42));
         loopRow.removeFromLeft(6);
-        const int autoW = juce::jmax(24, (loopRow.getWidth() - 12) / 5);
-        for (auto& b : autoLoopBtns)
+        const int autoW = juce::jmax(22, (loopRow.getWidth() - 12) / 5);
+        for (size_t i = 0; i < autoLoopBtns.size(); ++i)
         {
-            b.setBounds(loopRow.removeFromLeft(autoW));
-            loopRow.removeFromLeft(3);
+            autoLoopBtns[i].setBounds(loopRow.removeFromLeft(autoW));
+            if (i < autoLoopBtns.size() - 1)
+                loopRow.removeFromLeft(3);
         }
 
-        area.removeFromTop(6);
+        controls.removeFromTop(8);
 
         // Basic FX row (balanced compact rotary knobs)
-        auto fxRow = area.removeFromTop(juce::jlimit(46, 56, area.getHeight()));
+        auto fxRow = controls.removeFromTop(juce::jlimit(46, 60, controls.getHeight()));
         fxLabel.setBounds(fxRow.removeFromLeft(20));
         const int fxW = juce::jmax(38, fxRow.getWidth() / 4);
         auto placeFx = [](juce::Rectangle<int> cell, juce::Slider& s, juce::Label& l)
