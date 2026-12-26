@@ -114,6 +114,276 @@ private:
 };
 
 //==============================================================================
+class DustyDeckView::LiveWaveformStrip final : public juce::Component
+{
+public:
+    static constexpr size_t kBins = 128;
+
+    void setDeckData(int deck, const std::array<float, kBins>& data, bool isLoaded, juce::Colour acc)
+    {
+        if (deck < 0 || deck >= DustyDeckEngine::kNumDecks)
+            return;
+        const size_t idx = static_cast<size_t>(deck);
+        peaks[idx] = data;
+        loaded[idx] = isLoaded;
+        deckCols[idx] = acc;
+    }
+
+    void setTheme(juce::Colour bg, juce::Colour line, juce::Colour dim)
+    {
+        bgCol = bg;
+        lineCol = line;
+        dimCol = dim;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(bgCol);
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(lineCol);
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+
+        const auto inner = b.reduced(3.0f, 3.0f);
+        const float laneH = inner.getHeight() / 4.0f;
+        const float cx = inner.getCentreX();
+
+        for (int i = 0; i < DustyDeckEngine::kNumDecks; ++i)
+        {
+            const size_t idx = static_cast<size_t>(i);
+            const float ly = inner.getY() + static_cast<float>(i) * laneH;
+            const float midY = ly + laneH * 0.5f;
+            const float halfH = juce::jmax(2.0f, laneH * 0.44f);
+            const auto acc = deckCols[idx];
+
+            if (i > 0)
+            {
+                g.setColour(lineCol.withAlpha(0.45f));
+                g.drawHorizontalLine(static_cast<int>(ly), inner.getX(), inner.getRight());
+            }
+
+            // Center baseline
+            g.setColour(dimCol.withAlpha(0.22f));
+            g.drawHorizontalLine(static_cast<int>(midY), inner.getX(), inner.getRight());
+
+            if (loaded[idx])
+            {
+                const float barW = inner.getWidth() / static_cast<float>(kBins);
+                for (size_t k = 0; k < kBins; ++k)
+                {
+                    const float x = inner.getX() + static_cast<float>(k) * barW;
+                    const float h = juce::jmax(0.75f, peaks[idx][k] * halfH);
+                    g.setColour(x <= cx ? acc.withAlpha(0.95f) : acc.withAlpha(0.42f));
+                    g.fillRect(x, midY - h, juce::jmax(1.0f, barW - 0.4f), h * 2.0f);
+                }
+            }
+
+            // Deck letter badge on left edge
+            g.setColour(bgCol.withAlpha(0.72f));
+            g.fillRect(inner.getX(), ly + 1.0f, 13.0f, laneH - 2.0f);
+            g.setColour(loaded[idx] ? acc : dimCol);
+            g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+            g.drawText(juce::String(deckLetter(i)), static_cast<int>(inner.getX()), static_cast<int>(ly),
+                       13, static_cast<int>(laneH), juce::Justification::centred, false);
+        }
+
+        // Center live playhead marker spanning all 4 lanes
+        g.setColour(juce::Colours::white.withAlpha(0.88f));
+        g.drawVerticalLine(static_cast<int>(cx), inner.getY(), inner.getBottom());
+    }
+
+private:
+    std::array<std::array<float, kBins>, DustyDeckEngine::kNumDecks> peaks {};
+    std::array<bool, DustyDeckEngine::kNumDecks> loaded {};
+    std::array<juce::Colour, DustyDeckEngine::kNumDecks> deckCols {};
+    juce::Colour bgCol { 0xff111317 };
+    juce::Colour lineCol { 0xff2b3340 };
+    juce::Colour dimCol { 0xff8b94a5 };
+};
+
+//==============================================================================
+class DustyDeckView::MasterBpmCard final : public juce::Component
+{
+public:
+    void setData(const juce::String& tag, double bpm, juce::Colour acc, juce::Colour bg, juce::Colour line, juce::Colour dim)
+    {
+        const bool changed = (labelText != tag)
+                          || (std::abs(bpmValue - bpm) > 0.05)
+                          || (accCol != acc)
+                          || (bgCol != bg)
+                          || (lineCol != line);
+        if (!changed)
+            return;
+        labelText = tag;
+        bpmValue = bpm;
+        accCol = acc;
+        bgCol = bg;
+        lineCol = line;
+        dimCol = dim;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(bgCol);
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(lineCol);
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+
+        auto inner = getLocalBounds().reduced(4, 3);
+        g.setColour(dimCol);
+        g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+        g.drawText(labelText, inner.removeFromTop(12), juce::Justification::centred, false);
+
+        g.setColour(accCol);
+        g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)));
+        g.drawText(juce::String(bpmValue, 1), inner, juce::Justification::centred, false);
+    }
+
+private:
+    juce::String labelText { "MASTER BPM" };
+    double bpmValue = 120.0;
+    juce::Colour accCol { 0xff00c896 };
+    juce::Colour bgCol { 0xff111317 };
+    juce::Colour lineCol { 0xff2b3340 };
+    juce::Colour dimCol { 0xff8b94a5 };
+};
+
+//==============================================================================
+class DustyDeckView::StereoScopeCard final : public juce::Component
+{
+public:
+    void setData(const std::array<float, DustyDeckEngine::kScopePoints>& l,
+                 const std::array<float, DustyDeckEngine::kScopePoints>& r,
+                 float corr,
+                 juce::Colour bg, juce::Colour acc, juce::Colour line, juce::Colour dim)
+    {
+        ptsL = l;
+        ptsR = r;
+        correlation = corr;
+        bgCol = bg;
+        accCol = acc;
+        lineCol = line;
+        dimCol = dim;
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(bgCol);
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(lineCol);
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+
+        auto inner = b.reduced(4.0f, 3.0f);
+        // Bottom correlation bar (-1..+1)
+        const auto corrBar = inner.removeFromBottom(5.0f);
+        inner.removeFromBottom(2.0f);
+        g.setColour(lineCol.withAlpha(0.5f));
+        g.fillRoundedRectangle(corrBar, 2.0f);
+        const float ccx = corrBar.getCentreX();
+        const float span = corrBar.getWidth() * 0.5f;
+        const float cw = std::abs(correlation) * span;
+        g.setColour(correlation < -0.15f ? warnColour : accCol);
+        g.fillRoundedRectangle(correlation >= 0.0f ? ccx : (ccx - cw), corrBar.getY(),
+                               juce::jmax(1.5f, cw), corrBar.getHeight(), 2.0f);
+        g.setColour(dimCol.withAlpha(0.65f));
+        g.drawVerticalLine(static_cast<int>(ccx), corrBar.getY(), corrBar.getBottom());
+
+        // Tiny M/S crosshairs for goniometer
+        const float cx = inner.getCentreX();
+        const float cy = inner.getCentreY();
+        const float rad = juce::jmax(4.0f, juce::jmin(inner.getWidth(), inner.getHeight()) * 0.46f);
+        g.setColour(lineCol.withAlpha(0.55f));
+        g.drawVerticalLine(static_cast<int>(cx), inner.getY(), inner.getBottom());
+        g.drawHorizontalLine(static_cast<int>(cy), inner.getX(), inner.getRight());
+        g.drawLine(cx - rad * 0.7f, cy - rad * 0.7f, cx + rad * 0.7f, cy + rad * 0.7f, 0.8f);
+        g.drawLine(cx + rad * 0.7f, cy - rad * 0.7f, cx - rad * 0.7f, cy + rad * 0.7f, 0.8f);
+
+        // Plot rotated L/R points
+        const size_t n = DustyDeckEngine::kScopePoints;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const float l = ptsL[i];
+            const float r = ptsR[i];
+            const float x = (r - l) * 0.7071f;
+            const float y = -(l + r) * 0.7071f;
+            const float px = juce::jlimit(inner.getX(), inner.getRight() - 2.0f, cx + x * rad);
+            const float py = juce::jlimit(inner.getY(), inner.getBottom() - 2.0f, cy + y * rad);
+            const float alpha = 0.25f + 0.75f * (static_cast<float>(i) / static_cast<float>(n));
+            g.setColour(accCol.withAlpha(alpha));
+            g.fillEllipse(px - 1.1f, py - 1.1f, 2.2f, 2.2f);
+        }
+    }
+
+private:
+    std::array<float, DustyDeckEngine::kScopePoints> ptsL {};
+    std::array<float, DustyDeckEngine::kScopePoints> ptsR {};
+    float correlation = 0.0f;
+    juce::Colour bgCol { 0xff111317 };
+    juce::Colour accCol { 0xff00c896 };
+    juce::Colour lineCol { 0xff2b3340 };
+    juce::Colour dimCol { 0xff8b94a5 };
+};
+
+//==============================================================================
+class DustyDeckView::HpLevelCard final : public juce::Component
+{
+public:
+    explicit HpLevelCard(DustyDeckEngine& djEngine) : dj(djEngine)
+    {
+        lbl.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+        lbl.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(lbl);
+
+        knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        knob.setRange(0.0, 1.5, 0.01);
+        knob.setValue(static_cast<double>(dj.getHeadphoneGain()), juce::dontSendNotification);
+        knob.setDoubleClickReturnValue(true, 1.0);
+        knob.setTooltip("Headphone cue output level (double-click for 100%)");
+        knob.onValueChange = [this] { dj.setHeadphoneGain(static_cast<float>(knob.getValue())); };
+        addAndMakeVisible(knob);
+    }
+
+    void setTheme(juce::Colour bg, juce::Colour line, juce::Colour dim, juce::Colour acc)
+    {
+        bgCol = bg;
+        lineCol = line;
+        lbl.setColour(juce::Label::textColourId, dim);
+        knob.setColour(juce::Slider::rotarySliderFillColourId, acc);
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(bgCol);
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(lineCol);
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+    }
+
+    void resized() override
+    {
+        auto inner = getLocalBounds().reduced(2, 2);
+        lbl.setBounds(inner.removeFromBottom(11));
+        const int sz = juce::jmin(inner.getWidth(), inner.getHeight());
+        knob.setBounds(inner.withSizeKeepingCentre(sz, sz));
+    }
+
+private:
+    DustyDeckEngine& dj;
+    juce::Label lbl { {}, "HP LVL" };
+    juce::Slider knob;
+    juce::Colour bgCol { 0xff111317 };
+    juce::Colour lineCol { 0xff2b3340 };
+};
+
+//==============================================================================
 class DustyDeckView::PlatterWidget final : public juce::Component
 {
 public:
@@ -861,6 +1131,42 @@ DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
         addAndMakeVisible(*mixerStrips[static_cast<size_t>(i)]);
     }
 
+    liveWaveforms = std::make_unique<LiveWaveformStrip>();
+    addAndMakeVisible(*liveWaveforms);
+
+    mixerMasterCard = std::make_unique<MasterBpmCard>();
+    addAndMakeVisible(*mixerMasterCard);
+
+    stereoScopeCard = std::make_unique<StereoScopeCard>();
+    addAndMakeVisible(*stereoScopeCard);
+
+    hpLevelCard = std::make_unique<HpLevelCard>(engine.getDustyDeck());
+    addAndMakeVisible(*hpLevelCard);
+
+    recordBtn.setTooltip("Record DustyDeck stereo mix directly to output folder (.wav)");
+    recordBtn.onClick = [this]
+    {
+        auto& dj = engine.getDustyDeck();
+        if (dj.isRecording())
+        {
+            juce::String saved;
+            dj.stopRecording(saved);
+            recordBtn.setButtonText("REC");
+            if (saved.isNotEmpty())
+                recordBtn.setTooltip("Saved: " + saved);
+        }
+        else
+        {
+            const auto outDir = engine.getResolvedOutputDirectory();
+            juce::String outPath, err;
+            if (!dj.startRecording(outDir, outPath, err))
+                recordBtn.setTooltip("Record failed: " + err);
+            else
+                recordBtn.setTooltip("Recording to: " + outPath);
+        }
+    };
+    addAndMakeVisible(recordBtn);
+
     // Default crossfader assign: A & C -> A, B & D -> B
     engine.getDustyDeck().setCrossfaderAssign(0, 0);
     engine.getDustyDeck().setCrossfaderAssign(1, 2);
@@ -943,6 +1249,10 @@ void DustyDeckView::applyTheme()
     xfRightLabel.setColour(juce::Label::textColourId, deckColour(1));
     masterGainLabel.setColour(juce::Label::textColourId, dimCol);
     masterMeter->setColours(bgCol, accentCol, warnColour, lineCol);
+    if (liveWaveforms != nullptr)
+        liveWaveforms->setTheme(bgCol, lineCol, dimCol);
+    if (hpLevelCard != nullptr)
+        hpLevelCard->setTheme(bgCol, lineCol, dimCol, commandColour);
 
     for (int i = 0; i < DustyDeckEngine::kNumDecks; ++i)
     {
@@ -1082,9 +1392,54 @@ void DustyDeckView::timerCallback()
             dc.platter->setState(st.playing, static_cast<float>(st.positionNorm), dAcc, bgCol, raisedCol, lineCol, textCol);
         }
 
+        std::array<float, LiveWaveformStrip::kBins> liveBins {};
+        bool isLoaded = false;
+        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, 3.0))
+            liveWaveforms->setDeckData(i, liveBins, isLoaded, dAcc);
+
         const float pk = juce::jmax(st.peakL, st.peakR);
         smoothedDeckPeaks[static_cast<size_t>(i)] = juce::jmax(pk, smoothedDeckPeaks[static_cast<size_t>(i)] * 0.80f);
         mixerStrips[static_cast<size_t>(i)]->meter->setLevel(juce::jlimit(0.0f, 1.0f, smoothedDeckPeaks[static_cast<size_t>(i)]));
+    }
+
+    if (liveWaveforms != nullptr)
+        liveWaveforms->repaint();
+
+    if (mixerMasterCard != nullptr)
+    {
+        const double mBpm = dj.getMasterBpm(engine.getTempo());
+        const juce::String mTag = (md >= 0 && md < DustyDeckEngine::kNumDecks)
+            ? ("MASTER " + juce::String(deckLetter(md)))
+            : "MASTER BPM";
+        const juce::Colour mAcc = (md >= 0 && md < DustyDeckEngine::kNumDecks)
+            ? deckColour(md)
+            : accentCol;
+        mixerMasterCard->setData(mTag, mBpm, mAcc, bgCol, lineCol, dimCol);
+    }
+
+    if (stereoScopeCard != nullptr)
+    {
+        std::array<float, DustyDeckEngine::kScopePoints> sl {}, sr {};
+        float corr = 0.0f;
+        dj.copyStereoScope(sl, sr, corr);
+        stereoScopeCard->setData(sl, sr, corr, bgCol, accentCol, lineCol, dimCol);
+    }
+
+    const bool recOn = dj.isRecording();
+    if (recOn)
+    {
+        const int secs = static_cast<int>(dj.getRecordingSeconds());
+        const juce::String ts = juce::String(secs / 60) + ":" + juce::String(secs % 60).paddedLeft('0', 2);
+        recordBtn.setButtonText("REC " + ts);
+        const bool blink = ((secs % 2) == 0);
+        recordBtn.setColour(juce::TextButton::buttonColourId, blink ? juce::Colour(0xffd93838) : juce::Colour(0xff9e2626));
+        recordBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    }
+    else
+    {
+        recordBtn.setButtonText("REC");
+        recordBtn.setColour(juce::TextButton::buttonColourId, raisedCol);
+        recordBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe05a5a));
     }
 }
 
@@ -1161,6 +1516,7 @@ void DustyDeckView::resized()
         crossfaderSlider.setBounds(row.reduced(6, 0));
     }
 
+    auto midOverlay = midCol;
     const int stripGap = 5;
     const int stripW = (midCol.getWidth() - stripGap * 3) / 4;
     for (int i = 0; i < DustyDeckEngine::kNumDecks; ++i)
@@ -1169,5 +1525,26 @@ void DustyDeckView::resized()
         if (i < DustyDeckEngine::kNumDecks - 1)
             midCol.removeFromLeft(stripGap);
     }
+
+    // Place live 4-deck scrolling waveform strip & master BPM card in the top mixer headroom
+    auto topHeadroom = midOverlay.reduced(4, 5);
+    const int liveH = juce::jlimit(64, 96, static_cast<int>(midOverlay.getHeight() * 0.135));
+    if (liveWaveforms != nullptr)
+        liveWaveforms->setBounds(topHeadroom.removeFromTop(liveH));
+
+    topHeadroom.removeFromTop(6);
+    auto topCards = topHeadroom.removeFromTop(46);
+    const int cardGap = 5;
+    const int cardW = (topCards.getWidth() - cardGap * 3) / 4;
+    if (mixerMasterCard != nullptr)
+        mixerMasterCard->setBounds(topCards.removeFromLeft(cardW));
+    topCards.removeFromLeft(cardGap);
+    if (stereoScopeCard != nullptr)
+        stereoScopeCard->setBounds(topCards.removeFromLeft(cardW));
+    topCards.removeFromLeft(cardGap);
+    if (hpLevelCard != nullptr)
+        hpLevelCard->setBounds(topCards.removeFromLeft(cardW));
+    topCards.removeFromLeft(cardGap);
+    recordBtn.setBounds(topCards);
 }
 } // namespace studio

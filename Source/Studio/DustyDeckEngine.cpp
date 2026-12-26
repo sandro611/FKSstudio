@@ -150,7 +150,13 @@ DustyDeckEngine::DustyDeckEngine()
     prepare(44100.0, 512);
 }
 
-DustyDeckEngine::~DustyDeckEngine() = default;
+DustyDeckEngine::~DustyDeckEngine()
+{
+    juce::String ignored;
+    stopRecording(ignored);
+    recordThread.stopThread(1500);
+    release();
+}
 
 void DustyDeckEngine::prepare(double sampleRate, int)
 {
@@ -912,7 +918,8 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
         const float trimG = d.gain.load(std::memory_order_relaxed);
         // When headphone-only send (PFL) is active, route exclusively to headphones and NOT to master.
         const float targetGain = (muted || hpOnly) ? 0.0f : (trimG * d.fader.load(std::memory_order_relaxed) * xfG * mGain);
-        const float targetHpGain = (hpOnly && hasHpOut) ? trimG : 0.0f;
+        const float hpMasterG = headphoneGain.load(std::memory_order_relaxed);
+        const float targetHpGain = (hpOnly && hasHpOut) ? (trimG * hpMasterG) : 0.0f;
         const float eqKillL = (eqL <= 0.02f) ? 0.0f : 1.0f;
         const float eqKillM = (eqM <= 0.02f) ? 0.0f : 1.0f;
         const float eqKillH = (eqH <= 0.02f) ? 0.0f : 1.0f;
@@ -1141,6 +1148,42 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
     }
     updatePeakAtomic(masterPeakL, maxMasterL);
     updatePeakAtomic(masterPeakR, numOutCh > 1 ? maxMasterR : maxMasterL);
+
+    // Update stereo image scope & running L/R correlation
+    if (numSamples > 0)
+    {
+        const int stride = std::max(1, numSamples / 16);
+        size_t wp = scopeWrite.load(std::memory_order_relaxed);
+        double sumLR = 0.0, sumL2 = 0.0, sumR2 = 0.0;
+        for (int i = 0; i < numSamples; i += stride)
+        {
+            const float sl = outL[i];
+            const float sr = (outR != nullptr) ? outR[i] : sl;
+            scopeL[wp] = sl;
+            scopeR[wp] = sr;
+            wp = (wp + 1) % kScopePoints;
+            sumLR += static_cast<double>(sl) * static_cast<double>(sr);
+            sumL2 += static_cast<double>(sl) * static_cast<double>(sl);
+            sumR2 += static_cast<double>(sr) * static_cast<double>(sr);
+        }
+        scopeWrite.store(wp, std::memory_order_relaxed);
+        const double denom = std::sqrt(sumL2 * sumR2);
+        const float blkCorr = (denom > 1.0e-10) ? static_cast<float>(juce::jlimit(-1.0, 1.0, sumLR / denom)) : 0.0f;
+        const float prevCorr = stereoCorr.load(std::memory_order_relaxed);
+        stereoCorr.store(prevCorr * 0.78f + blkCorr * 0.22f, std::memory_order_relaxed);
+    }
+
+    // Direct-to-WAV stereo recording (lock-free try-lock into JUCE ThreadedWriter)
+    if (recording.load(std::memory_order_relaxed) && numSamples > 0)
+    {
+        const juce::SpinLock::ScopedTryLockType rLock(recordLock);
+        if (rLock.isLocked() && recordWriter != nullptr)
+        {
+            const float* recPtrs[2] = { outL, (outR != nullptr) ? outR : outL };
+            recordWriter->write(recPtrs, numSamples);
+            recordSamples.fetch_add(numSamples, std::memory_order_relaxed);
+        }
+    }
 }
 
 DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
@@ -1186,6 +1229,160 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
         }
     }
     return st;
+}
+
+bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded, double windowSeconds) const
+{
+    if (deck < 0 || deck >= kNumDecks)
+    {
+        outLoaded = false;
+        outPeaks.fill(0.0f);
+        return true;
+    }
+    const auto& d = decks[static_cast<size_t>(deck)];
+    const double ph = d.playhead.load(std::memory_order_relaxed);
+    const juce::SpinLock::ScopedTryLockType lock(const_cast<juce::SpinLock&>(d.dataLock));
+    if (!lock.isLocked())
+        return false;
+
+    if (d.audio == nullptr || d.audio->numSamples <= 0)
+    {
+        outLoaded = false;
+        outPeaks.fill(0.0f);
+        return true;
+    }
+
+    outLoaded = true;
+    const double sr = juce::jmax(1.0, d.audio->sampleRate);
+    const juce::int64 total = d.audio->numSamples;
+    const double halfWin = juce::jmax(0.25, windowSeconds * 0.5) * sr;
+    const double startPos = ph - halfWin;
+    const double samplesPerBin = (halfWin * 2.0) / static_cast<double>(outPeaks.size());
+    const float* lPtr = d.audio->buffer.getReadPointer(0);
+    const float* rPtr = d.audio->buffer.getReadPointer(d.audio->buffer.getNumChannels() > 1 ? 1 : 0);
+
+    for (size_t b = 0; b < outPeaks.size(); ++b)
+    {
+        const double bStart = startPos + static_cast<double>(b) * samplesPerBin;
+        const double bEnd = bStart + samplesPerBin;
+        const juce::int64 i0 = static_cast<juce::int64>(std::floor(bStart));
+        const juce::int64 i1 = std::max(i0 + 1, static_cast<juce::int64>(std::ceil(bEnd)));
+
+        if (i1 <= 0 || i0 >= total)
+        {
+            outPeaks[b] = 0.0f;
+            continue;
+        }
+        const juce::int64 c0 = std::max<juce::int64>(0, i0);
+        const juce::int64 c1 = std::min<juce::int64>(total, i1);
+        const juce::int64 span = c1 - c0;
+        const juce::int64 step = std::max<juce::int64>(1, span / 24);
+        float pk = 0.0f;
+        for (juce::int64 s = c0; s < c1; s += step)
+        {
+            const float m = 0.5f * (std::abs(lPtr[s]) + std::abs(rPtr[s]));
+            if (m > pk)
+                pk = m;
+        }
+        outPeaks[b] = juce::jlimit(0.0f, 1.0f, pk);
+    }
+    return true;
+}
+
+void DustyDeckEngine::setHeadphoneGain(float gain)
+{
+    headphoneGain.store(juce::jlimit(0.0f, 1.5f, gain), std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::copyStereoScope(std::array<float, kScopePoints>& outL, std::array<float, kScopePoints>& outR, float& outCorrelation) const
+{
+    const size_t wp = scopeWrite.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < kScopePoints; ++i)
+    {
+        const size_t idx = (wp + i) % kScopePoints;
+        outL[i] = scopeL[idx];
+        outR[i] = scopeR[idx];
+    }
+    outCorrelation = stereoCorr.load(std::memory_order_relaxed);
+}
+
+bool DustyDeckEngine::startRecording(const juce::File& outputDir, juce::String& outPath, juce::String& errorOut)
+{
+    if (recording.load(std::memory_order_relaxed))
+    {
+        outPath = lastRecordPath;
+        return true;
+    }
+
+    juce::File targetDir = outputDir;
+    if (!targetDir.isDirectory())
+    {
+        if (!targetDir.createDirectory())
+        {
+            errorOut = "Could not create output directory.";
+            return false;
+        }
+    }
+
+    const auto stamp = juce::Time::getCurrentTime().formatted("%Y-%m-%d_%H-%M-%S");
+    juce::File file = targetDir.getChildFile("DustyDeck_" + stamp + ".wav");
+    int suffix = 1;
+    while (file.existsAsFile() && suffix < 100)
+        file = targetDir.getChildFile("DustyDeck_" + stamp + "_" + juce::String(suffix++) + ".wav");
+
+    auto stream = std::unique_ptr<juce::FileOutputStream>(file.createOutputStream());
+    if (stream == nullptr || !stream->openedOk())
+    {
+        errorOut = "Could not open recording file for writing.";
+        return false;
+    }
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer(
+        wav.createWriterFor(stream.get(), juce::jmax(8000.0, hostSampleRate), 2, 24, {}, 0));
+    if (writer == nullptr)
+    {
+        errorOut = "Failed to initialize WAV writer.";
+        return false;
+    }
+    stream.release(); // owned by writer now
+
+    if (!recordThread.isThreadRunning())
+        recordThread.startThread();
+
+    auto threaded = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(writer.release(), recordThread, 32768);
+    {
+        const juce::SpinLock::ScopedLockType rLock(recordLock);
+        recordWriter = std::move(threaded);
+        lastRecordPath = file.getFullPathName();
+        recordSamples.store(0, std::memory_order_relaxed);
+        recording.store(true, std::memory_order_relaxed);
+    }
+    outPath = lastRecordPath;
+    return true;
+}
+
+void DustyDeckEngine::stopRecording(juce::String& outPath)
+{
+    recording.store(false, std::memory_order_relaxed);
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> oldWriter;
+    {
+        const juce::SpinLock::ScopedLockType rLock(recordLock);
+        oldWriter = std::move(recordWriter);
+        outPath = lastRecordPath;
+    }
+    oldWriter.reset(); // flushes FIFO cleanly to disk outside lock
+}
+
+double DustyDeckEngine::getRecordingSeconds() const
+{
+    return static_cast<double>(recordSamples.load(std::memory_order_relaxed)) / juce::jmax(1.0, hostSampleRate);
+}
+
+juce::String DustyDeckEngine::getLastRecordingPath() const
+{
+    const juce::SpinLock::ScopedTryLockType rLock(const_cast<juce::SpinLock&>(recordLock));
+    return rLock.isLocked() ? lastRecordPath : juce::String();
 }
 
 void DustyDeckEngine::consumeMasterPeaks(float& outL, float& outR)

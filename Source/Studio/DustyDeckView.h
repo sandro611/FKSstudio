@@ -27,6 +27,10 @@ private:
     class WaveformDropZone;
     class PlatterWidget;
     class MeterBar;
+    class LiveWaveformStrip;
+    class MasterBpmCard;
+    class StereoScopeCard;
+    class HpLevelCard;
     struct DeckCard;
     struct MixerStrip;
 
@@ -55,6 +59,11 @@ private:
 
     std::array<std::unique_ptr<DeckCard>, DustyDeckEngine::kNumDecks> deckCards;
     std::array<std::unique_ptr<MixerStrip>, DustyDeckEngine::kNumDecks> mixerStrips;
+    std::unique_ptr<LiveWaveformStrip> liveWaveforms;
+    std::unique_ptr<MasterBpmCard> mixerMasterCard;
+    std::unique_ptr<StereoScopeCard> stereoScopeCard;
+    std::unique_ptr<HpLevelCard> hpLevelCard;
+    juce::TextButton recordBtn { "REC" };
     std::array<float, DustyDeckEngine::kNumDecks> smoothedDeckPeaks {};
     float smoothedMasterPeak = 0.0f;
 

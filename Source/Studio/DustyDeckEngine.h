@@ -160,6 +160,23 @@ public:
     float getMasterGain() const { return masterGain.load(std::memory_order_relaxed); }
 
     DustyDeckStatus getDeckStatus(int deck);
+    // Returns false if dataLock is contended or deck is empty; preserves caller buffer otherwise.
+    bool copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded, double windowSeconds = 3.0) const;
+
+    // Master headphone cue output level (0..1.5)
+    void setHeadphoneGain(float gain);
+    float getHeadphoneGain() const { return headphoneGain.load(std::memory_order_relaxed); }
+
+    // Live stereo image / correlation meter (copies latest 64 L/R pairs)
+    static constexpr size_t kScopePoints = 64;
+    void copyStereoScope(std::array<float, kScopePoints>& outL, std::array<float, kScopePoints>& outR, float& outCorrelation) const;
+
+    // Direct-to-WAV stereo recorder (writes into outputDir)
+    bool startRecording(const juce::File& outputDir, juce::String& outPath, juce::String& errorOut);
+    void stopRecording(juce::String& outPath);
+    bool isRecording() const { return recording.load(std::memory_order_relaxed); }
+    double getRecordingSeconds() const;
+    juce::String getLastRecordingPath() const;
     void consumeMasterPeaks(float& outL, float& outR);
     double getMasterBpm(double fallbackHostBpm) const;
 
@@ -237,6 +254,21 @@ private:
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
+    std::atomic<float> headphoneGain { 1.0f };
+
+    // Live stereo image scope ring buffer
+    std::array<float, kScopePoints> scopeL {};
+    std::array<float, kScopePoints> scopeR {};
+    std::atomic<size_t> scopeWrite { 0 };
+    std::atomic<float> stereoCorr { 0.0f };
+
+    // Background WAV recorder
+    juce::TimeSliceThread recordThread { "DustyDeckRecorder" };
+    juce::SpinLock recordLock;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> recordWriter;
+    std::atomic<bool> recording { false };
+    std::atomic<juce::int64> recordSamples { 0 };
+    juce::String lastRecordPath;
 
     juce::SpinLock previewLock;
     std::shared_ptr<DustyDeckAudioData> previewAudio;
