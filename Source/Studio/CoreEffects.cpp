@@ -1,5 +1,6 @@
 #include "CoreEffects.h"
 #include "FluxRackProcessor.h"
+#include "MixerCoreProcessor.h"
 #include "../Shared.h"
 
 #include <algorithm>
@@ -2215,16 +2216,25 @@ static const CoreEffectInfo kFluxRackInfo {
     0x464B0505
 };
 
+static const CoreEffectInfo kMixerCoreInfo {
+    "core_mixercore",
+    "MixerCore",
+    "Imaging, Metering & Utilities",
+    "Live audio patch bay: detects engine lane inputs, merges selected sources, and sends to any lane.",
+    0x464B0506
+};
+
 const std::vector<CoreEffectInfo>& getCoreEffectCatalog()
 {
     static const std::vector<CoreEffectInfo> catalog = []
     {
         std::vector<CoreEffectInfo> list;
         const auto& specs = getEffectSpecs();
-        list.reserve(specs.size() + 1);
+        list.reserve(specs.size() + 2);
         for (const auto& s : specs)
             list.push_back(s.info);
         list.push_back(kFluxRackInfo);
+        list.push_back(kMixerCoreInfo);
         return list;
     }();
     return catalog;
@@ -2248,6 +2258,8 @@ const CoreEffectInfo* findCoreEffect(const juce::String& nameOrId)
 {
     if (nameOrId.equalsIgnoreCase(kFluxRackInfo.id) || nameOrId.equalsIgnoreCase(kFluxRackInfo.name))
         return &kFluxRackInfo;
+    if (nameOrId.equalsIgnoreCase(kMixerCoreInfo.id) || nameOrId.equalsIgnoreCase(kMixerCoreInfo.name))
+        return &kMixerCoreInfo;
     if (const auto* s = findSpec(nameOrId))
         return &s->info;
     return nullptr;
@@ -2280,6 +2292,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreEffectInstance(const juce::
 {
     if (nameOrId.equalsIgnoreCase(kFluxRackInfo.id) || nameOrId.equalsIgnoreCase(kFluxRackInfo.name))
         return std::make_unique<fluxrack::FluxRackAudioProcessor>();
+    if (nameOrId.equalsIgnoreCase(kMixerCoreInfo.id) || nameOrId.equalsIgnoreCase(kMixerCoreInfo.name))
+        return std::make_unique<mixercore::MixerCoreAudioProcessor>();
     if (const auto* s = findSpec(nameOrId))
         return std::make_unique<CoreEffectProcessor>(*s);
     return nullptr;

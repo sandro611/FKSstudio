@@ -255,6 +255,14 @@ bool PluginRack::isCoreInstrument(int index) const
     return isCoreInstrumentDescription(slots[static_cast<size_t>(index)]->description);
 }
 
+juce::AudioPluginInstance* PluginRack::getSlotInstance(int index) const
+{
+    const juce::ScopedLock scoped(lock);
+    if (index < 0 || index >= static_cast<int>(slots.size()))
+        return nullptr;
+    return slots[static_cast<size_t>(index)]->instance.get();
+}
+
 bool PluginRack::isBypassed(int index) const
 {
     const juce::ScopedLock scoped(lock);

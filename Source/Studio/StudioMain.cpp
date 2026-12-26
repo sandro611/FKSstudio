@@ -11,6 +11,7 @@
 #include "BakeView.h"
 #include "PlasticGenView.h"
 #include "AutomationPanel.h"
+#include "SampleBrowserPanel.h"
 #include "../Editor.h"
 #include "../Shared.h"
 
@@ -324,17 +325,63 @@ private:
     juce::ComboBox clockInBox, clockOutBox;
 };
 
-class PluginsPrefsTab final : public juce::Component
+class SorterPrefsTab final : public juce::Component
 {
 public:
-    explicit PluginsPrefsTab(studio::StudioEngine& engineToUse)
+    explicit SorterPrefsTab(studio::StudioEngine& engineToUse)
         : engine(engineToUse),
           dirModel([this]() -> const juce::StringArray& { return dirs; }),
           pluginModel([this]() -> const juce::StringArray& { return pluginNames; })
     {
-        dirsLabel.setText("VST3 PLUGIN DIRECTORIES (plus OS default folders)", juce::dontSendNotification);
-        dirsLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        dirsLabel.setColour(juce::Label::textColourId, textColour);
+        auto styleHeading = [](juce::Label& l, const juce::String& text)
+        {
+            l.setText(text, juce::dontSendNotification);
+            l.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+            l.setColour(juce::Label::textColourId, textColour);
+        };
+        auto stylePathBox = [](juce::TextEditor& te, const juce::String& placeholder)
+        {
+            te.setReadOnly(true);
+            te.setCaretVisible(false);
+            te.setTextToShowWhenEmpty(placeholder, dimText);
+            te.setColour(juce::TextEditor::backgroundColourId, background);
+            te.setColour(juce::TextEditor::textColourId, textColour);
+            te.setColour(juce::TextEditor::outlineColourId, lineColour);
+        };
+        auto styleBtn = [this](juce::TextButton& b)
+        {
+            b.setColour(juce::TextButton::buttonColourId, panelRaised);
+            b.setColour(juce::TextButton::textColourOffId, textColour);
+            addAndMakeVisible(b);
+        };
+
+        styleHeading(sampleDirLabel, "SAMPLE BROWSING DIRECTORY");
+        addAndMakeVisible(sampleDirLabel);
+        stylePathBox(sampleDirField, "Not set (defaults to last opened folder)");
+        addAndMakeVisible(sampleDirField);
+        sampleBrowseBtn.onClick = [this] { chooseSampleDirectory(); };
+        sampleClearBtn.onClick = [this]
+        {
+            engine.setSampleBrowseDirectory({});
+            refresh();
+        };
+        styleBtn(sampleBrowseBtn);
+        styleBtn(sampleClearBtn);
+
+        styleHeading(outputDirLabel, "OUTPUT DIRECTORY (RECORDINGS / EXPORTS)");
+        addAndMakeVisible(outputDirLabel);
+        stylePathBox(outputDirField, "Default: <appData>/FKStrackerStudio/Recordings");
+        addAndMakeVisible(outputDirField);
+        outputBrowseBtn.onClick = [this] { chooseOutputDirectory(); };
+        outputResetBtn.onClick = [this]
+        {
+            engine.setOutputDirectory({});
+            refresh();
+        };
+        styleBtn(outputBrowseBtn);
+        styleBtn(outputResetBtn);
+
+        styleHeading(dirsLabel, "VST3 PLUGIN DIRECTORIES (plus OS default folders)");
         addAndMakeVisible(dirsLabel);
 
         dirList.setModel(&dirModel);
@@ -369,7 +416,7 @@ public:
             if (scanThread.joinable())
                 scanThread.join();
 
-            juce::Component::SafePointer<PluginsPrefsTab> safe(this);
+            juce::Component::SafePointer<SorterPrefsTab> safe(this);
             scanThread = std::thread([safe, this]
             {
                 const int found = engine.scanDefaultVst3Plugins(
@@ -401,16 +448,10 @@ public:
             });
         };
         for (auto* b : { &addBtn, &removeBtn, &clearBlacklistBtn, &scanBtn })
-        {
-            b->setColour(juce::TextButton::buttonColourId, panelRaised);
-            b->setColour(juce::TextButton::textColourOffId, textColour);
-            addAndMakeVisible(*b);
-        }
+            styleBtn(*b);
         scanBtn.setColour(juce::TextButton::textColourOffId, accent);
 
-        pluginsLabel.setText("DISCOVERED VST3 PLUGINS", juce::dontSendNotification);
-        pluginsLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        pluginsLabel.setColour(juce::Label::textColourId, textColour);
+        styleHeading(pluginsLabel, "DISCOVERED VST3 PLUGINS");
         addAndMakeVisible(pluginsLabel);
 
         pluginList.setModel(&pluginModel);
@@ -424,7 +465,7 @@ public:
         refresh();
     }
 
-    ~PluginsPrefsTab() override
+    ~SorterPrefsTab() override
     {
         cancelScan.store(true);
         if (scanThread.joinable())
@@ -438,10 +479,31 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(14);
-        dirsLabel.setBounds(area.removeFromTop(18));
+
+        sampleDirLabel.setBounds(area.removeFromTop(16));
+        area.removeFromTop(3);
+        auto sampleRow = area.removeFromTop(24);
+        sampleClearBtn.setBounds(sampleRow.removeFromRight(64));
+        sampleRow.removeFromRight(6);
+        sampleBrowseBtn.setBounds(sampleRow.removeFromRight(92));
+        sampleRow.removeFromRight(6);
+        sampleDirField.setBounds(sampleRow);
+
+        area.removeFromTop(10);
+        outputDirLabel.setBounds(area.removeFromTop(16));
+        area.removeFromTop(3);
+        auto outputRow = area.removeFromTop(24);
+        outputResetBtn.setBounds(outputRow.removeFromRight(64));
+        outputRow.removeFromRight(6);
+        outputBrowseBtn.setBounds(outputRow.removeFromRight(92));
+        outputRow.removeFromRight(6);
+        outputDirField.setBounds(outputRow);
+
+        area.removeFromTop(12);
+        dirsLabel.setBounds(area.removeFromTop(16));
         area.removeFromTop(4);
-        dirList.setBounds(area.removeFromTop(120));
-        area.removeFromTop(8);
+        dirList.setBounds(area.removeFromTop(92));
+        area.removeFromTop(6);
 
         auto btnRow = area.removeFromTop(26);
         addBtn.setBounds(btnRow.removeFromLeft(110));
@@ -451,8 +513,8 @@ public:
         clearBlacklistBtn.setBounds(btnRow.removeFromLeft(130));
         scanBtn.setBounds(btnRow.removeFromRight(140));
 
-        area.removeFromTop(12);
-        pluginsLabel.setBounds(area.removeFromTop(18));
+        area.removeFromTop(10);
+        pluginsLabel.setBounds(area.removeFromTop(16));
         area.removeFromTop(4);
         statusLabel.setBounds(area.removeFromBottom(18));
         area.removeFromBottom(4);
@@ -462,6 +524,9 @@ public:
 private:
     void refresh()
     {
+        sampleDirField.setText(engine.getSampleBrowseDirectory(), juce::dontSendNotification);
+        outputDirField.setText(engine.getOutputDirectory(), juce::dontSendNotification);
+
         dirs = engine.getVst3Directories();
         dirList.updateContent();
 
@@ -476,10 +541,52 @@ private:
         statusLabel.setText(msg, juce::dontSendNotification);
     }
 
+    void chooseSampleDirectory()
+    {
+        const juce::File initial = engine.getSampleBrowseDirectory().isNotEmpty()
+                                     ? juce::File(engine.getSampleBrowseDirectory())
+                                     : juce::File();
+        chooser = std::make_unique<juce::FileChooser>("Choose Sample Browsing Directory", initial);
+        juce::Component::SafePointer<SorterPrefsTab> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                             [safe](const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+            const auto dir = fc.getResult();
+            if (dir.isDirectory())
+            {
+                safe->engine.setSampleBrowseDirectory(dir.getFullPathName());
+                safe->refresh();
+            }
+        });
+    }
+
+    void chooseOutputDirectory()
+    {
+        const juce::File initial = engine.getOutputDirectory().isNotEmpty()
+                                     ? juce::File(engine.getOutputDirectory())
+                                     : engine.getResolvedOutputDirectory();
+        chooser = std::make_unique<juce::FileChooser>("Choose Output Directory", initial);
+        juce::Component::SafePointer<SorterPrefsTab> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                             [safe](const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+            const auto dir = fc.getResult();
+            if (dir.isDirectory())
+            {
+                safe->engine.setOutputDirectory(dir.getFullPathName());
+                safe->refresh();
+            }
+        });
+    }
+
     void chooseDirectory()
     {
         chooser = std::make_unique<juce::FileChooser>("Add VST3 Plugin Directory", juce::File());
-        juce::Component::SafePointer<PluginsPrefsTab> safe(this);
+        juce::Component::SafePointer<SorterPrefsTab> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                              [safe](const juce::FileChooser& fc)
         {
@@ -499,6 +606,12 @@ private:
     juce::StringArray pluginNames;
     StringListModel dirModel;
     StringListModel pluginModel;
+    juce::Label sampleDirLabel, outputDirLabel;
+    juce::TextEditor sampleDirField, outputDirField;
+    juce::TextButton sampleBrowseBtn { "BROWSE..." };
+    juce::TextButton sampleClearBtn { "CLEAR" };
+    juce::TextButton outputBrowseBtn { "BROWSE..." };
+    juce::TextButton outputResetBtn { "RESET" };
     juce::Label dirsLabel, pluginsLabel, statusLabel;
     juce::ListBox dirList, pluginList;
     juce::TextButton addBtn { "ADD FOLDER..." };
@@ -719,7 +832,7 @@ private:
             "\n"
             "THEMES, LIGHT/DARK MODE & BRIGHTNESS\n"
             "  8 colour themes apply across all pages, Mixer, SEQ, Piano Roll, and Audio panel:\n"
-            "  Yellow, Blue, Red, Green, Orange, White (#F1F2ED), Pink (#FCBAFF), Gum (#FFBFBF).\n"
+            "  Yellow, Blue, Red, Green, Orange, Chalk (#F1F2ED), Pink (#FCBAFF), Gum (#FFBFBF).\n"
             "  Sun/Moon button             Toggle Dark mode and Light mode (light gray with the\n"
             "                              active theme's undertone).\n"
             "  BG Brightness slider        Adjust background brightness (-50% to +50%) independently\n"
@@ -741,6 +854,7 @@ private:
             "    Beat to MIDI              Onset & drum analyzer converting audio to MIDI.\n"
             "  CORE EFFECTS (Multi-Effects):\n"
             "    FluxRack                  Built-in multi-effects rack synced to live theme.\n"
+            "    MixerCore                 Live audio patch bay: merges engine lanes and sends to any lane.\n"
             "\n"
             "PLASTICGEN & GENRE BRAINS (PG ICON - EXPERIMENTAL)\n"
             "  Live Analysis & Auto-Fix    4-band spectral split, RMS/peak/crest, correlation,\n"
@@ -781,7 +895,7 @@ public:
         tabs.setColour(juce::TabbedComponent::outlineColourId, lineColour);
         tabs.addTab("AUDIO", panelRaised, new AudioPrefsTab(engineToUse, gpuEnabled, std::move(onGpuToggled)), true);
         tabs.addTab("MIDI", panelRaised, new MidiPrefsTab(engineToUse), true);
-        tabs.addTab("PLUGINS", panelRaised, new PluginsPrefsTab(engineToUse), true);
+        tabs.addTab("SORTER", panelRaised, new SorterPrefsTab(engineToUse), true);
         tabs.addTab("MANUAL", panelRaised, new ManualPrefsTab(), true);
         addAndMakeVisible(tabs);
         setSize(680, 620);
@@ -895,7 +1009,7 @@ class StudioMainComponent final : public juce::Component, private juce::Timer
 {
 public:
     StudioMainComponent()
-        : arranger(engine), sequencesView(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), bakeView(engine), plasticGenView(engine)
+        : arranger(engine), sequencesView(engine), mixer(engine), pianoRoll(engine), audioClipPanel(engine), automationPanel(engine), sampleBrowserPanel(engine), bakeView(engine), plasticGenView(engine)
     {
         loadSavedColourTheme();
         setSize(1320, 960);
@@ -986,6 +1100,35 @@ public:
             syncBottomDocks();
             resized();
         };
+
+        samplesBtn.setTooltip("Sample Browser (right dock)");
+        samplesBtn.onClick = [this]
+        {
+            showingSamples = samplesBtn.getToggleState();
+            if (showingSamples)
+                sampleBrowserPanel.refreshFromSettings();
+            syncBottomDocks();
+            resized();
+        };
+
+        sampleBrowserPanel.onClose = [this]
+        {
+            showingSamples = false;
+            samplesBtn.setToggleState(false, juce::dontSendNotification);
+            syncBottomDocks();
+            resized();
+        };
+        sampleBrowserPanel.onSampleActivated = [this](const juce::File& file)
+        {
+            const int laneIdx = juce::jmax(0, laneBox.getSelectedId() - 1);
+            if (auto* lane = engine.getLane(laneIdx); lane != nullptr && lane->type == studio::LaneType::audio)
+            {
+                const int startBeat = juce::jmax(0, static_cast<int>(std::floor(engine.getPosition())));
+                if (engine.loadAudioClip(laneIdx, startBeat, file))
+                    arranger.lanesChanged();
+            }
+        };
+        addChildComponent(sampleBrowserPanel);
 
         recBtn.setTooltip("Arm record");
         recBtn.onClick = [this]
@@ -1151,7 +1294,7 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &timeSigBox, &posLabel, &timeLabel,
+                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &samplesBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &timeSigBox, &posLabel, &timeLabel,
                  &tempoSlider, &cpuMeter, &ramMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
             addAndMakeVisible(*c);
 
@@ -1280,6 +1423,8 @@ public:
         plasticGenBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(3);
         autoBtn.setBounds(top.removeFromLeft(34));
+        top.removeFromLeft(3);
+        samplesBtn.setBounds(top.removeFromLeft(34));
         top.removeFromLeft(8);
         scaleBox.setBounds(top.removeFromLeft(68));
         top.removeFromLeft(6);
@@ -1334,8 +1479,14 @@ public:
         top.removeFromRight(3);
         cpuMeter.setBounds(top.removeFromRight(54));
 
-        const auto fullBody = getLocalBounds().withTrimmedTop(44);
-        auto arrangerBody = fullBody;
+        auto fullBody = getLocalBounds().withTrimmedTop(44);
+        auto pageBody = fullBody;
+        if (sampleBrowserPanel.isVisible())
+        {
+            const int browserW = juce::jlimit(210, 290, pageBody.getWidth() / 4);
+            sampleBrowserPanel.setBounds(pageBody.removeFromRight(browserW));
+        }
+        auto arrangerBody = pageBody;
         if (showingPianoRoll)
         {
             const int rollH = juce::jlimit(240, 380, arrangerBody.getHeight() / 2);
@@ -1358,7 +1509,7 @@ public:
             mixer.setBounds(mixerArea);
         }
         arranger.setBounds(arrangerBody);
-        auto seqBody = fullBody;
+        auto seqBody = pageBody;
         if (sequencesView.isVisible() && !sequencesView.isShowingFullPianoRoll())
         {
             if (automationPanel.isVisible())
@@ -1532,6 +1683,11 @@ private:
             automationPanel.toFront(false);
         if (showMix)
             mixer.toFront(false);
+
+        const bool showSamples = showingSamples && (isArr || (isSeq && !seqRollOpen));
+        sampleBrowserPanel.setVisible(showSamples);
+        if (showSamples)
+            sampleBrowserPanel.toFront(false);
     }
 
     void showPage(ActivePage page)
@@ -1778,6 +1934,7 @@ private:
         mixer.refreshTheme();
         arranger.lanesChanged();
         automationPanel.repaint();
+        sampleBrowserPanel.applyFksTheme();
         applyTopBarColours();
         if (auto* top = findParentComponentOfClass<juce::DocumentWindow>())
             top->setBackgroundColour(background);
@@ -1787,7 +1944,7 @@ private:
     void applyTopBarColours()
     {
         for (auto* b : std::initializer_list<SymbolButton*> {
-                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &plasticGenBtn, &autoBtn,
+                 &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &plasticGenBtn, &autoBtn, &samplesBtn,
                  &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn, &metronomeBtn,
                  &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn })
         {
@@ -1837,6 +1994,7 @@ private:
     studio::PianoRollView pianoRoll;
     studio::AudioClipPanel audioClipPanel;
     studio::AutomationPanel automationPanel;
+    studio::SampleBrowserPanel sampleBrowserPanel;
     studio::BakeView bakeView;
     studio::PlasticGenView plasticGenView;
     juce::Viewport trackerViewport;
@@ -1850,6 +2008,7 @@ private:
     SymbolButton plasticGenBtn { "PG", SymbolButton::Symbol::plasticGen, true };
     SymbolButton mixerBtn    { "MIXER", SymbolButton::Symbol::mixer, true };
     SymbolButton autoBtn     { "AUTO", SymbolButton::Symbol::autoCurve, true };
+    SymbolButton samplesBtn  { "SAMPLES", SymbolButton::Symbol::folder, true };
     juce::ComboBox laneBox;
     juce::ComboBox scaleBox;
     SymbolButton rewindBtn   { "REWIND", SymbolButton::Symbol::rewind };
@@ -1927,6 +2086,7 @@ private:
     bool showingPianoRoll = false;
     bool showingAudioControls = false;
     bool showingAutomation = false;
+    bool showingSamples = false;
     bool lastPluginsOnTop = false;
     juce::TooltipWindow tooltipWindow { this, 2000 };
 };

@@ -1,4 +1,5 @@
 #include "StudioEngine.h"
+#include "MixerCoreProcessor.h"
 #include <algorithm>
 
 namespace studio
@@ -124,7 +125,12 @@ StudioEngine::~StudioEngine()
         const juce::ScopedLock scoped(lanesLock);
         for (auto& lane : lanes)
             if (lane != nullptr)
+            {
                 lane->recordActive.store(false);
+                if (auto* mc = lane->cachedMixerCore.load(std::memory_order_relaxed))
+                    mc->setHostLaneListProvider(nullptr);
+                lane->cachedMixerCore.store(nullptr, std::memory_order_relaxed);
+            }
         lanes.clear();
     }
     audioRecThread.stopThread(5000);
@@ -176,6 +182,31 @@ void StudioEngine::removeVst3Directory(int index)
         return;
     vst3Directories.remove(index);
     saveSettings();
+}
+
+void StudioEngine::setSampleBrowseDirectory(const juce::String& path)
+{
+    sampleBrowseDirectory = path.trim();
+    saveSettings();
+}
+
+void StudioEngine::setOutputDirectory(const juce::String& path)
+{
+    outputDirectory = path.trim();
+    saveSettings();
+}
+
+juce::File StudioEngine::getResolvedOutputDirectory() const
+{
+    if (outputDirectory.isNotEmpty())
+    {
+        juce::File custom(outputDirectory);
+        if (custom.isDirectory() || custom.createDirectory())
+            return custom;
+    }
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("FKStrackerStudio")
+        .getChildFile("Recordings");
 }
 
 void StudioEngine::clearVst3Blacklist()
@@ -415,6 +446,46 @@ bool StudioEngine::addMasterEffect(const juce::PluginDescription& desc, juce::St
     return masterRack.addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
 }
 
+void StudioEngine::wireMixerCoreHosts()
+{
+    const juce::ScopedLock scoped(lanesLock);
+    for (size_t i = 0; i < lanes.size(); ++i)
+    {
+        auto* lane = lanes[i].get();
+        if (lane == nullptr)
+            continue;
+        mixercore::MixerCoreAudioProcessor* found = nullptr;
+        const int nSlots = lane->fxRack.getNumSlots();
+        for (int s = 0; s < nSlots; ++s)
+        {
+            if (auto* mc = dynamic_cast<mixercore::MixerCoreAudioProcessor*>(lane->fxRack.getSlotInstance(s)))
+            {
+                found = mc;
+                mc->setHostLaneIndex(static_cast<int>(i));
+                mc->setHostLaneListProvider([this]
+                {
+                    std::vector<mixercore::PatchSourceInfo> out;
+                    const juce::ScopedLock l(lanesLock);
+                    out.reserve(lanes.size());
+                    for (size_t li = 0; li < lanes.size(); ++li)
+                    {
+                        if (lanes[li] == nullptr)
+                            continue;
+                        mixercore::PatchSourceInfo info;
+                        info.laneIndex = static_cast<int>(li);
+                        info.name = lanes[li]->name;
+                        info.peak = lanes[li]->lastLivePeak.load(std::memory_order_relaxed);
+                        info.hasLiveSignal = (info.peak > 0.008f);
+                        out.push_back(std::move(info));
+                    }
+                    return out;
+                });
+            }
+        }
+        lane->cachedMixerCore.store(found, std::memory_order_release);
+    }
+}
+
 bool StudioEngine::addLaneCoreEffect(int laneIndex, const juce::String& nameOrId, juce::String& errorOut)
 {
     auto* lane = getLane(laneIndex);
@@ -423,7 +494,10 @@ bool StudioEngine::addLaneCoreEffect(int laneIndex, const juce::String& nameOrId
         errorOut = "Lane not found.";
         return false;
     }
-    return lane->fxRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+    const bool ok = lane->fxRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+    if (ok)
+        wireMixerCoreHosts();
+    return ok;
 }
 
 bool StudioEngine::addMasterCoreEffect(const juce::String& nameOrId, juce::String& errorOut)
@@ -466,7 +540,10 @@ bool StudioEngine::replaceLaneCoreEffect(int laneIndex, int slotIndex, const juc
         errorOut = "Lane not found.";
         return false;
     }
-    return lane->fxRack.replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+    const bool ok = lane->fxRack.replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+    if (ok)
+        wireMixerCoreHosts();
+    return ok;
 }
 
 bool StudioEngine::replaceMasterCoreEffect(int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
@@ -507,6 +584,8 @@ void StudioEngine::loadSettings()
         setRecordingDelayMs(xml->getIntAttribute("recordingDelayMs", 0));
         setClockInput(xml->getStringAttribute("clockIn"));
         setClockOutput(xml->getStringAttribute("clockOut"));
+        sampleBrowseDirectory = xml->getStringAttribute("sampleBrowseDir");
+        outputDirectory = xml->getStringAttribute("outputDir");
         vst3Directories.clear();
         for (auto* dirXml : xml->getChildWithTagNameIterator("VST3DIR"))
         {
@@ -526,6 +605,8 @@ bool StudioEngine::saveAudioSettingsAsDefault()
     root.setAttribute("recordingDelayMs", recordingDelayMs.load());
     root.setAttribute("clockIn", clockInId);
     root.setAttribute("clockOut", clockOutId);
+    root.setAttribute("sampleBrowseDir", sampleBrowseDirectory);
+    root.setAttribute("outputDir", outputDirectory);
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -545,6 +626,8 @@ void StudioEngine::saveSettings() const
     root.setAttribute("recordingDelayMs", recordingDelayMs.load());
     root.setAttribute("clockIn", clockInId);
     root.setAttribute("clockOut", clockOutId);
+    root.setAttribute("sampleBrowseDir", sampleBrowseDirectory);
+    root.setAttribute("outputDir", outputDirectory);
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -590,6 +673,8 @@ void StudioEngine::prepareLane(Lane& lane) const
     if (globalKeyHandler)
         lane.fxRack.setGlobalKeyHandler(globalKeyHandler);
     lane.buffer.setSize(ch, maxChunk, false, true, false);
+    lane.sendInBuffer.setSize(2, maxChunk, false, true, false);
+    lane.hasSendIn.store(false, std::memory_order_relaxed);
 }
 
 Lane* StudioEngine::addLane(LaneType type)
@@ -1043,9 +1128,7 @@ double StudioEngine::getSequenceSwitchBeat(int laneIndex) const
 
 bool StudioEngine::startLaneAudioWriter(Lane& lane, const juce::String& filePrefix, double sr)
 {
-    auto recordingsDir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                             .getChildFile("FKStrackerStudio")
-                             .getChildFile("Recordings");
+    auto recordingsDir = getResolvedOutputDirectory();
     recordingsDir.createDirectory();
     const juce::String stamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
     juce::File wavFile = recordingsDir.getChildFile(filePrefix + "_" + stamp + ".wav");
@@ -2304,6 +2387,45 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     lane->internalMidiIn.clear();
                 }
             }
+            // MixerCore patch bay: pull and merge live audio from selected engine lanes.
+            auto* mcProc = lane->cachedMixerCore.load(std::memory_order_acquire);
+            if (mcProc != nullptr)
+            {
+                for (int slot = 0; slot < mixercore::kMaxPatchInputs; ++slot)
+                {
+                    const int srcIdx = mcProc->getInputSourceLane(slot);
+                    if (srcIdx < 0 || srcIdx == static_cast<int>(pgLaneIdx) || srcIdx >= static_cast<int>(lanes.size()))
+                        continue;
+                    auto* srcLane = lanes[static_cast<size_t>(srcIdx)].get();
+                    if (srcLane == nullptr || srcLane->buffer.getNumSamples() < count || srcLane->buffer.getNumChannels() <= 0)
+                        continue;
+                    if (mcProc->isInputMuted(slot))
+                        continue;
+                    const float sg = mcProc->getInputGain(slot);
+                    const int srcCh = srcLane->buffer.getNumChannels();
+                    const float* sL = srcLane->buffer.getReadPointer(0);
+                    const float* sR = srcLane->buffer.getReadPointer(srcCh > 1 ? 1 : 0);
+                    const float mag = juce::jmax(srcLane->buffer.getMagnitude(0, 0, count),
+                                                 srcCh > 1 ? srcLane->buffer.getMagnitude(1, 0, count) : 0.0f) * sg;
+                    mcProc->reportInputPeakFromAudio(slot, mag);
+                    if (channels > 0)
+                        juce::FloatVectorOperations::addWithMultiply(part.getWritePointer(0), sL, sg, count);
+                    if (channels > 1)
+                        juce::FloatVectorOperations::addWithMultiply(part.getWritePointer(1), sR, sg, count);
+                }
+            }
+
+            // Receive audio sent from another lane's MixerCore.
+            if (lane->hasSendIn.exchange(false, std::memory_order_acq_rel)
+                && lane->sendInBuffer.getNumSamples() >= count && lane->sendInBuffer.getNumChannels() >= 2)
+            {
+                if (channels > 0)
+                    juce::FloatVectorOperations::add(part.getWritePointer(0), lane->sendInBuffer.getReadPointer(0), count);
+                if (channels > 1)
+                    juce::FloatVectorOperations::add(part.getWritePointer(1), lane->sendInBuffer.getReadPointer(1), count);
+                lane->sendInBuffer.clear(0, count);
+            }
+
             if (!lane->midi.isEmpty())
             {
                 for (const auto meta : lane->midi)
@@ -2316,10 +2438,48 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     else if (msg.isAllNotesOff() || msg.isAllSoundOff())
                         for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
                 }
-                lane->fxRack.process(part, lane->midi);
+                if (lane->hasSendIn.exchange(false, std::memory_order_acq_rel)
+                && lane->sendInBuffer.getNumSamples() >= count && lane->sendInBuffer.getNumChannels() >= 2)
+            {
+                if (channels > 0)
+                    juce::FloatVectorOperations::add(part.getWritePointer(0), lane->sendInBuffer.getReadPointer(0), count);
+                if (channels > 1)
+                    juce::FloatVectorOperations::add(part.getWritePointer(1), lane->sendInBuffer.getReadPointer(1), count);
+                lane->sendInBuffer.clear(0, count);
+            }
+            lane->fxRack.process(part, lane->midi);
+            lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, count),
+                                                channels > 1 ? part.getMagnitude(1, 0, count) : 0.0f),
+                                     std::memory_order_relaxed);
             }
             else
                 lane->fxRack.process(part);
+            lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, segment),
+                                                channels > 1 ? part.getMagnitude(1, 0, segment) : 0.0f),
+                                     std::memory_order_relaxed);
+
+            // Track live lane peak for MixerCore signal detection.
+            const float liveAudioMag = juce::jmax(part.getMagnitude(0, 0, count),
+                                                  channels > 1 ? part.getMagnitude(1, 0, count) : 0.0f);
+            lane->lastLivePeak.store(liveAudioMag, std::memory_order_relaxed);
+
+            // MixerCore send routing to target lane.
+            if (mcProc != nullptr)
+            {
+                const int targetIdx = mcProc->getTargetLaneIndex();
+                if (targetIdx >= 0 && targetIdx != static_cast<int>(pgLaneIdx) && targetIdx < static_cast<int>(lanes.size()))
+                {
+                    auto* dstLane = lanes[static_cast<size_t>(targetIdx)].get();
+                    if (dstLane != nullptr && dstLane->sendInBuffer.getNumSamples() >= count && dstLane->sendInBuffer.getNumChannels() >= 2)
+                    {
+                        juce::FloatVectorOperations::add(dstLane->sendInBuffer.getWritePointer(0), part.getReadPointer(0), count);
+                        juce::FloatVectorOperations::add(dstLane->sendInBuffer.getWritePointer(1), part.getReadPointer(channels > 1 ? 1 : 0), count);
+                        dstLane->hasSendIn.store(true, std::memory_order_release);
+                    }
+                }
+                if (mcProc->isLocalOutMuted())
+                    part.clear();
+            }
             if (audible)
             {
                 if (lane->mono.load() && channels > 1)
@@ -3268,6 +3428,7 @@ bool StudioEngine::loadProject(const juce::File& file)
     }
 
     masterRack.loadFromXml(*xml, pluginFormatManager, sampleRate, maxChunk);
+    wireMixerCoreHosts();
 
     if (getNumLanes() == 0)
         addLane();

@@ -54,6 +54,7 @@ public:
     juce::String getPluginName(int index) const;
     bool isCoreEffect(int index) const;
     bool isCoreInstrument(int index) const;
+    juce::AudioPluginInstance* getSlotInstance(int index) const;
     bool isBypassed(int index) const;
     void setBypassed(int index, bool shouldBypass);
     int getNumPluginParams(int slotIndex) const;

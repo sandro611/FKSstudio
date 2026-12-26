@@ -14,6 +14,11 @@
 
 //  FKStracker Studio: the engine behind the arranger. Every tracker lane is a complete FKStracker
 //  (8 tracks, 16 clips, all its effects) and the arranger decides when each of its clips plays.
+namespace mixercore
+{
+class MixerCoreAudioProcessor;
+}
+
 namespace studio
 {
 constexpr int maxLanes = 99;                // up to 99 lanes
@@ -281,6 +286,12 @@ public:
     std::atomic<int> pendingSeqSlot { -2 }; // -2 = none pending, -1 = queued stop, >= 0 = queued launch
     std::atomic<double> seqSwitchBeat { -1.0 };
     std::atomic<int> recSeqSlot { -1 }; // >= 0 when quick-recording directly into a SEQ slot
+
+    // MixerCore live patch-bay routing buffers (pre-allocated off audio thread).
+    juce::AudioBuffer<float> sendInBuffer;
+    std::atomic<bool> hasSendIn { false };
+    std::atomic<float> lastLivePeak { 0.0f };
+    std::atomic<mixercore::MixerCoreAudioProcessor*> cachedMixerCore { nullptr };
     std::shared_ptr<const SequenceSlot> getSequenceSlot(int slotIndex) const;
     void setSequenceSlot(int slotIndex, std::shared_ptr<const SequenceSlot> slot);
     void clearSequenceSlot(int slotIndex);
@@ -416,6 +427,11 @@ public:
     juce::AudioPluginFormatManager& getPluginFormatManager() { return pluginFormatManager; }
     juce::KnownPluginList& getKnownPlugins() { return knownPlugins; }
     juce::StringArray getVst3Directories() const { return vst3Directories; }
+    juce::String getSampleBrowseDirectory() const { return sampleBrowseDirectory; }
+    void setSampleBrowseDirectory(const juce::String& path);
+    juce::String getOutputDirectory() const { return outputDirectory; }
+    void setOutputDirectory(const juce::String& path);
+    juce::File getResolvedOutputDirectory() const;
     void addVst3Directory(const juce::String& path);
     void removeVst3Directory(int index);
     // Headless child-process worker invoked with "--scan-vst3 <file> <outXml>".
@@ -539,6 +555,7 @@ private:
     juce::TimeSliceThread audioRecThread { "FKSAudioRecWriter" };
     bool startLaneAudioWriter(Lane& lane, const juce::String& filePrefix, double sr);
     void finalizeRecording(double stopBeat);
+    void wireMixerCoreHosts();
     std::atomic<bool> autoRecordOnly { false };
     std::atomic<double> freeLfoTimeSec { 0.0 };
     std::atomic<bool> metronomeEnabled { false };
@@ -589,6 +606,8 @@ private:
     juce::KnownPluginList knownPlugins;
     juce::AudioFormatManager audioFormatManager;
     juce::StringArray vst3Directories;
+    juce::String sampleBrowseDirectory;
+    juce::String outputDirectory;
 
     struct LaneSnapshot
     {
