@@ -94,6 +94,10 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/FluxRackEditor.cpp
     Source/Studio/MixerCoreProcessor.cpp
     Source/Studio/MixerCoreEditor.cpp
+    Source/Studio/StemAnalyzerProcessor.cpp
+    Source/Studio/StemAnalyzerEditor.cpp
+    Source/Studio/StemDJMixerProcessor.cpp
+    Source/Studio/StemDJMixerEditor.cpp
     Source/Studio/BeatToMidiProcessor.cpp
     Source/Studio/BeatToMidiEditor.cpp
     Source/Studio/MachineDrumProcessor.cpp
