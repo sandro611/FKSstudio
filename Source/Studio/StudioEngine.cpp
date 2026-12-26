@@ -3848,6 +3848,8 @@ void StudioEngine::setAutomationLanePoints(int autoId, std::vector<AutomationPoi
         }
     }
     automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
+    if (onAutomationChanged)
+        onAutomationChanged();
 }
 
 float StudioEngine::readAutomationTargetValue(const AutomationParamDesc& target) const

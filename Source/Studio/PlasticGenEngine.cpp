@@ -1906,7 +1906,11 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
             continue;
         ClipList newClips;
         std::vector<AutomationPoint> transitionPoints;
+        std::vector<AutomationPoint> panAutoPoints;
         std::vector<AutomationPoint> instAutoPoints;
+        const bool allowPanAuto = (intensity > 65) && (role == TrackRole::ChordsKeys || role == TrackRole::LeadSynth || role == TrackRole::FXAmbience);
+        const float panAutoScale = allowPanAuto ? juce::jlimit(0.0f, 1.0f, static_cast<float>(intensity - 65) / 35.0f) : 0.0f;
+        const float basePanNorm = juce::jlimit(0.0f, 1.0f, (lane->pan.load() + 1.0f) * 0.5f);
         int instSlot = -1;
         int instParam = -1;
         juce::String instParamLabel;
@@ -2000,7 +2004,40 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     }
                     else
                     {
-                        transitionPoints.push_back({ static_cast<double>(secStartBeat), laneGainNorm });
+                        // Give every active lane dynamic section contrast scaled by Intensity (> 50%).
+                        hasTransitionCurve = true;
+                        float secGain = laneGainNorm;
+                        if (spec.type == ComposeSectionType::Verse)
+                            secGain = laneGainNorm * (1.0f - 0.14f * autoScale);
+                        else if (spec.type == ComposeSectionType::DropChorus)
+                            secGain = juce::jlimit(0.0f, 1.0f, laneGainNorm * (1.0f + 0.10f * autoScale));
+                        else if (spec.type == ComposeSectionType::Breakdown)
+                            secGain = laneGainNorm * (1.0f - 0.25f * autoScale);
+                        transitionPoints.push_back({ static_cast<double>(secStartBeat), secGain });
+                        if (spec.type == ComposeSectionType::DropChorus || spec.type == ComposeSectionType::Breakdown)
+                            transitionPoints.push_back({ static_cast<double>(secFullEndBeat), laneGainNorm });
+                    }
+
+                    if (allowPanAuto)
+                    {
+                        const auto clamp01 = [](float v) { return juce::jlimit(0.0f, 1.0f, v); };
+                        const float dir = (i % 2 == 0) ? 1.0f : -1.0f;
+                        const double s0 = static_cast<double>(secStartBeat);
+                        const double s1 = static_cast<double>(secFullEndBeat);
+                        if (spec.type == ComposeSectionType::Build)
+                        {
+                            panAutoPoints.push_back({ s0, clamp01(basePanNorm - 0.22f * panAutoScale * dir) });
+                            panAutoPoints.push_back({ s1, clamp01(basePanNorm + 0.22f * panAutoScale * dir) });
+                        }
+                        else if (spec.type == ComposeSectionType::Breakdown)
+                        {
+                            panAutoPoints.push_back({ s0, clamp01(basePanNorm + 0.18f * panAutoScale * dir) });
+                            panAutoPoints.push_back({ s1, clamp01(basePanNorm - 0.18f * panAutoScale * dir) });
+                        }
+                        else
+                        {
+                            panAutoPoints.push_back({ s0, basePanNorm });
+                        }
                     }
                 }
 
@@ -2099,6 +2136,18 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                 const int autoId = engine.addAutomationLane(target);
                 if (autoId >= 0)
                     engine.setAutomationLanePoints(autoId, std::move(transitionPoints));
+            }
+
+            // Write subtle section pan automation when Intensity > 65%
+            if (allowPanAuto && panAutoPoints.size() >= 2)
+            {
+                AutomationParamDesc panTarget;
+                panTarget.kind = AutomationParamKind::lanePan;
+                panTarget.laneIndex = i;
+                panTarget.label = lane->name + " Pan";
+                const int autoId = engine.addAutomationLane(panTarget);
+                if (autoId >= 0)
+                    engine.setAutomationLanePoints(autoId, std::move(panAutoPoints));
             }
 
             // Write instrument/FX plugin parameter automation when Intensity > 75%

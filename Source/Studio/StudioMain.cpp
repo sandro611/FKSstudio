@@ -927,7 +927,22 @@ public:
         trackerBtn.onClick  = [this] { showPage(ActivePage::tracker); };
         bakeBtn.onClick     = [this] { showPage(ActivePage::bake); };
         plasticGenBtn.onClick = [this] { showPage(ActivePage::plasticgen); };
-        plasticGenView.onArrangementComposed = [this] { refreshLanes(); showPage(ActivePage::arranger); };
+        plasticGenView.onArrangementComposed = [this]
+        {
+            refreshLanes();
+            automationPanel.refreshParameterList();
+            automationPanel.refreshLaneList();
+            showPage(ActivePage::arranger);
+            if (engine.getPlasticGen().getIntensity() > 50)
+            {
+                showingAutomation = true;
+                showingPianoRoll = false;
+                showingAudioControls = false;
+                showingMixer = false;
+                syncBottomDocks();
+                resized();
+            }
+        };
 
         mixerBtn.setToggleState(showingMixer, juce::dontSendNotification);
         mixerBtn.onClick = [this]
