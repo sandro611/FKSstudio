@@ -25,7 +25,7 @@ inline const std::array<ColourTheme, 6> colourThemes { {
     { "Night", 0xFF32537A, 0.95f },     // #32537A
     { "Fire",  0xFFFF5900, 1.00f },     // #FF5900
     { "Toxic", 0xFF72D600, 0.85f },     // #72D600
-    { "White", 0xFFF1F2ED, 0.06f },     // #F1F2ED
+    { "Chalk", 0xFFF1F2ED, 0.06f },     // #F1F2ED
     { "Gum",   0xFFFFBFBF, 0.80f }      // #FFBFBF
 } };
 
