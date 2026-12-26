@@ -21,6 +21,7 @@ public:
     void refreshParameterList();
     void refreshLaneList();
     void syncRecordOnlyButton();
+    void setSelectedTrackLane(int laneIndex);
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -44,12 +45,15 @@ private:
     const AutomationLane* getSelectedLane() const;
     void syncToolbarButtons();
     void pushLfoSettings();
+    void refreshTrackBox();
 
     StudioEngine& engine;
     std::vector<AutomationParamDesc> availableParams;
     std::vector<int> laneIds;
+    int selectedTrackLaneIndex = 0; // -1 = Master, 0..N-1 = Arranger lane index
     int selectedAutoId = -1;
 
+    juce::ComboBox trackBox;
     juce::ComboBox paramBox;
     juce::TextButton refreshBtn { "REFRESH" };
     juce::TextButton addBtn { "+ ADD" };

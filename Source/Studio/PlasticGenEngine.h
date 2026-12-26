@@ -139,6 +139,11 @@ struct GenreBrain
     int bpmMin = 110;
     int bpmMax = 140;
 
+    bool hasComposerDefaults = false;
+    ComposeMode defaultComposeMode = ComposeMode::Arranger;
+    int defaultIntensity = 50;
+    int defaultPatternVariation = 50;
+
     bool hasTarget = false;
     float targetSubRatio = 0.32f;
     float targetLowMidRatio = 0.18f;

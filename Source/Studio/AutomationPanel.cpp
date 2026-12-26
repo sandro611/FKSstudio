@@ -107,7 +107,7 @@ public:
         if (active == nullptr)
         {
             g.setColour(dimText);
-            g.drawText("Select a parameter and click + ADD to create an automation lane",
+            g.drawText("No automation for this lane yet - select a parameter and click + ADD",
                        clip.getX() + 16, kTopPad + 24, 460, 24, juce::Justification::centredLeft);
         }
         else
@@ -439,12 +439,33 @@ void AutomationPanel::LaneListBoxModel::selectedRowsChanged(int lastRowSelected)
 AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     : engine(engineToUse), listModel(*this)
 {
+    trackBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+    trackBox.setColour(juce::ComboBox::textColourId, textColour);
+    trackBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    trackBox.setColour(juce::ComboBox::arrowColourId, accent);
+    trackBox.setTooltip("Select which lane's automation and parameters to edit");
+    trackBox.onChange = [this]
+    {
+        if (updatingUi)
+            return;
+        const int id = trackBox.getSelectedId();
+        if (id > 0)
+        {
+            // Item 1 = Master (-1), Item 2+ = Lane 0, 1, 2...
+            selectedTrackLaneIndex = id - 2;
+            selectedAutoId = -1;
+            refreshParameterList();
+            refreshLaneList();
+        }
+    };
+    addAndMakeVisible(trackBox);
+
     paramBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
     paramBox.setColour(juce::ComboBox::textColourId, textColour);
     paramBox.setColour(juce::ComboBox::outlineColourId, lineColour);
     paramBox.setColour(juce::ComboBox::arrowColourId, accent);
     paramBox.setTextWhenNothingSelected("SELECT PARAMETER...");
-    paramBox.setTooltip("Choose a parameter to automate or record");
+    paramBox.setTooltip("Choose a parameter for the selected lane or its instrument");
     addAndMakeVisible(paramBox);
 
     styleAutoButton(refreshBtn, false);
@@ -649,10 +670,51 @@ AutomationPanel::~AutomationPanel()
     viewport.setViewedComponent(nullptr, false);
 }
 
+void AutomationPanel::refreshTrackBox()
+{
+    const bool prev = updatingUi;
+    updatingUi = true;
+    const int numLanes = engine.getNumLanes();
+    if (selectedTrackLaneIndex >= numLanes)
+        selectedTrackLaneIndex = (numLanes > 0) ? 0 : -1;
+
+    trackBox.clear(juce::dontSendNotification);
+    trackBox.addItem("Master", 1);
+    for (int i = 0; i < numLanes; ++i)
+    {
+        const auto* l = engine.getLane(i);
+        const juce::String name = (l != nullptr && l->name.isNotEmpty())
+            ? l->name
+            : ("Lane " + juce::String(i + 1));
+        trackBox.addItem(juce::String(i + 1) + ": " + name, i + 2);
+    }
+    trackBox.setSelectedId(selectedTrackLaneIndex + 2, juce::dontSendNotification);
+    updatingUi = prev;
+}
+
+void AutomationPanel::setSelectedTrackLane(int laneIndex)
+{
+    const int numLanes = engine.getNumLanes();
+    const int clamped = (laneIndex < 0) ? -1 : juce::jlimit(0, juce::jmax(0, numLanes - 1), laneIndex);
+    if (selectedTrackLaneIndex == clamped)
+        return;
+    selectedTrackLaneIndex = clamped;
+    selectedAutoId = -1;
+    refreshParameterList();
+    refreshLaneList();
+}
+
 void AutomationPanel::refreshParameterList()
 {
+    refreshTrackBox();
     const int prevId = paramBox.getSelectedId();
-    availableParams = engine.listAutomatableParameters();
+    availableParams.clear();
+    const auto allParams = engine.listAutomatableParameters();
+    for (const auto& p : allParams)
+    {
+        if (p.laneIndex == selectedTrackLaneIndex)
+            availableParams.push_back(p);
+    }
     paramBox.clear(juce::dontSendNotification);
     for (size_t i = 0; i < availableParams.size(); ++i)
         paramBox.addItem(availableParams[i].label, static_cast<int>(i) + 1);
@@ -664,6 +726,7 @@ void AutomationPanel::refreshParameterList()
 
 void AutomationPanel::refreshLaneList()
 {
+    refreshTrackBox();
     laneIds.clear();
     const auto snap = engine.getAutomationLanes();
     int selectedRow = -1;
@@ -671,20 +734,32 @@ void AutomationPanel::refreshLaneList()
     {
         for (size_t i = 0; i < snap->size(); ++i)
         {
-            const int id = (*snap)[i].id;
-            laneIds.push_back(id);
-            if (id == selectedAutoId)
-                selectedRow = static_cast<int>(i);
+            const auto& al = (*snap)[i];
+            if (al.target.laneIndex != selectedTrackLaneIndex)
+                continue;
+            const int row = static_cast<int>(laneIds.size());
+            laneIds.push_back(al.id);
+            if (al.id == selectedAutoId)
+                selectedRow = row;
         }
     }
-    if (selectedRow < 0 && !laneIds.empty())
+    if (selectedRow < 0)
     {
-        selectedAutoId = laneIds.front();
-        selectedRow = 0;
+        if (!laneIds.empty())
+        {
+            selectedAutoId = laneIds.front();
+            selectedRow = 0;
+        }
+        else
+        {
+            selectedAutoId = -1;
+        }
     }
     laneList.updateContent();
     if (selectedRow >= 0)
         laneList.selectRow(selectedRow, false, true);
+    else
+        laneList.deselectAllRows();
     canvas->setSelectedAutoId(selectedAutoId);
     syncToolbarButtons();
     laneList.repaint();
@@ -808,7 +883,9 @@ void AutomationPanel::paint(juce::Graphics& g)
 void AutomationPanel::resized()
 {
     auto top = getLocalBounds().removeFromTop(36).reduced(8, 6);
-    paramBox.setBounds(top.removeFromLeft(220));
+    trackBox.setBounds(top.removeFromLeft(132));
+    top.removeFromLeft(4);
+    paramBox.setBounds(top.removeFromLeft(196));
     top.removeFromLeft(4);
     refreshBtn.setBounds(top.removeFromLeft(66));
     top.removeFromLeft(4);

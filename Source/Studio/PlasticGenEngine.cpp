@@ -1558,6 +1558,20 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
         b.bpmMax = juce::jlimit(b.bpmMin, 240, static_cast<int>(bpmVar[1]));
     }
 
+    if (const auto cdVar = obj->getProperty("composerDefaults"); cdVar.isObject())
+    {
+        if (auto* cd = cdVar.getDynamicObject())
+        {
+            b.hasComposerDefaults = true;
+            const juce::String modeStr = cd->getProperty("mode").toString().trim().toLowerCase();
+            b.defaultComposeMode = (modeStr == "writer") ? ComposeMode::Writer : ComposeMode::Arranger;
+            if (cd->hasProperty("intensity"))
+                b.defaultIntensity = juce::jlimit(0, 100, static_cast<int>(cd->getProperty("intensity")));
+            if (cd->hasProperty("patternVariation"))
+                b.defaultPatternVariation = juce::jlimit(0, 100, static_cast<int>(cd->getProperty("patternVariation")));
+        }
+    }
+
     if (const auto tgtVar = obj->getProperty("target"); tgtVar.isObject())
     {
         if (auto* t = tgtVar.getDynamicObject())
@@ -1633,6 +1647,12 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
         loadedBrain = std::move(b);
         if (!loadedBrain.arrangement.empty())
             editablePlan = loadedBrain.arrangement;
+        if (loadedBrain.hasComposerDefaults)
+        {
+            composeMode.store(static_cast<int>(loadedBrain.defaultComposeMode));
+            intensityPercent.store(loadedBrain.defaultIntensity);
+            patternVariationPercent.store(loadedBrain.defaultPatternVariation);
+        }
     }
     return true;
 }
@@ -1666,6 +1686,12 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
     bpmArr.add(juce::jlimit(40, 240, static_cast<int>(std::round(bpm - 4.0))));
     bpmArr.add(juce::jlimit(40, 240, static_cast<int>(std::round(bpm + 4.0))));
     root->setProperty("bpmRange", bpmArr);
+
+    auto cdObj = new juce::DynamicObject();
+    cdObj->setProperty("mode", getComposeMode() == ComposeMode::Writer ? "writer" : "arranger");
+    cdObj->setProperty("intensity", getIntensity());
+    cdObj->setProperty("patternVariation", getPatternVariation());
+    root->setProperty("composerDefaults", juce::var(cdObj));
 
     auto tgt = new juce::DynamicObject();
     const float subDb = masterSubDb.load();

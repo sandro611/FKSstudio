@@ -283,8 +283,14 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
                 juce::String err;
                 if (engine.getPlasticGen().loadBrainFromFile(f, err))
                 {
-                    cachedBlueprint = engine.getPlasticGen().getEditablePlan();
-                    engine.getPlasticGen().runAnalysis(engine);
+                    auto& pgLoaded = engine.getPlasticGen();
+                    const bool isW = (pgLoaded.getComposeMode() == plasticgen::ComposeMode::Writer);
+                    composeModeBox.setSelectedId(isW ? 2 : 1, juce::dontSendNotification);
+                    composeBtn.setButtonText(isW ? "WRITE TO ARRANGER" : "COMPOSE TO ARRANGER");
+                    intensitySlider.setValue(static_cast<double>(pgLoaded.getIntensity()), juce::sendNotificationSync);
+                    variationSlider.setValue(static_cast<double>(pgLoaded.getPatternVariation()), juce::dontSendNotification);
+                    cachedBlueprint = pgLoaded.getEditablePlan();
+                    pgLoaded.runAnalysis(engine);
                     brainStatusLabel.setText("Loaded: " + engine.getPlasticGen().getLoadedBrainName(),
                                              juce::dontSendNotification);
                     clearBrainBtn.setEnabled(true);
