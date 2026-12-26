@@ -148,7 +148,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 - **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU** and **RAM usage meters** (CPU shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 - **Arm-first recording (`REC` then `PLAY`)**:
   - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
-  - **Audio lanes** with an interface input assigned capture up to 2 minutes of mono/stereo audio into a pre-allocated buffer (zero audio-thread allocations), save a 24-bit WAV under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio cell at the start beat.
+  - **Audio lanes** with an interface input assigned stream continuous mono/stereo audio directly to a 24-bit WAV on disk via a background writer thread (no fixed duration limit, zero audio-thread allocations) under `<appData>/FKStrackerStudio/Recordings/`, and place it as an audio cell at the start beat.
   - **MIDI / VST lanes** record incoming `noteOn`/`noteOff` events with exact beat positions and velocities (`1..127`) into a new MIDI cell on stop.
 - **Keyboard shortcuts**:
   - `Space` – Play / Stop (when stopped on the **Arranger** with a cell selected, starts playback from that cell or the earliest selected cell)
