@@ -414,7 +414,7 @@ struct DustyDeckView::DeckCard : public juce::Component
         addAndMakeVisible(cueBtn);
 
         syncBtn.setTooltip("Sync tempo to Master Deck (or Studio BPM)");
-        syncBtn.onClick = [this] { owner.engine.getDustyDeck().syncDeckToMaster(index, owner.engine.getBpm()); };
+        syncBtn.onClick = [this] { owner.engine.getDustyDeck().syncDeckToMaster(index, owner.engine.getTempo()); };
         addAndMakeVisible(syncBtn);
 
         nudgeMinus.setTooltip("Nudge slower while held");
@@ -745,7 +745,7 @@ DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
     addAndMakeVisible(masterBpmLabel);
 
     syncAllBtn.setTooltip("Sync all 4 decks to Master Deck BPM");
-    syncAllBtn.onClick = [this] { engine.getDustyDeck().syncAllDecks(engine.getBpm()); };
+    syncAllBtn.onClick = [this] { engine.getDustyDeck().syncAllDecks(engine.getTempo()); };
     addAndMakeVisible(syncAllBtn);
 
     xfLabel.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
@@ -935,7 +935,7 @@ void DustyDeckView::timerCallback()
 {
     auto& dj = engine.getDustyDeck();
     const int md = dj.getMasterDeck();
-    masterBpmLabel.setText("MASTER " + juce::String(deckLetter(md)) + ": " + juce::String(dj.getMasterBpm(engine.getBpm()), 1) + " BPM",
+    masterBpmLabel.setText("MASTER " + juce::String(deckLetter(md)) + ": " + juce::String(dj.getMasterBpm(engine.getTempo()), 1) + " BPM",
                            juce::dontSendNotification);
 
     float mL = 0.0f, mR = 0.0f;
