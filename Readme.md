@@ -1,4 +1,4 @@
-#  FKStracker & FKSstudio
+# FKStracker & FKSstudio
 
 **FKStracker** is an eight-track, sample-based tracker instrument available as a VST3 plugin and standalone application.
 
@@ -262,7 +262,7 @@ Open the **`PG`** page in the top bar for a native, in-process whole-song analyz
   - **Writer mode**: Uses FKSstudio's built-in **Beat RandomGen** (drums), **Acid RandomGen** (bass), and **Classic RandomGen** (chords, leads, and other non-audio roles) to generate **2 in-key variations per lane**—auto-creating `Drums`, `Bass`, `Chords`, and `Lead` MIDI lanes if the project has no lanes yet. Clicking again rolls fresh variations.
   - Scales section lengths proportionally to the requested duration at the current project BPM and applies mood/genre shaping (`OctaveLift`, `PreDropMute`, active-layer density, and EQ tilt).
   - Writes real transition automation: `laneGain` automation lanes for Intro fade-ins, Build swells, and Outro fade-outs, Build MIDI note velocity ramps (`0.60x` -> `1.00x`), and scaled audio cell gains across transitions.
-- **Genre Brains (`.pgbrain` JSON models)**: Use **`LOAD BRAIN`**, **`SAVE BRAIN`**, and **`CLEAR BRAIN`** in the bottom Composer bar to swap in custom genre models overriding spectral/dynamic targets (`target`), section arrangement (`arrangement`), and per-role section rules (`roleRules`: `active`, `buildHpf`, `octaveLift`, `preDropMute`, `gainScale`, `sourceSlot`). Starter brains live in `PlasticGenBrains/` (`techno_warehouse.pgbrain`, `hiphop_boom_bap.pgbrain`).
+- **Custom Brains (`.pgbrain` JSON models)**: Use **`LOAD BRAIN`**, **`SAVE BRAIN`**, and **`CLEAR BRAIN`** in the bottom Composer bar to swap in custom genre models overriding spectral/dynamic targets (`target`), section arrangement (`arrangement`), and per-role section rules (`roleRules`: `active`, `buildHpf`, `octaveLift`, `preDropMute`, `gainScale`, `sourceSlot`). Starter brains live in `PlasticGenBrains/` (`techno_warehouse.pgbrain`, `hiphop_boom_bap.pgbrain`).
   - **Building custom brains (`tools/train_pgbrain.py`)**: Pure-Python CLI script (uses `numpy` automatically if installed for faster FFTs) that scans a folder of MIDI stems (`.mid`/`.midi` from any DAW for BPM range, bar length, roles, and per-section activity) and/or 16/24/32-bit PCM `.wav` files (for 4-band spectral balance, crest factor, low-mid mud, and mono-sub check):
     ```bash
     python3 tools/train_pgbrain.py --input ./my_tracks --name "Deep Techno" --genre "Techno" --output deep_techno.pgbrain
@@ -352,6 +352,6 @@ FKSstudio/
 
 ## License
 
-The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under the **GNU General Public License v3 (GPLv3)**. Trademarks, logos, and branding—as well as separate standalone tools such as **PlasticGen Brain Creator**—are governed by separate terms. See [LICENSE](LICENSE) for full details and third-party notices.
+The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under the **GNU General Public License v3 (GPLv3)**. Trademarks, logos, and branding—as well as separate standalone tools such as **PlasticGen Brain Creator**—are governed by separate terms. See [LICENSE](https://www.google.com/search?q=LICENSE) for full details and third-party notices.
 
 **Ownership of Music:** All music, audio, MIDI patterns, and other creative works created with FKSstudio belong solely to the **Musician/Creator** who made them. FKSstudio claims no ownership, copyright, or royalties over your original output (subject to the terms of any third-party samples, instruments, or plugins you choose to use).
