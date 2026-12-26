@@ -431,6 +431,8 @@ public:
     juce::KnownPluginList& getKnownPlugins() { return knownPlugins; }
     juce::StringArray getVst3Directories() const { return vst3Directories; }
     juce::String getSampleBrowseDirectory() const { return sampleBrowseDirectory; }
+    void setHeadphoneOutChannel(int firstChannelIndex);
+    int getHeadphoneOutChannel() const { return headphoneOutChannel.load(std::memory_order_relaxed); }
     void setSampleBrowseDirectory(const juce::String& path);
     juce::String getOutputDirectory() const { return outputDirectory; }
     void setOutputDirectory(const juce::String& path);
@@ -611,6 +613,7 @@ private:
     juce::AudioFormatManager audioFormatManager;
     juce::StringArray vst3Directories;
     juce::String sampleBrowseDirectory;
+    std::atomic<int> headphoneOutChannel { -1 }; // -1 = Off, 2 = Out 3-4, 4 = Out 5-6, etc.
     juce::String outputDirectory;
 
     struct LaneSnapshot

@@ -79,6 +79,7 @@ public:
     void prepare(double sampleRate, int maxBlockSize);
     void release();
     void process(juce::AudioBuffer<float>& outputBuffer);
+    void process(juce::AudioBuffer<float>& masterOut, juce::AudioBuffer<float>* headphoneOut);
 
     bool loadTrack(int deck, const juce::File& file, juce::String& errorOut);
     void ejectTrack(int deck);
@@ -110,7 +111,8 @@ public:
     void setStretchMode(int deck, int mode);
     int getStretchMode(int deck) const;
 
-    void setMasterDeck(int deck);
+    void setMasterDeck(int deck); // -1 = OFF, 0..3 = active master deck (auto-syncs all other decks)
+    void toggleMasterDeck(int deck);
     int getMasterDeck() const { return masterDeck.load(std::memory_order_relaxed); }
     void syncDeckToMaster(int deck, double fallbackHostBpm);
     void syncAllDecks(double fallbackHostBpm);
@@ -198,6 +200,7 @@ private:
         std::array<DustyDeckBiquad, 2> lowShelf, midPeak, highShelf, biFilter;
         float lastEqLow = -1.0f, lastEqMid = -1.0f, lastEqHigh = -1.0f, lastFilter = -99.0f;
         float smoothGain = 0.85f;
+        float smoothHpGain = 0.0f;
         int gritCounter = 0;
         float gritHoldL = 0.0f, gritHoldR = 0.0f;
 
@@ -221,7 +224,7 @@ private:
 
     double hostSampleRate = 44100.0;
     std::array<DeckState, kNumDecks> decks;
-    std::atomic<int> masterDeck { 0 };
+    std::atomic<int> masterDeck { -1 }; // -1 = OFF
     std::atomic<float> crossfader { 0.0f };
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };

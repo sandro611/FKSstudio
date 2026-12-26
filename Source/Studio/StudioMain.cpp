@@ -142,7 +142,7 @@ class AudioPrefsTab final : public juce::Component
 public:
     AudioPrefsTab(studio::StudioEngine& engineToUse, bool gpuEnabled, std::function<void(bool)> onGpuToggled)
         : engine(engineToUse),
-          selector(engineToUse.deviceManager, 0, 32, 2, 2, false, false, true, false),
+          selector(engineToUse.deviceManager, 0, 32, 2, 32, false, false, true, false),
           latencyPanel(engineToUse)
     {
         addAndMakeVisible(selector);
@@ -204,6 +204,30 @@ public:
         };
         addAndMakeVisible(recDelaySlider);
 
+        hpLabel.setText("HEADPHONES", juce::dontSendNotification);
+        hpLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        hpLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(hpLabel);
+
+        hpBox.setTooltip("Separate stereo output pair for headphone-only deck cueing (not sent to Master)");
+        hpBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        hpBox.setColour(juce::ComboBox::textColourId, textColour);
+        hpBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+        hpBox.setColour(juce::ComboBox::arrowColourId, accent);
+        hpBox.onChange = [this]
+        {
+            const int id = hpBox.getSelectedId();
+            engine.setHeadphoneOutChannel(id <= 1 ? -1 : (id - 2) * 2);
+        };
+        addAndMakeVisible(hpBox);
+        refreshHeadphoneChoices();
+
+        hpRefreshBtn.setTooltip("Refresh output channel pairs from active audio device");
+        hpRefreshBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        hpRefreshBtn.setColour(juce::TextButton::textColourOffId, textColour);
+        hpRefreshBtn.onClick = [this] { refreshHeadphoneChoices(); };
+        addAndMakeVisible(hpRefreshBtn);
+
         gpuNote.setText("Note: Audio DSP and VST3 plugins always run on the CPU for low latency. OpenGL accelerates UI drawing only.",
                         juce::dontSendNotification);
         gpuNote.setFont(juce::Font(juce::FontOptions(10.5f)));
@@ -216,15 +240,22 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(12);
-        auto footer = area.removeFromBottom(174);
+        auto footer = area.removeFromBottom(204);
         selector.setBounds(area);
 
         latencyPanel.setBounds(footer.removeFromTop(54));
         footer.removeFromTop(8);
 
         auto delayRow = footer.removeFromTop(26);
-        recDelayLabel.setBounds(delayRow.removeFromLeft(84));
+        recDelayLabel.setBounds(delayRow.removeFromLeft(90));
         recDelaySlider.setBounds(delayRow.removeFromLeft(220));
+        footer.removeFromTop(4);
+
+        auto hpRow = footer.removeFromTop(26);
+        hpLabel.setBounds(hpRow.removeFromLeft(90));
+        hpBox.setBounds(hpRow.removeFromLeft(220));
+        hpRow.removeFromLeft(6);
+        hpRefreshBtn.setBounds(hpRow.removeFromLeft(74));
         footer.removeFromTop(4);
 
         auto defaultRow = footer.removeFromTop(26);
@@ -241,8 +272,34 @@ private:
     studio::StudioEngine& engine;
     juce::AudioDeviceSelectorComponent selector;
     LatencyMeterPanel latencyPanel;
+    void refreshHeadphoneChoices()
+    {
+        hpBox.clear(juce::dontSendNotification);
+        hpBox.addItem("None (Off)", 1);
+        int maxPairs = 4;
+        if (auto* dev = engine.deviceManager.getCurrentAudioDevice())
+        {
+            const int chCount = dev->getOutputChannelNames().size();
+            maxPairs = juce::jmax(2, chCount / 2);
+        }
+        // Pairs start at Out 3-4 (ch index 2) so headphones are always separate from Master Out 1-2.
+        for (int pair = 1; pair < maxPairs; ++pair)
+        {
+            const int ch0 = pair * 2;
+            hpBox.addItem("Out " + juce::String(ch0 + 1) + "-" + juce::String(ch0 + 2) + " (Cue Only)", pair + 2);
+        }
+        const int saved = engine.getHeadphoneOutChannel();
+        if (saved >= 2 && (saved / 2) < maxPairs)
+            hpBox.setSelectedId((saved / 2) + 2, juce::dontSendNotification);
+        else
+            hpBox.setSelectedId(1, juce::dontSendNotification);
+    }
+
     juce::Label recDelayLabel;
     juce::Slider recDelaySlider;
+    juce::Label hpLabel;
+    juce::ComboBox hpBox;
+    juce::TextButton hpRefreshBtn { "REFRESH" };
     juce::TextButton setDefaultBtn { "SET AS DEFAULT" };
     juce::Label defaultStatusLabel;
     juce::ToggleButton gpuToggle;

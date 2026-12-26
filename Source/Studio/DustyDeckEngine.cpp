@@ -357,6 +357,16 @@ bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& 
     d.detectedBpm.store(data->detectedBpm, std::memory_order_relaxed);
     d.tempoRatio.store(1.0f, std::memory_order_relaxed);
     d.stretchDirty.store(true, std::memory_order_relaxed);
+    {
+        const int md = masterDeck.load(std::memory_order_relaxed);
+        if (md >= 0 && md < kNumDecks)
+        {
+            if (md == deck)
+                syncAllDecks(data->detectedBpm);
+            else
+                syncDeckToMaster(deck, data->detectedBpm);
+        }
+    }
     for (auto& c : d.cueSamples)
         c.store(-1.0, std::memory_order_relaxed);
 
@@ -548,7 +558,22 @@ void DustyDeckEngine::setTempoRatio(int deck, float ratio)
 {
     if (deck < 0 || deck >= kNumDecks)
         return;
-    decks[static_cast<size_t>(deck)].tempoRatio.store(juce::jlimit(0.5f, 1.5f, ratio), std::memory_order_relaxed);
+    const float clamped = juce::jlimit(0.5f, 1.5f, ratio);
+    decks[static_cast<size_t>(deck)].tempoRatio.store(clamped, std::memory_order_relaxed);
+    if (masterDeck.load(std::memory_order_relaxed) == deck)
+    {
+        const double masterEffBpm = decks[static_cast<size_t>(deck)].detectedBpm.load(std::memory_order_relaxed) * static_cast<double>(clamped);
+        if (masterEffBpm > 20.0)
+        {
+            for (int i = 0; i < kNumDecks; ++i)
+            {
+                if (i == deck) continue;
+                const double det = decks[static_cast<size_t>(i)].detectedBpm.load(std::memory_order_relaxed);
+                if (det > 20.0)
+                    decks[static_cast<size_t>(i)].tempoRatio.store(juce::jlimit(0.5f, 1.5f, static_cast<float>(masterEffBpm / det)), std::memory_order_relaxed);
+            }
+        }
+    }
 }
 
 float DustyDeckEngine::getTempoRatio(int deck) const
@@ -567,7 +592,10 @@ void DustyDeckEngine::setManualBpm(int deck, double bpm)
 {
     if (deck < 0 || deck >= kNumDecks)
         return;
-    decks[static_cast<size_t>(deck)].detectedBpm.store(juce::jlimit(40.0, 240.0, bpm), std::memory_order_relaxed);
+    const double clamped = juce::jlimit(40.0, 240.0, bpm);
+    decks[static_cast<size_t>(deck)].detectedBpm.store(clamped, std::memory_order_relaxed);
+    if (masterDeck.load(std::memory_order_relaxed) == deck)
+        syncAllDecks(clamped);
 }
 
 void DustyDeckEngine::setStretchMode(int deck, int mode)
@@ -586,13 +614,41 @@ int DustyDeckEngine::getStretchMode(int deck) const
 
 void DustyDeckEngine::setMasterDeck(int deck)
 {
-    if (deck >= 0 && deck < kNumDecks)
-        masterDeck.store(deck, std::memory_order_relaxed);
+    if (deck < 0 || deck >= kNumDecks)
+    {
+        masterDeck.store(-1, std::memory_order_relaxed);
+        return;
+    }
+    masterDeck.store(deck, std::memory_order_relaxed);
+    const double masterEffBpm = decks[static_cast<size_t>(deck)].detectedBpm.load(std::memory_order_relaxed)
+                              * static_cast<double>(decks[static_cast<size_t>(deck)].tempoRatio.load(std::memory_order_relaxed));
+    if (masterEffBpm > 20.0)
+    {
+        for (int i = 0; i < kNumDecks; ++i)
+        {
+            if (i == deck) continue;
+            const double det = decks[static_cast<size_t>(i)].detectedBpm.load(std::memory_order_relaxed);
+            if (det > 20.0)
+                decks[static_cast<size_t>(i)].tempoRatio.store(juce::jlimit(0.5f, 1.5f, static_cast<float>(masterEffBpm / det)), std::memory_order_relaxed);
+        }
+    }
+}
+
+void DustyDeckEngine::toggleMasterDeck(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    if (masterDeck.load(std::memory_order_relaxed) == deck)
+        setMasterDeck(-1);
+    else
+        setMasterDeck(deck);
 }
 
 double DustyDeckEngine::getMasterBpm(double fallbackHostBpm) const
 {
-    const int md = juce::jlimit(0, kNumDecks - 1, masterDeck.load(std::memory_order_relaxed));
+    const int md = masterDeck.load(std::memory_order_relaxed);
+    if (md < 0 || md >= kNumDecks)
+        return fallbackHostBpm;
     const auto& d = decks[static_cast<size_t>(md)];
     const double det = d.detectedBpm.load(std::memory_order_relaxed);
     const double eff = det * static_cast<double>(d.tempoRatio.load(std::memory_order_relaxed));
@@ -667,8 +723,13 @@ void DustyDeckEngine::setMasterGain(float g) { masterGain.store(juce::jlimit(0.0
 
 void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
 {
-    const int numOutCh = outputBuffer.getNumChannels();
-    const int numSamples = outputBuffer.getNumSamples();
+    process(outputBuffer, nullptr);
+}
+
+void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBuffer<float>* headphoneOut)
+{
+    const int numOutCh = masterOut.getNumChannels();
+    const int numSamples = masterOut.getNumSamples();
     if (numOutCh <= 0 || numSamples <= 0)
         return;
 
@@ -678,8 +739,11 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
     const float xfGainB = std::sin(xfNorm * static_cast<float>(kPi * 0.5));
     const float mGain = masterGain.load(std::memory_order_relaxed);
 
-    float* outL = outputBuffer.getWritePointer(0);
-    float* outR = numOutCh > 1 ? outputBuffer.getWritePointer(1) : nullptr;
+    float* outL = masterOut.getWritePointer(0);
+    float* outR = numOutCh > 1 ? masterOut.getWritePointer(1) : nullptr;
+    const bool hasHpOut = (headphoneOut != nullptr && headphoneOut->getNumChannels() >= 2 && headphoneOut->getNumSamples() >= numSamples);
+    float* hpL = hasHpOut ? headphoneOut->getWritePointer(0) : nullptr;
+    float* hpR = hasHpOut ? headphoneOut->getWritePointer(1) : nullptr;
     float maxMasterL = 0.0f;
     float maxMasterR = 0.0f;
 
@@ -757,9 +821,13 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
             : 1;
 
         const bool muted = d.muted.load(std::memory_order_relaxed);
+        const bool hpOnly = d.pfl.load(std::memory_order_relaxed);
         const int assign = d.xfaderAssign.load(std::memory_order_relaxed);
         const float xfG = (assign == 0) ? xfGainA : ((assign == 2) ? xfGainB : 1.0f);
-        const float targetGain = muted ? 0.0f : (d.gain.load(std::memory_order_relaxed) * d.fader.load(std::memory_order_relaxed) * xfG * mGain);
+        const float trimG = d.gain.load(std::memory_order_relaxed);
+        // When headphone-only send (PFL) is active, route exclusively to headphones and NOT to master.
+        const float targetGain = (muted || hpOnly) ? 0.0f : (trimG * d.fader.load(std::memory_order_relaxed) * xfG * mGain);
+        const float targetHpGain = (hpOnly && hasHpOut) ? trimG : 0.0f;
         const float eqKillL = (eqL <= 0.02f) ? 0.0f : 1.0f;
         const float eqKillM = (eqM <= 0.02f) ? 0.0f : 1.0f;
         const float eqKillH = (eqH <= 0.02f) ? 0.0f : 1.0f;
@@ -915,6 +983,7 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
             }
 
             d.smoothGain += (targetGain - d.smoothGain) * 0.01f;
+            d.smoothHpGain += (targetHpGain - d.smoothHpGain) * 0.01f;
             const float ol = l * d.smoothGain;
             const float or_ = r * d.smoothGain;
 
@@ -922,8 +991,20 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
             if (outR != nullptr)
                 outR[i] += or_;
 
-            deckMaxL = juce::jmax(deckMaxL, std::abs(ol));
-            deckMaxR = juce::jmax(deckMaxR, std::abs(or_));
+            float meterL = std::abs(ol);
+            float meterR = std::abs(or_);
+            if (hasHpOut && d.smoothHpGain > 1.0e-5f)
+            {
+                const float hl = l * d.smoothHpGain;
+                const float hr = r * d.smoothHpGain;
+                hpL[i] += hl;
+                hpR[i] += hr;
+                meterL = juce::jmax(meterL, std::abs(hl));
+                meterR = juce::jmax(meterR, std::abs(hr));
+            }
+
+            deckMaxL = juce::jmax(deckMaxL, meterL);
+            deckMaxR = juce::jmax(deckMaxR, meterR);
             if (sEng == nullptr)
                 pos += step;
         }

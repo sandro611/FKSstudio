@@ -190,6 +190,12 @@ void StudioEngine::setSampleBrowseDirectory(const juce::String& path)
     saveSettings();
 }
 
+void StudioEngine::setHeadphoneOutChannel(int firstChannelIndex)
+{
+    headphoneOutChannel.store(firstChannelIndex >= 0 ? firstChannelIndex : -1, std::memory_order_relaxed);
+    saveSettings();
+}
+
 void StudioEngine::setOutputDirectory(const juce::String& path)
 {
     outputDirectory = path.trim();
@@ -586,6 +592,7 @@ void StudioEngine::loadSettings()
         setClockOutput(xml->getStringAttribute("clockOut"));
         sampleBrowseDirectory = xml->getStringAttribute("sampleBrowseDir");
         outputDirectory = xml->getStringAttribute("outputDir");
+        headphoneOutChannel.store(xml->getIntAttribute("headphoneOutChannel", -1), std::memory_order_relaxed);
         vst3Directories.clear();
         for (auto* dirXml : xml->getChildWithTagNameIterator("VST3DIR"))
         {
@@ -607,6 +614,7 @@ bool StudioEngine::saveAudioSettingsAsDefault()
     root.setAttribute("clockOut", clockOutId);
     root.setAttribute("sampleBrowseDir", sampleBrowseDirectory);
     root.setAttribute("outputDir", outputDirectory);
+    root.setAttribute("headphoneOutChannel", headphoneOutChannel.load(std::memory_order_relaxed));
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -628,6 +636,7 @@ void StudioEngine::saveSettings() const
     root.setAttribute("clockOut", clockOutId);
     root.setAttribute("sampleBrowseDir", sampleBrowseDirectory);
     root.setAttribute("outputDir", outputDirectory);
+    root.setAttribute("headphoneOutChannel", headphoneOutChannel.load(std::memory_order_relaxed));
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -2095,17 +2104,28 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
     liveInputChannels = 0;
 
     // Mix DustyDeck 4-deck DJ controller directly into stereo output before master FX.
+    // Route headphone-only cue decks exclusively to the selected separate headphone output pair.
+    const int hpCh = headphoneOutChannel.load(std::memory_order_relaxed);
     if (numOut >= 2)
     {
         float* djPtrs[2] = { out[0], out[1] };
         juce::AudioBuffer<float> djSlice(djPtrs, 2, numSamples);
-        dustyDeck.process(djSlice);
+        if (hpCh >= 2 && hpCh + 1 < numOut && out[hpCh] != nullptr && out[hpCh + 1] != nullptr)
+        {
+            float* hpPtrs[2] = { out[hpCh], out[hpCh + 1] };
+            juce::AudioBuffer<float> hpSlice(hpPtrs, 2, numSamples);
+            dustyDeck.process(djSlice, &hpSlice);
+        }
+        else
+        {
+            dustyDeck.process(djSlice, nullptr);
+        }
     }
     else if (numOut == 1)
     {
         float* djPtrs[1] = { out[0] };
         juce::AudioBuffer<float> djSlice(djPtrs, 1, numSamples);
-        dustyDeck.process(djSlice);
+        dustyDeck.process(djSlice, nullptr);
     }
 
     // Run master VST3 insert chain in-place across stereo output.

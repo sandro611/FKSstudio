@@ -340,7 +340,8 @@ struct DustyDeckView::DeckCard : public juce::Component
     juce::Label badgeLabel;
     juce::Label trackLabel;
     juce::Label bpmLabel;
-    juce::TextButton masterBtn { "M" };
+    juce::TextButton hpBtn     { "HP" };
+    juce::TextButton masterBtn { "MST" };
     juce::TextButton loadBtn   { "LOAD" };
     juce::TextButton ejectBtn  { "X" };
 
@@ -388,9 +389,14 @@ struct DustyDeckView::DeckCard : public juce::Component
         bpmLabel.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(bpmLabel);
 
-        masterBtn.setTooltip("Set as Master Clock Deck for SYNC");
-        masterBtn.setClickingTogglesState(true);
-        masterBtn.onClick = [this] { owner.engine.getDustyDeck().setMasterDeck(index); };
+        hpBtn.setTooltip("Headphone-only send (routes exclusively to selected Headphone channel, not Master)");
+        hpBtn.setClickingTogglesState(true);
+        hpBtn.onClick = [this] { owner.engine.getDustyDeck().setPfl(index, hpBtn.getToggleState()); };
+        addAndMakeVisible(hpBtn);
+
+        masterBtn.setTooltip("Master Deck switch (ON/OFF): when ON, every other deck automatically syncs to this deck's BPM");
+        masterBtn.setClickingTogglesState(false);
+        masterBtn.onClick = [this] { owner.engine.getDustyDeck().toggleMasterDeck(index); };
         addAndMakeVisible(masterBtn);
 
         loadBtn.setTooltip("Load audio file onto Deck " + juce::String(deckLetter(idx)));
@@ -539,7 +545,9 @@ struct DustyDeckView::DeckCard : public juce::Component
         hdr.removeFromRight(3);
         loadBtn.setBounds(hdr.removeFromRight(42));
         hdr.removeFromRight(3);
-        masterBtn.setBounds(hdr.removeFromRight(24));
+        masterBtn.setBounds(hdr.removeFromRight(36));
+        hdr.removeFromRight(3);
+        hpBtn.setBounds(hdr.removeFromRight(30));
         hdr.removeFromRight(6);
         bpmLabel.setBounds(hdr.removeFromRight(72));
         hdr.removeFromRight(4);
@@ -607,14 +615,15 @@ struct DustyDeckView::DeckCard : public juce::Component
 
         area.removeFromTop(6);
 
-        // Basic FX row (compact rotary strip)
-        auto fxRow = area.removeFromTop(juce::jmax(44, area.getHeight()));
+        // Basic FX row (smaller compact rotary knobs)
+        auto fxRow = area.removeFromTop(juce::jlimit(34, 42, area.getHeight()));
         fxLabel.setBounds(fxRow.removeFromLeft(20));
-        const int fxW = juce::jmax(34, fxRow.getWidth() / 4);
+        const int fxW = juce::jmax(30, fxRow.getWidth() / 4);
         auto placeFx = [](juce::Rectangle<int> cell, juce::Slider& s, juce::Label& l)
         {
-            l.setBounds(cell.removeFromBottom(12));
-            s.setBounds(cell);
+            l.setBounds(cell.removeFromBottom(10));
+            const int sz = juce::jmin(cell.getWidth(), cell.getHeight(), 28);
+            s.setBounds(cell.withSizeKeepingCentre(sz, sz));
         };
         placeFx(fxRow.removeFromLeft(fxW), fltSlider, fltLbl);
         placeFx(fxRow.removeFromLeft(fxW), dlySlider, dlyLbl);
@@ -632,6 +641,7 @@ struct DustyDeckView::MixerStrip : public juce::Component
     juce::Label title;
     juce::Label gainLbl { {}, "GAIN" }, hiLbl { {}, "HI" }, midLbl { {}, "MID" }, loLbl { {}, "LOW" };
     juce::Slider gainSlider, hiSlider, midSlider, loSlider;
+    juce::TextButton hpBtn { "HP" };
     juce::TextButton xfBtn { "T" };
     juce::TextButton muteBtn { "M" };
     juce::Slider fader;
@@ -662,6 +672,11 @@ struct DustyDeckView::MixerStrip : public juce::Component
         setupKnob(hiSlider, hiLbl, 0.0, 1.0, 0.5, [&dj, idx](float v) { dj.setEqHigh(idx, v); });
         setupKnob(midSlider, midLbl, 0.0, 1.0, 0.5, [&dj, idx](float v) { dj.setEqMid(idx, v); });
         setupKnob(loSlider, loLbl, 0.0, 1.0, 0.5, [&dj, idx](float v) { dj.setEqLow(idx, v); });
+
+        hpBtn.setClickingTogglesState(true);
+        hpBtn.setTooltip("Headphone-only send (not sent to Master)");
+        hpBtn.onClick = [this] { owner.engine.getDustyDeck().setPfl(index, hpBtn.getToggleState()); };
+        addAndMakeVisible(hpBtn);
 
         xfBtn.setTooltip("Crossfader assign: A / THRU / B");
         xfBtn.onClick = [this]
@@ -712,11 +727,14 @@ struct DustyDeckView::MixerStrip : public juce::Component
             s.setBounds(cell);
             area.removeFromTop(2);
         };
-        const int knobH = juce::jlimit(34, 48, area.getHeight() / 8);
+        const int knobH = juce::jlimit(48, 72, static_cast<int>(area.getHeight() * 0.145));
         placeKnob(gainSlider, gainLbl, knobH);
         placeKnob(hiSlider, hiLbl, knobH);
         placeKnob(midSlider, midLbl, knobH);
         placeKnob(loSlider, loLbl, knobH);
+
+        hpBtn.setBounds(area.removeFromTop(20));
+        area.removeFromTop(3);
 
         auto btns = area.removeFromTop(20);
         const int bw = (btns.getWidth() - 3) / 2;
@@ -935,8 +953,12 @@ void DustyDeckView::timerCallback()
 {
     auto& dj = engine.getDustyDeck();
     const int md = dj.getMasterDeck();
-    masterBpmLabel.setText("MASTER " + juce::String(deckLetter(md)) + ": " + juce::String(dj.getMasterBpm(engine.getTempo()), 1) + " BPM",
-                           juce::dontSendNotification);
+    if (md >= 0 && md < DustyDeckEngine::kNumDecks)
+        masterBpmLabel.setText("MASTER " + juce::String(deckLetter(md)) + ": " + juce::String(dj.getMasterBpm(engine.getTempo()), 1) + " BPM",
+                               juce::dontSendNotification);
+    else
+        masterBpmLabel.setText("MASTER OFF: " + juce::String(engine.getTempo(), 1) + " BPM",
+                               juce::dontSendNotification);
 
     float mL = 0.0f, mR = 0.0f;
     dj.consumeMasterPeaks(mL, mR);
@@ -952,6 +974,20 @@ void DustyDeckView::timerCallback()
 
         dc.trackLabel.setText(st.loaded ? st.trackName : "Empty Deck", juce::dontSendNotification);
         dc.bpmLabel.setText(juce::String(st.effectiveBpm, 1) + " BPM", juce::dontSendNotification);
+        const bool hpOn = dj.isPfl(i);
+        dc.hpBtn.setToggleState(hpOn, juce::dontSendNotification);
+        dc.hpBtn.setColour(juce::TextButton::buttonColourId, hpOn ? commandColour : raisedCol);
+        dc.hpBtn.setColour(juce::TextButton::textColourOffId, hpOn ? bgCol : textCol);
+        dc.hpBtn.setColour(juce::TextButton::buttonOnColourId, commandColour);
+        dc.hpBtn.setColour(juce::TextButton::textColourOnId, bgCol);
+
+        auto& msHp = mixerStrips[static_cast<size_t>(i)]->hpBtn;
+        msHp.setToggleState(hpOn, juce::dontSendNotification);
+        msHp.setColour(juce::TextButton::buttonColourId, hpOn ? commandColour : raisedCol);
+        msHp.setColour(juce::TextButton::textColourOffId, hpOn ? bgCol : textCol);
+        msHp.setColour(juce::TextButton::buttonOnColourId, commandColour);
+        msHp.setColour(juce::TextButton::textColourOnId, bgCol);
+
         dc.masterBtn.setToggleState(i == md, juce::dontSendNotification);
         dc.masterBtn.setColour(juce::TextButton::buttonColourId, (i == md) ? dAcc : raisedCol);
         dc.masterBtn.setColour(juce::TextButton::textColourOffId, (i == md) ? onAcc : textCol);
@@ -1019,7 +1055,7 @@ void DustyDeckView::resized()
 
     auto body = area.reduced(8, 8);
     const int gap = 8;
-    const int mixerW = juce::jlimit(250, 320, body.getWidth() / 4);
+    const int mixerW = juce::jlimit(330, 460, static_cast<int>(body.getWidth() * 0.34));
     const int sideW = (body.getWidth() - mixerW - gap * 2) / 2;
 
     auto leftCol = body.removeFromLeft(sideW);
