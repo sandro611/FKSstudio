@@ -243,21 +243,39 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 if (noteArea.getHeight() > 4.0f && noteArea.getWidth() > 4.0f)
                 {
                     int minN = 127, maxN = 0;
+                    const double clipLenD = static_cast<double>(juce::jmax(1, c.lengthBeats));
+                    bool anyVisible = false;
                     for (const auto& mn : c.midiNotes)
                     {
+                        if (mn.startBeat >= clipLenD || mn.startBeat + mn.lengthBeats <= 0.0)
+                            continue;
+                        anyVisible = true;
                         minN = juce::jmin(minN, mn.note);
                         maxN = juce::jmax(maxN, mn.note);
                     }
-                    const float span = static_cast<float>(juce::jmax(12, maxN - minN + 2));
-                    const float clipLenF = static_cast<float>(juce::jmax(1, c.lengthBeats));
-                    g.setColour(colour.withAlpha(0.90f));
-                    for (const auto& mn : c.midiNotes)
+                    if (anyVisible)
                     {
-                        const float nx = noteArea.getX() + (static_cast<float>(mn.startBeat) / clipLenF) * noteArea.getWidth();
-                        const float nw = juce::jmax(2.0f, (static_cast<float>(mn.lengthBeats) / clipLenF) * noteArea.getWidth());
-                        const float nyNorm = 1.0f - (static_cast<float>(mn.note - minN + 1) / span);
-                        const float ny = noteArea.getY() + nyNorm * (noteArea.getHeight() - 3.0f);
-                        g.fillRoundedRectangle(nx, ny, juce::jmin(nw, noteArea.getRight() - nx), 3.0f, 1.0f);
+                        juce::Graphics::ScopedSaveState ss(g);
+                        g.reduceClipRegion(noteArea.toNearestInt());
+                        const float span = static_cast<float>(juce::jmax(12, maxN - minN + 2));
+                        const float clipLenF = static_cast<float>(clipLenD);
+                        g.setColour(colour.withAlpha(0.90f));
+                        for (const auto& mn : c.midiNotes)
+                        {
+                            const double nStart = juce::jmax(0.0, mn.startBeat);
+                            const double nEnd = juce::jmin(clipLenD, mn.startBeat + mn.lengthBeats);
+                            if (nEnd <= nStart)
+                                continue;
+                            const float nx = noteArea.getX() + (static_cast<float>(nStart) / clipLenF) * noteArea.getWidth();
+                            const float rightX = noteArea.getX() + (static_cast<float>(nEnd) / clipLenF) * noteArea.getWidth();
+                            const float maxAvail = noteArea.getRight() - nx;
+                            if (maxAvail <= 0.0f)
+                                continue;
+                            const float nw = juce::jlimit(1.5f, maxAvail, rightX - nx);
+                            const float nyNorm = 1.0f - (static_cast<float>(mn.note - minN + 1) / span);
+                            const float ny = noteArea.getY() + nyNorm * (noteArea.getHeight() - 3.0f);
+                            g.fillRoundedRectangle(nx, ny, nw, 3.0f, 1.0f);
+                        }
                     }
                 }
             }

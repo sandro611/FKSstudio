@@ -7,7 +7,9 @@ namespace studio
 {
 namespace
 {
-constexpr double kPixelsPerBeat = 24.0;
+constexpr double kDefaultPixelsPerBeat = 24.0;
+constexpr double kMinPixelsPerBeat = 6.0;
+constexpr double kMaxPixelsPerBeat = 128.0;
 constexpr int kTopPad = 18;
 constexpr int kBottomPad = 10;
 
@@ -27,7 +29,44 @@ class AutomationCurveCanvas final : public juce::Component
 public:
     explicit AutomationCurveCanvas(StudioEngine& e) : engine(e)
     {
-        setSize(static_cast<int>(engine.getEffectiveTimelineBeats() * kPixelsPerBeat), 200);
+        setSize(static_cast<int>(engine.getEffectiveTimelineBeats() * pixelsPerBeat), 200);
+    }
+
+    double getPixelsPerBeat() const { return pixelsPerBeat; }
+
+    void setZoomCallback(std::function<void(double, int)> cb)
+    {
+        onZoomAtMouse = std::move(cb);
+    }
+
+    void setPixelsPerBeat(double newPpb)
+    {
+        pixelsPerBeat = juce::jlimit(kMinPixelsPerBeat, kMaxPixelsPerBeat, newPpb);
+        const int targetW = juce::jmax(getParentWidth(),
+            static_cast<int>(engine.getEffectiveTimelineBeats() * pixelsPerBeat));
+        setSize(targetW, getHeight());
+        repaint();
+    }
+
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        if (event.mods.isAltDown() && std::abs(wheel.deltaY) > 1.0e-4f)
+        {
+            const double factor = (wheel.deltaY > 0.0f) ? 1.2 : (1.0 / 1.2);
+            const double nextPpb = juce::jlimit(kMinPixelsPerBeat, kMaxPixelsPerBeat, pixelsPerBeat * factor);
+            if (std::abs(nextPpb - pixelsPerBeat) > 1.0e-4)
+            {
+                const double beatUnderMouse = static_cast<double>(event.position.x) / pixelsPerBeat;
+                const int offsetInViewport = (onZoomAtMouse != nullptr) ? static_cast<int>(event.position.x) : 0;
+                pixelsPerBeat = nextPpb;
+                if (onZoomAtMouse != nullptr)
+                    onZoomAtMouse(beatUnderMouse, offsetInViewport);
+                else
+                    setPixelsPerBeat(nextPpb);
+            }
+            return;
+        }
+        juce::Component::mouseWheelMove(event, wheel);
     }
 
     void setSelectedAutoId(int id)
@@ -63,18 +102,18 @@ public:
 
         // Bar / beat grid.
         const auto clip = g.getClipBounds();
-        const int firstBeat = juce::jmax(0, static_cast<int>(std::floor(clip.getX() / kPixelsPerBeat)));
-        const int lastBeat = juce::jmin(maxTimelineBeats, static_cast<int>(std::ceil(clip.getRight() / kPixelsPerBeat)) + 1);
+        const int firstBeat = juce::jmax(0, static_cast<int>(std::floor(clip.getX() / pixelsPerBeat)));
+        const int lastBeat = juce::jmin(maxTimelineBeats, static_cast<int>(std::ceil(clip.getRight() / pixelsPerBeat)) + 1);
         g.setFont(juce::Font(juce::FontOptions(10.0f)));
         const double barLen = engine.getBeatsPerBar();
         g.setColour(lineColour.withAlpha(0.35f));
         for (int b = firstBeat; b <= lastBeat; ++b)
-            g.drawVerticalLine(static_cast<int>(std::lround(b * kPixelsPerBeat)), static_cast<float>(kTopPad), static_cast<float>(h));
+            g.drawVerticalLine(static_cast<int>(std::lround(b * pixelsPerBeat)), static_cast<float>(kTopPad), static_cast<float>(h));
         const int firstBar = juce::jmax(0, static_cast<int>(std::floor(static_cast<double>(firstBeat) / barLen)));
         const int lastBar = static_cast<int>(std::ceil(static_cast<double>(lastBeat) / barLen));
         for (int barIdx = firstBar; barIdx <= lastBar; ++barIdx)
         {
-            const int x = static_cast<int>(std::lround(static_cast<double>(barIdx) * barLen * kPixelsPerBeat));
+            const int x = static_cast<int>(std::lround(static_cast<double>(barIdx) * barLen * pixelsPerBeat));
             g.setColour(lineColour.brighter(0.25f));
             g.drawVerticalLine(x, static_cast<float>(kTopPad), static_cast<float>(h));
             g.setColour(dimText);
@@ -120,12 +159,12 @@ public:
             {
                 juce::Path line;
                 const auto& pts = active->points;
-                const float firstX = static_cast<float>(pts.front().beat * kPixelsPerBeat);
+                const float firstX = static_cast<float>(pts.front().beat * pixelsPerBeat);
                 const float firstY = valueToY(pts.front().value, plotTop, plotH);
                 line.startNewSubPath(0.0f, firstY);
                 line.lineTo(firstX, firstY);
                 for (size_t i = 1; i < pts.size(); ++i)
-                    line.lineTo(static_cast<float>(pts[i].beat * kPixelsPerBeat), valueToY(pts[i].value, plotTop, plotH));
+                    line.lineTo(static_cast<float>(pts[i].beat * pixelsPerBeat), valueToY(pts[i].value, plotTop, plotH));
                 line.lineTo(static_cast<float>(w), valueToY(pts.back().value, plotTop, plotH));
 
                 juce::Path fill(line);
@@ -140,7 +179,7 @@ public:
 
                 for (size_t i = 0; i < pts.size(); ++i)
                 {
-                    const float px = static_cast<float>(pts[i].beat * kPixelsPerBeat);
+                    const float px = static_cast<float>(pts[i].beat * pixelsPerBeat);
                     if (px < clip.getX() - 10 || px > clip.getRight() + 10)
                         continue;
                     const float py = valueToY(pts[i].value, plotTop, plotH);
@@ -171,7 +210,7 @@ public:
                     bool started = false;
                     for (int x = startX; x <= endX; x += step)
                     {
-                        const double beat = static_cast<double>(x) / kPixelsPerBeat;
+                        const double beat = static_cast<double>(x) / pixelsPerBeat;
                         const double previewFreeTime = active->lfoHostSync ? 0.0 : engine.getFreeLfoTimeSec();
                         const float modVal = StudioEngine::evaluateAutomationWithLfo(*active, beat, previewFreeTime, 0.5f);
                         const float py = valueToY(modVal, plotTop, plotH);
@@ -192,7 +231,7 @@ public:
         }
 
         // Playhead line.
-        const int playX = static_cast<int>(std::lround(engine.getPositionBeats() * kPixelsPerBeat));
+        const int playX = static_cast<int>(std::lround(engine.getPositionBeats() * pixelsPerBeat));
         g.setColour(engine.isAutoRecordOnly() && engine.isPlaying()
                         ? juce::Colour(0xffe04f4f)
                         : accent.brighter(0.3f));
@@ -295,9 +334,9 @@ private:
         return juce::jlimit(0.0f, 1.0f, 1.0f - (y - plotTop) / juce::jmax(1.0f, plotBot - plotTop));
     }
 
-    static double beatAtX(float x)
+    double beatAtX(float x) const
     {
-        return juce::jlimit(0.0, static_cast<double>(maxTimelineBeats), static_cast<double>(x) / kPixelsPerBeat);
+        return juce::jlimit(0.0, static_cast<double>(maxTimelineBeats), static_cast<double>(x) / pixelsPerBeat);
     }
 
     std::vector<AutomationPoint> copyActivePoints() const
@@ -319,7 +358,7 @@ private:
         float bestDist = 10.0f;
         for (size_t i = 0; i < pts.size(); ++i)
         {
-            const float px = static_cast<float>(pts[i].beat * kPixelsPerBeat);
+            const float px = static_cast<float>(pts[i].beat * pixelsPerBeat);
             const float py = valueToY(pts[i].value, plotTop, plotH);
             const float d = pos.getDistanceFrom({ px, py });
             if (d < bestDist)
@@ -376,6 +415,8 @@ private:
     int selectedAutoId = -1;
     int draggingIndex = -1;
     bool drawing = false;
+    double pixelsPerBeat = kDefaultPixelsPerBeat;
+    std::function<void(double, int)> onZoomAtMouse;
     std::function<void(const juce::String&)> onStatus;
 };
 
@@ -653,6 +694,18 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     canvas->setStatusCallback([this](const juce::String& text)
     {
         statusLabel.setText(text, juce::dontSendNotification);
+    });
+    canvas->setZoomCallback([this](double beatUnderMouse, int oldCanvasX)
+    {
+        if (canvas == nullptr)
+            return;
+        const int viewRelX = oldCanvasX - viewport.getViewPositionX();
+        const int newW = juce::jmax(viewport.getWidth(),
+            static_cast<int>(engine.getEffectiveTimelineBeats() * canvas->getPixelsPerBeat()));
+        canvas->setSize(newW, juce::jmax(100, viewport.getHeight() - viewport.getScrollBarThickness()));
+        const int newCanvasX = static_cast<int>(std::lround(beatUnderMouse * canvas->getPixelsPerBeat()));
+        viewport.setViewPosition(juce::jmax(0, newCanvasX - viewRelX), viewport.getViewPositionY());
+        canvas->repaint();
     });
     viewport.setViewedComponent(canvas.get(), false);
     viewport.setScrollBarsShown(false, true);
@@ -933,7 +986,7 @@ void AutomationPanel::resized()
     laneList.setBounds(body.removeFromLeft(listW));
     viewport.setBounds(body);
     if (canvas != nullptr)
-        canvas->setSize(juce::jmax(body.getWidth(), static_cast<int>(engine.getEffectiveTimelineBeats() * kPixelsPerBeat)),
+        canvas->setSize(juce::jmax(body.getWidth(), static_cast<int>(engine.getEffectiveTimelineBeats() * canvas->getPixelsPerBeat())),
                         juce::jmax(100, body.getHeight() - viewport.getScrollBarThickness()));
 }
 } // namespace studio

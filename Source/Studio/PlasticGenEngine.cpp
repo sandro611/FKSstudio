@@ -2111,6 +2111,21 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     c.startBeat = beat;
                     c.lengthBeats = juce::jmin(srcLen, secEndBeat - beat);
 
+                    // Trim any MIDI notes that fall outside the shortened cell length.
+                    if (!c.midiNotes.empty())
+                    {
+                        const double maxLen = static_cast<double>(c.lengthBeats);
+                        c.midiNotes.erase(
+                            std::remove_if(c.midiNotes.begin(), c.midiNotes.end(),
+                                           [maxLen](const MidiNote& mn) { return mn.startBeat >= maxLen; }),
+                            c.midiNotes.end());
+                        for (auto& mn : c.midiNotes)
+                        {
+                            if (mn.startBeat + mn.lengthBeats > maxLen)
+                                mn.lengthBeats = juce::jmax(0.05, maxLen - mn.startBeat);
+                        }
+                    }
+
                     // Velocity ramp during Build sections when automation is enabled (> 50%)
                     const bool isBuildRamp = (allowAutomation && spec.type == ComposeSectionType::Build && !c.midiNotes.empty());
                     if (pitchOffset != 0 || isBuildRamp)
