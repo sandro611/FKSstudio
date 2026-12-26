@@ -14,6 +14,7 @@ namespace studio
 //  mono mode, gain, pan, mute, solo, and peak meters.
 class SequencesView final : public juce::Component,
                             public juce::FileDragAndDropTarget,
+                            public juce::DragAndDropTarget,
                             private juce::Timer,
                             private juce::ScrollBar::Listener
 {
@@ -38,6 +39,12 @@ public:
     void fileDragMove(const juce::StringArray& files, int x, int y) override;
     void fileDragExit(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+    bool isInterestedInDragSource(const SourceDetails& dragSourceDetails) override;
+    void itemDragEnter(const SourceDetails& dragSourceDetails) override;
+    void itemDragMove(const SourceDetails& dragSourceDetails) override;
+    void itemDragExit(const SourceDetails& dragSourceDetails) override;
+    void itemDropped(const SourceDetails& dragSourceDetails) override;
 
 private:
     class InlineEditor;

@@ -13,7 +13,10 @@ namespace studio
 {
 //  The timeline: a bar ruler on top and one row per lane. Clips are placed, moved and stretched
 //  with the mouse. Bars and beats run left to right.
-class TimelineCanvas final : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+class TimelineCanvas final : public juce::Component,
+                             public juce::FileDragAndDropTarget,
+                             public juce::DragAndDropTarget,
+                             private juce::Timer
 {
 public:
     static constexpr int rulerHeight = 28;
@@ -37,6 +40,13 @@ public:
     void fileDragMove(const juce::StringArray& files, int x, int y) override;
     void fileDragExit(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+    //  Internal drag and drop from the docked Sample Browser.
+    bool isInterestedInDragSource(const SourceDetails& dragSourceDetails) override;
+    void itemDragEnter(const SourceDetails& dragSourceDetails) override;
+    void itemDragMove(const SourceDetails& dragSourceDetails) override;
+    void itemDragExit(const SourceDetails& dragSourceDetails) override;
+    void itemDropped(const SourceDetails& dragSourceDetails) override;
 
     void refreshSize();                       // after lanes or the zoom changed
     int currentTimelineBeats() const;

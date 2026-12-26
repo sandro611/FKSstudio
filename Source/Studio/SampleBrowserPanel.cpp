@@ -11,7 +11,7 @@ bool SampleBrowserPanel::isAudioFile(const juce::File& f)
     const auto ext = f.getFileExtension().toLowerCase();
     return ext == ".wav" || ext == ".aiff" || ext == ".aif"
         || ext == ".flac" || ext == ".ogg" || ext == ".mp3"
-        || ext == ".m4a" || ext == ".wma";
+        || ext == ".m4a" || ext == ".caf" || ext == ".wma";
 }
 
 juce::String SampleBrowserPanel::formatSize(juce::int64 bytes)
@@ -105,7 +105,7 @@ juce::var SampleBrowserPanel::EntryListModel::getDragSourceDescription(const juc
         return {};
     const auto& e = owner.filteredEntries[static_cast<size_t>(row)];
     if (!e.isDirectory)
-        return e.file.getFullPathName();
+        return "fks-sample:" + e.file.getFullPathName();
     return {};
 }
 
@@ -133,7 +133,35 @@ void SampleBrowserPanel::DragListBox::mouseDrag(const juce::MouseEvent& event)
             {
                 dragStarted = true;
                 selectRow(row);
-                juce::DragAndDropContainer::performExternalDragDropOfFiles({ e.file.getFullPathName() }, false);
+                const juce::String desc = "fks-sample:" + e.file.getFullPathName();
+                if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this))
+                {
+                    constexpr int imgW = 190;
+                    constexpr int imgH = 26;
+                    juce::Image dragImg(juce::Image::ARGB, imgW, imgH, true);
+                    juce::Graphics g(dragImg);
+                    const auto box = juce::Rectangle<float>(0.5f, 0.5f, static_cast<float>(imgW - 1), static_cast<float>(imgH - 1));
+                    g.setColour(panelRaised.withAlpha(0.95f));
+                    g.fillRoundedRectangle(box, 5.0f);
+                    g.setColour(accent);
+                    g.drawRoundedRectangle(box, 5.0f, 1.4f);
+
+                    const float wx = 10.0f;
+                    const float cy = static_cast<float>(imgH) * 0.5f;
+                    g.drawLine(wx, cy - 3.0f, wx, cy + 3.0f, 1.4f);
+                    g.drawLine(wx + 3.5f, cy - 6.0f, wx + 3.5f, cy + 6.0f, 1.4f);
+                    g.drawLine(wx + 7.0f, cy - 3.5f, wx + 7.0f, cy + 3.5f, 1.4f);
+
+                    g.setColour(textColour);
+                    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+                    g.drawText(e.displayName, 24, 0, imgW - 32, imgH, juce::Justification::centredLeft, true);
+
+                    container->startDragging(desc, this, juce::ScaledImage(dragImg), true);
+                }
+                else
+                {
+                    juce::DragAndDropContainer::performExternalDragDropOfFiles({ e.file.getFullPathName() }, false);
+                }
                 return;
             }
         }

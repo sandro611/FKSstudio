@@ -484,6 +484,54 @@ bool isSupportedAudioExtension(const juce::String& path)
 }
 } // namespace
 
+static juce::String extractSampleDragPath(const juce::var& desc)
+{
+    if (!desc.isString())
+        return {};
+    const auto s = desc.toString();
+    if (!s.startsWith("fks-sample:"))
+        return {};
+    return s.fromFirstOccurrenceOf("fks-sample:", false, false);
+}
+
+bool TimelineCanvas::isInterestedInDragSource(const SourceDetails& details)
+{
+    const auto path = extractSampleDragPath(details.description);
+    return path.isNotEmpty() && isSupportedAudioExtension(path);
+}
+
+void TimelineCanvas::itemDragEnter(const SourceDetails& details)
+{
+    itemDragMove(details);
+}
+
+void TimelineCanvas::itemDragMove(const SourceDetails& details)
+{
+    const auto path = extractSampleDragPath(details.description);
+    if (path.isEmpty())
+    {
+        fileDragExit({});
+        return;
+    }
+    fileDragMove({ path }, details.localPosition.x, details.localPosition.y);
+}
+
+void TimelineCanvas::itemDragExit(const SourceDetails&)
+{
+    fileDragExit({});
+}
+
+void TimelineCanvas::itemDropped(const SourceDetails& details)
+{
+    const auto path = extractSampleDragPath(details.description);
+    if (path.isEmpty())
+    {
+        fileDragExit({});
+        return;
+    }
+    filesDropped({ path }, details.localPosition.x, details.localPosition.y);
+}
+
 bool TimelineCanvas::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files)

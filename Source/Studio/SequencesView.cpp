@@ -1302,6 +1302,54 @@ bool isSupportedSequenceAudioFile(const juce::String& path)
 }
 } // namespace
 
+static juce::String extractSeqSampleDragPath(const juce::var& desc)
+{
+    if (!desc.isString())
+        return {};
+    const auto s = desc.toString();
+    if (!s.startsWith("fks-sample:"))
+        return {};
+    return s.fromFirstOccurrenceOf("fks-sample:", false, false);
+}
+
+bool SequencesView::isInterestedInDragSource(const SourceDetails& details)
+{
+    const auto path = extractSeqSampleDragPath(details.description);
+    return path.isNotEmpty() && isSupportedSequenceAudioFile(path);
+}
+
+void SequencesView::itemDragEnter(const SourceDetails& details)
+{
+    itemDragMove(details);
+}
+
+void SequencesView::itemDragMove(const SourceDetails& details)
+{
+    const auto path = extractSeqSampleDragPath(details.description);
+    if (path.isEmpty())
+    {
+        fileDragExit({});
+        return;
+    }
+    fileDragMove({ path }, details.localPosition.x, details.localPosition.y);
+}
+
+void SequencesView::itemDragExit(const SourceDetails&)
+{
+    fileDragExit({});
+}
+
+void SequencesView::itemDropped(const SourceDetails& details)
+{
+    const auto path = extractSeqSampleDragPath(details.description);
+    if (path.isEmpty())
+    {
+        fileDragExit({});
+        return;
+    }
+    filesDropped({ path }, details.localPosition.x, details.localPosition.y);
+}
+
 bool SequencesView::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files)
@@ -1321,6 +1369,9 @@ void SequencesView::fileDragMove(const juce::StringArray&, int x, int y)
     {
         for (int i = 0; i < nLanes && foundLane < 0; ++i)
         {
+            auto* lane = engine.getLane(i);
+            if (lane == nullptr || lane->type != LaneType::audio)
+                continue;
             for (int s = 0; s < nScenes; ++s)
             {
                 if (getCellBounds(i, s).contains(x, y))

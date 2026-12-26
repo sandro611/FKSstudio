@@ -1005,7 +1005,9 @@ private:
     float smoothed = 0.0f;
 };
 
-class StudioMainComponent final : public juce::Component, private juce::Timer
+class StudioMainComponent final : public juce::Component,
+                                  public juce::DragAndDropContainer,
+                                  private juce::Timer
 {
 public:
     StudioMainComponent()
