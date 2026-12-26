@@ -1,6 +1,8 @@
 #include "CoreEffects.h"
 #include "FluxRackProcessor.h"
 #include "MixerCoreProcessor.h"
+#include "StemAnalyzerProcessor.h"
+#include "StemDJMixerProcessor.h"
 #include "../Shared.h"
 
 #include <algorithm>
@@ -2224,17 +2226,35 @@ static const CoreEffectInfo kMixerCoreInfo {
     0x464B0506
 };
 
+static const CoreEffectInfo kStemAnalyzerInfo {
+    "core_stem_analyzer",
+    "StemAnalyzer",
+    "Imaging, Metering & Utilities",
+    "Analyzes lane audio into 5 stems (Drums, Bass, Vocal, Melody, Other) with solo audition and WAV export.",
+    0x464B0507
+};
+
+static const CoreEffectInfo kStemDJMixerInfo {
+    "core_stem_djmixer",
+    "StemDJMixer",
+    "Multi-Effects",
+    "Real-time 5-stem DJ mixer (Drums, Bass, Vocal, Melody, Other) with kill/solo faders and quick macros.",
+    0x464B0508
+};
+
 const std::vector<CoreEffectInfo>& getCoreEffectCatalog()
 {
     static const std::vector<CoreEffectInfo> catalog = []
     {
         std::vector<CoreEffectInfo> list;
         const auto& specs = getEffectSpecs();
-        list.reserve(specs.size() + 2);
+        list.reserve(specs.size() + 4);
         for (const auto& s : specs)
             list.push_back(s.info);
         list.push_back(kFluxRackInfo);
         list.push_back(kMixerCoreInfo);
+        list.push_back(kStemAnalyzerInfo);
+        list.push_back(kStemDJMixerInfo);
         return list;
     }();
     return catalog;
@@ -2260,6 +2280,10 @@ const CoreEffectInfo* findCoreEffect(const juce::String& nameOrId)
         return &kFluxRackInfo;
     if (nameOrId.equalsIgnoreCase(kMixerCoreInfo.id) || nameOrId.equalsIgnoreCase(kMixerCoreInfo.name))
         return &kMixerCoreInfo;
+    if (nameOrId.equalsIgnoreCase(kStemAnalyzerInfo.id) || nameOrId.equalsIgnoreCase(kStemAnalyzerInfo.name))
+        return &kStemAnalyzerInfo;
+    if (nameOrId.equalsIgnoreCase(kStemDJMixerInfo.id) || nameOrId.equalsIgnoreCase(kStemDJMixerInfo.name))
+        return &kStemDJMixerInfo;
     if (const auto* s = findSpec(nameOrId))
         return &s->info;
     return nullptr;
@@ -2294,6 +2318,10 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreEffectInstance(const juce::
         return std::make_unique<fluxrack::FluxRackAudioProcessor>();
     if (nameOrId.equalsIgnoreCase(kMixerCoreInfo.id) || nameOrId.equalsIgnoreCase(kMixerCoreInfo.name))
         return std::make_unique<mixercore::MixerCoreAudioProcessor>();
+    if (nameOrId.equalsIgnoreCase(kStemAnalyzerInfo.id) || nameOrId.equalsIgnoreCase(kStemAnalyzerInfo.name))
+        return std::make_unique<stems::StemAnalyzerAudioProcessor>();
+    if (nameOrId.equalsIgnoreCase(kStemDJMixerInfo.id) || nameOrId.equalsIgnoreCase(kStemDJMixerInfo.name))
+        return std::make_unique<stems::StemDJMixerAudioProcessor>();
     if (const auto* s = findSpec(nameOrId))
         return std::make_unique<CoreEffectProcessor>(*s);
     return nullptr;
