@@ -3835,19 +3835,21 @@ void StudioEngine::setAutomationLanePoints(int autoId, std::vector<AutomationPoi
     dirty.store(true);
     std::sort(points.begin(), points.end(),
               [](const AutomationPoint& a, const AutomationPoint& b) { return a.beat < b.beat; });
-    const juce::SpinLock::ScopedLockType scoped(automationLock);
-    if (automationLanes == nullptr)
-        return;
-    auto copy = *automationLanes;
-    for (auto& al : copy)
     {
-        if (al.id == autoId)
+        const juce::SpinLock::ScopedLockType scoped(automationLock);
+        if (automationLanes == nullptr)
+            return;
+        auto copy = *automationLanes;
+        for (auto& al : copy)
         {
-            al.points = std::move(points);
-            break;
+            if (al.id == autoId)
+            {
+                al.points = std::move(points);
+                break;
+            }
         }
+        automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
     }
-    automationLanes = std::make_shared<const AutomationLaneList>(std::move(copy));
     if (onAutomationChanged)
         onAutomationChanged();
 }

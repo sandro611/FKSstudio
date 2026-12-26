@@ -551,10 +551,12 @@ void generatePatternNotes(std::vector<MidiNote>& notesOut, int& nextNoteId, doub
         return x ^ (x >> 31);
     };
 
-    std::random_device rd;
-    const uint64_t seed = (seedOverride != 0)
-        ? seedOverride
-        : ((static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd()));
+    uint64_t seed = seedOverride;
+    if (seed == 0)
+    {
+        std::random_device rd;
+        seed = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+    }
     const double clipLen = juce::jmax(0.25, clipLengthBeats);
 
     // -------------------------------------------------------------------------

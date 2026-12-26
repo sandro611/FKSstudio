@@ -760,10 +760,12 @@ void AutomationPanel::refreshLaneList()
         laneList.selectRow(selectedRow, false, true);
     else
         laneList.deselectAllRows();
-    canvas->setSelectedAutoId(selectedAutoId);
+    if (canvas != nullptr)
+        canvas->setSelectedAutoId(selectedAutoId);
     syncToolbarButtons();
     laneList.repaint();
-    canvas->repaint();
+    if (canvas != nullptr)
+        canvas->repaint();
 }
 
 void AutomationPanel::selectAutomationId(int id)
