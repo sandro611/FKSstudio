@@ -371,7 +371,8 @@ def build_default_arrangement(avg_bars: int) -> List[dict]:
     ]
 
 
-def train_brain(input_dir: Path, name: str, genre: str, author: str) -> dict:
+def train_brain(input_dir: Path, name: str, genre: str, author: str,
+                mode: str = "arranger", intensity: int = -1, pattern_variation: int = -1) -> dict:
     base_profile = DEFAULT_PROFILES.get(genre, DEFAULT_PROFILES["Electronic"]).copy()
     midi_files = sorted(list(input_dir.rglob("*.mid")) + list(input_dir.rglob("*.midi")))
     wav_files = sorted(list(input_dir.rglob("*.wav")))
@@ -467,6 +468,26 @@ def train_brain(input_dir: Path, name: str, genre: str, author: str) -> dict:
         if sec_map:
             role_rules[role] = sec_map
 
+    # Infer composerDefaults from analyzed stems when not explicitly provided.
+    if 0 <= intensity <= 100:
+        eff_intensity = int(intensity)
+    else:
+        crest = float(target.get("idealCrestDb", 7.5))
+        # Dynamic material (> 9 dB crest) defaults gently into automation territory.
+        eff_intensity = int(clamp(round(45.0 + max(0.0, crest - 6.0) * 6.0), 40, 85))
+
+    if 0 <= pattern_variation <= 100:
+        eff_variation = int(pattern_variation)
+    else:
+        active_probs = []
+        for sec_map in role_rules.values():
+            for rule in sec_map.values():
+                active_probs.append(float(rule.get("gainScale", 0.0)))
+        spread = (max(active_probs) - min(active_probs)) if len(active_probs) >= 2 else 0.5
+        eff_variation = int(clamp(round(30.0 + spread * 50.0), 20, 90))
+
+    eff_mode = "writer" if str(mode).strip().lower() == "writer" else "arranger"
+
     return {
         "format": "pgbrain",
         "version": 1,
@@ -474,6 +495,11 @@ def train_brain(input_dir: Path, name: str, genre: str, author: str) -> dict:
         "genre": genre,
         "author": author,
         "bpmRange": [bpm_min, bpm_max],
+        "composerDefaults": {
+            "mode": eff_mode,
+            "intensity": eff_intensity,
+            "patternVariation": eff_variation,
+        },
         "target": target,
         "arrangement": arrangement,
         "roleRules": role_rules,
@@ -487,6 +513,12 @@ def main() -> int:
     parser.add_argument("--genre", "-g", default="Electronic", help="Base genre name (fallback for missing stats)")
     parser.add_argument("--author", "-a", default="FKSstudio Trainer", help="Author tag")
     parser.add_argument("--output", "-o", required=True, help="Output .pgbrain file path")
+    parser.add_argument("--mode", choices=["arranger", "writer"], default="arranger",
+                        help="Default PlasticGen composer mode (arranger or writer)")
+    parser.add_argument("--intensity", type=int, default=-1,
+                        help="Default PlasticGen intensity 0-100 (0-50 patterns only, 51-75 +gain/pan, 76-100 +plugin auto; -1 auto)")
+    parser.add_argument("--variation", type=int, default=-1,
+                        help="Default cell pattern variation 0-100 (low similar, high distinct; -1 auto)")
     args = parser.parse_args()
 
     input_dir = Path(args.input).expanduser().resolve()
@@ -494,7 +526,7 @@ def main() -> int:
         print(f"Error: input folder not found: {input_dir}", file=sys.stderr)
         return 1
 
-    brain = train_brain(input_dir, args.name, args.genre, args.author)
+    brain = train_brain(input_dir, args.name, args.genre, args.author, args.mode, args.intensity, args.variation)
     out_path = Path(args.output).expanduser().resolve()
     if out_path.suffix.lower() != ".pgbrain":
         out_path = out_path.with_suffix(".pgbrain")
@@ -505,6 +537,8 @@ def main() -> int:
     wav_count = len(list(input_dir.rglob("*.wav")))
     print(f"Wrote {out_path} ({midi_count} MIDI, {wav_count} WAV analyzed, numpy={HAS_NUMPY})")
     print(f"  BPM range: {brain['bpmRange'][0]}-{brain['bpmRange'][1]}, sections: {len(brain['arrangement'])}, roles learned: {len(brain['roleRules'])}")
+    cd = brain.get('composerDefaults', {})
+    print(f"  Composer defaults: mode={cd.get('mode')}, intensity={cd.get('intensity')}%, variation={cd.get('patternVariation')}%")
     return 0
 
 
