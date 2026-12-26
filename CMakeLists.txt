@@ -92,6 +92,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/SliceScramblerEditor.cpp
     Source/Studio/FluxRackProcessor.cpp
     Source/Studio/FluxRackEditor.cpp
+    Source/Studio/MixerCoreProcessor.cpp
+    Source/Studio/MixerCoreEditor.cpp
     Source/Studio/BeatToMidiProcessor.cpp
     Source/Studio/BeatToMidiEditor.cpp
     Source/Studio/MachineDrumProcessor.cpp
@@ -103,6 +105,7 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/PlasticGenEngine.cpp
     Source/Studio/PlasticGenView.cpp
     Source/Studio/AutomationPanel.cpp
+    Source/Studio/SampleBrowserPanel.cpp
     Source/Processor.cpp
     Source/Editor.cpp
     Source/FxPanel.cpp

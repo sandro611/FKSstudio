@@ -4,7 +4,7 @@
 
 Notes run down the screen and tracks run across. Each pattern line can contain a note, slice, velocity, and effect command. Effects are timed within the line, allowing a note to start late, stop early, change pitch, or alter its playback behavior while it is playing.
 
-**FKStracker Studio** extends the tracker into a standalone multi-lane DAW with **Tracker**, **Audio**, **MIDI**, and **VST** lanes, a docked **Piano Roll**, **Automation Lanes**, a **Mixer** with stereo/mono modes and reorderable inserts, a **59-effect Core Effects** bundle, external **VST3 hosting**, live **audio & MIDI recording**, an offline **Bake** renderer, and an optional **GPU-accelerated OpenGL GUI**.
+**FKStracker Studio** extends the tracker into a standalone multi-lane DAW with **Tracker**, **Audio**, **MIDI**, and **VST** lanes, a docked **Piano Roll**, **Automation Lanes**, a **Mixer** with stereo/mono modes and reorderable inserts, a **60-effect Core Effects** bundle, external **VST3 hosting**, live **audio & MIDI recording**, an offline **Bake** renderer, and an optional **GPU-accelerated OpenGL GUI**.
 
 ## Contents
 
@@ -136,7 +136,7 @@ Above the tracker grid next to each loaded sample name are individual **PLAY (`>
 
 ## Sample library, oscilloscope, themes & undo
 
-Includes a built-in sample folder browser, live waveform oscilloscope, **8 selectable color themes** (Yellow, Blue, Red, Green, Orange, White `#F1F2ED`, Pink `#FCBAFF`, and Gum `#FFBFBF`) with **Dark / Light mode** (light-gray surfaces carrying the active theme's undertone), an independent **per-mode background brightness slider** (`-50%` to `+50%`), and multi-step undo/redo.
+Includes a built-in sample folder browser, live waveform oscilloscope, **8 selectable color themes** (Yellow, Blue, Red, Green, Orange, Chalk `#F1F2ED`, Pink `#FCBAFF`, and Gum `#FFBFBF`) with **Dark / Light mode** (light-gray surfaces carrying the active theme's undertone), an independent **per-mode background brightness slider** (`-50%` to `+50%`), and multi-step undo/redo.
 
 ## FKStracker Studio
 
@@ -144,7 +144,7 @@ Includes a built-in sample folder browser, live waveform oscilloscope, **8 selec
 
 ### Navigation, transport & recording
 
-- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (2-second pause, `juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`PG`**, **`AUTO`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
+- **Startup & top bar**: Unified vector-drawn **symbol buttons** with hover **tooltips** (2-second pause, `juce::TooltipWindow`) ordered **`TRACKER`**, **`ARRANGER`**, **`SEQ`**, **`MIXER`**, **`BAKE`**, **`PG`**, **`AUTO`**, **`SAMPLES`**, plus transport, file, undo/redo, Preferences, pin, **Dark/Light mode** (sun/moon), **background brightness slider**, and theme selector — the app always opens on the **Tracker** page.
 - **Transport controls**: `PLAY`/`STOP` (`Space`), **arm-first `REC`** button, **`REC AUTO`** (record-only automation), **`LOOP`**, position readout, tempo slider, live **CPU** and **RAM usage meters** (CPU shifts amber `> 60%`, red `> 85%`), **`ON TOP`** window toggle (pins the main window above plugin editors when on; keeps floating plugin editors on top when off).
 - **Arm-first recording (`REC` then `PLAY`)**:
   - Click **`REC`** to arm recording, then press **`PLAY`** (or `Space`) to begin (`REC*` while active). Pressing `STOP` finishes the take and disarms `REC`.
@@ -210,7 +210,8 @@ Audio lanes display waveforms and status badges on cells, with a **LOAD** button
 
 ### Automation Lanes & Record-Only mode
 
-- Toggle the docked **Automation Panel** via the **`AUTO`** button next to `MIXER`.
+- Toggle the docked **Automation Panel** via the **`AUTO`** button next to `PG`. Its toolbar uses vector symbol buttons (`REFRESH`, `+ ADD`, `ARM REC`, `REC AUTO ONLY`, `ON/OFF`, `CLEAR`, `CLEAR ALL`, `DEL`, `LFO`, `SYNC`) with tooltips and a per-lane selector (`Master` or any lane). On the automation grid, **Middle-Click + Drag** pans horizontally, **`Ctrl / Cmd + Wheel`** zooms around the cursor, **`Shift + Drag`** draws points, and **Right-Click** deletes a point.
+- Toggle the right-side vertical **Sample Browser** dock via the **`SAMPLES`** folder button next to `AUTO` on both **Arranger** and **Sequences** pages. It syncs with the **Sample Browsing Directory** in `SORTER` Preferences, filters audio files live, matches the active FKS theme, supports **drag-and-drop** onto Arranger lanes and Sequence cells, and double-click loads samples at the playhead on the selected audio lane.
 - Automates **Master Gain**, **Lane Gain**, **Lane Pan**, **Lane Mute**, and any loaded **Core Effect / VST3 plugin parameter**.
 - Left-click to add/drag breakpoints, `Shift+drag` to draw curves, right-click to delete points.
 - Toggle **`REC AUTO`** (red button on transport or inside the panel) to arm record-only automation capturing parameter moves at 20 Hz without overwriting sequences.
@@ -230,7 +231,7 @@ Audio lanes display waveforms and status badges on cells, with a **LOAD** button
     - **Distortion & Filters (9)**: ChromaGlow, Bitcrusher, Clip Distortion, Overdrive, Phase Distortion, Vintage Drive, AutoFilter, EVOC 20 Filterbank/TrackOscillator, Spectral Gate.
     - **Multi-Effects (5)**: Beat Breaker, Phat FX, Step FX, Remix FX, **FluxRack** (theme-synced multi-effects rack).
     - **Amps, Pedals & Pitch (6)**: Amp Designer, Bass Amp Designer, Pedalboard, Pitch Correction, Pitch Shifter, Vocal Transformer.
-    - **Imaging, Metering & Utilities (8)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O.
+    - **Imaging, Metering & Utilities (9)**: Direction Mixer, Stereo Spread, Binaural Post-Processing, Loudness Meter, MultiMeter, Tuner, Gain, I/O, **MixerCore** (live 16-input audio patch bay synced to the FKS theme: detects active engine lanes, sums selected inputs with per-slot gain/mute/meters, and routes to Local Out or any target lane with optional `SEND ONLY` mode).
   - **VST3 EFFECTS** – External scanned `.vst3` plugins plus **Load `.vst3` File...** and **Scan VST3 Folders**.
 - Inserted Core Effects display with a `* ` prefix and accent tint on the channel strip to distinguish them from VST3 inserts.
 - **CORE INSTRUMENTS** (shown at the top of the **`+ FX`** menu on non-Master lanes with a `* ` prefix and accent tint):
@@ -275,7 +276,7 @@ Open **Preferences** from the top bar for four tabs:
 - **AUDIO** – Audio device type, output/input devices (up to 32 inputs), sample rate, buffer size, **`SET AS DEFAULT`** button (persists the active audio configuration for future launches), and the **GPU-accelerated UI (OpenGL)** toggle (`<userApplicationData>/FKStrackerStudio/gpu_ui.xml`).
   - **GPU-accelerated OpenGL GUI**: When enabled, FKStracker Studio attaches a `juce::OpenGLContext` to offload UI drawing (timeline, waveforms, piano roll, and meters) to the GPU, leaving more CPU headroom for audio and plugins. Audio DSP and VST3 plugins always run on the CPU for deterministic low latency.
 - **MIDI** – MIDI Clock In/Out routing.
-- **PLUGINS** – Custom VST3 scan directories, **out-of-process crash-proof VST3 scanner** (child-process `--scan-vst3` probe with 15 s timeout and auto-blacklist), **Clear Blacklist** button, and discovered plugin list.
+- **SORTER** – Unified directory and plugin manager with **Sample Browsing Directory** (synced with the docked Sample Browser), **Output Directory** (recordings and exports; defaults to `<appData>/FKStrackerStudio/Recordings`), custom VST3 scan directories, **out-of-process crash-proof VST3 scanner** (child-process `--scan-vst3` probe with 15 s timeout and auto-blacklist), **Clear Blacklist** button, and discovered plugin list.
 - **MANUAL** – Scrollable built-in quick reference manual.
 
 ## Building and installation
@@ -319,6 +320,8 @@ FKSstudio/
 │       ├── SliceScramblerEditor.h / SliceScramblerEditor.cpp
 │       ├── FluxRackProcessor.h / FluxRackProcessor.cpp
 │       ├── FluxRackEditor.h / FluxRackEditor.cpp
+│       ├── MixerCoreProcessor.h / MixerCoreProcessor.cpp
+│       ├── MixerCoreEditor.h / MixerCoreEditor.cpp
 │       ├── Analyzer.h
 │       ├── BeatToMidiProcessor.h / BeatToMidiProcessor.cpp
 │       ├── BeatToMidiEditor.h / BeatToMidiEditor.cpp
@@ -326,6 +329,7 @@ FKSstudio/
 │       ├── MachineDrumEditor.h / MachineDrumEditor.cpp
 │       ├── AudioClipPanel.h / AudioClipPanel.cpp
 │       ├── AutomationPanel.h / AutomationPanel.cpp
+│       ├── SampleBrowserPanel.h / SampleBrowserPanel.cpp
 │       ├── Loudness.h
 │       ├── BakeView.h / BakeView.cpp
 │       ├── PlasticGenEngine.h / PlasticGenEngine.cpp
