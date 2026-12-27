@@ -17,8 +17,14 @@ struct DustyDeckAudioData
     double durationSeconds = 0.0;
     double detectedBpm = 120.0;
     double beatOffsetSample = 0.0;
+    juce::String keyName;
+    juce::String camelotCode;
+    std::vector<double> phraseNorms;
     juce::String trackName;
     juce::String fullPath;
+    juce::String keyName;
+    juce::String camelotCode;
+    std::vector<double> phraseNorms;
     std::vector<float> overviewPeaks;
 };
 

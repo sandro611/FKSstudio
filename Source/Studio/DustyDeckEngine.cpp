@@ -1,6 +1,7 @@
 #include "DustyDeckEngine.h"
 #include "../TrackerEngine.h"
 #include "StemSeparatorDSP.h"
+#include "DustyDeckAnalyzer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -559,6 +560,13 @@ bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& 
         data->buffer.copyFrom(1, 0, data->buffer, 0, 0, static_cast<int>(loadSamples));
 
     data->detectedBpm = estimateBpm(data->buffer, data->sampleRate);
+    data->beatOffsetSample = estimateBeatOffset(data->buffer, data->sampleRate, data->detectedBpm);
+    {
+        const auto analysis = dd_analysis::analyzeTrackStructure(data->buffer, data->sampleRate, data->detectedBpm, data->beatOffsetSample);
+        data->keyName = analysis.key.keyName;
+        data->camelotCode = analysis.key.camelotCode;
+        data->phraseNorms = analysis.phraseNorms;
+    }
     data->overviewPeaks = buildOverview(data->buffer, 180);
 
     auto& d = decks[static_cast<size_t>(deck)];
@@ -1470,6 +1478,9 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
         st.positionSeconds = ph / juce::jmax(1.0, d.audio->sampleRate);
         st.loopInNorm = juce::jlimit(0.0, 1.0, lIn / denom);
         st.loopOutNorm = juce::jlimit(0.0, 1.0, lOut / denom);
+        st.keyName = d.audio->keyName;
+        st.camelotCode = d.audio->camelotCode;
+        st.phraseNorms = d.audio->phraseNorms;
         st.overviewPeaks = d.audio->overviewPeaks;
         for (int c = 0; c < kNumHotCues; ++c)
         {

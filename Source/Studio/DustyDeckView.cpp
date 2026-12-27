@@ -582,6 +582,7 @@ public:
         const bool changed = (status.loaded != st.loaded)
                           || (status.trackName != st.trackName)
                           || (status.overviewPeaks.size() != st.overviewPeaks.size())
+                          || (status.phraseNorms.size() != st.phraseNorms.size())
                           || (std::abs(status.positionNorm - st.positionNorm) > 0.0004)
                           || (status.loopActive != st.loopActive)
                           || (std::abs(status.loopInNorm - st.loopInNorm) > 0.0004)
@@ -641,6 +642,18 @@ public:
             const float h = p * halfH;
             g.setColour(x <= playX ? acc : acc.withAlpha(0.38f));
             g.fillRect(x, midY - h, juce::jmax(1.0f, barW - 0.6f), h * 2.0f);
+        }
+
+        // Structural 8/16-bar phrase boundaries (Foote SSM novelty peaks)
+        if (!status.phraseNorms.empty())
+        {
+            g.setColour(juce::Colour(0xff5ac8fa).withAlpha(0.55f));
+            for (double pn : status.phraseNorms)
+            {
+                const float px = inner.getX() + static_cast<float>(juce::jlimit(0.0, 1.0, pn)) * inner.getWidth();
+                g.drawVerticalLine(static_cast<int>(px), inner.getY(), inner.getBottom());
+                g.fillRect(px - 1.5f, inner.getBottom() - 4.0f, 3.0f, 4.0f);
+            }
         }
 
         // Hot cue flags (1..4)
@@ -1551,7 +1564,17 @@ void DustyDeckView::timerCallback()
 
         if (!st.lockContended)
         {
-            dc.trackLabel.setText(st.loaded ? st.trackName : "Empty Deck", juce::dontSendNotification);
+            if (st.loaded)
+            {
+                const juce::String keyTag = st.camelotCode.isNotEmpty()
+                    ? ("  [" + st.camelotCode + " / " + st.keyName + "]")
+                    : "";
+                dc.trackLabel.setText(st.trackName + keyTag, juce::dontSendNotification);
+            }
+            else
+            {
+                dc.trackLabel.setText("Empty Deck", juce::dontSendNotification);
+            }
             dc.bpmLabel.setText(juce::String(st.effectiveBpm, 1) + " BPM", juce::dontSendNotification);
         }
         const bool hpOn = dj.isPfl(i);
