@@ -47,6 +47,7 @@ private:
     void modifyTargetClip(const std::function<void(Clip&)>& fn);
     void refreshFromClip();
     void applySamplePencil(juce::Point<float> prevPt, juce::Point<float> curPt, bool eraseToZero);
+    void detectBeatsAndPlaceMarkers();
 
     double snapNormToGrid(double norm, int lengthBeats) const;
     int findMarkerAt(juce::Point<float> p, const Clip& clip) const;
@@ -106,7 +107,9 @@ private:
     juce::ToggleButton snapBtn    { "SNAP" };
     juce::TextButton quantizeBtn  { "QUANTIZE" };
     juce::TextButton clearMkBtn   { "CLR MK" };
-    juce::TextButton editModeBtn  { "EDIT" };
+    juce::TextButton detectBeatsBtn { "BEATS" };
+    juce::TextButton editModeBtn    { "EDIT" };
+    double lastDetectedBpm = 0.0;
     juce::Label zoomLabel;
 
     juce::Rectangle<int> waveBounds;

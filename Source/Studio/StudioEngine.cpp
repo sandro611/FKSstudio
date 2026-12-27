@@ -3659,6 +3659,7 @@ bool StudioEngine::saveProject(const juce::File& file)
                     auto* w = c->createNewChildElement("WARP");
                     w->setAttribute("src", wm.srcNorm);
                     w->setAttribute("dst", wm.dstNorm);
+                    w->setAttribute("active", wm.active ? 1 : 0);
                 }
                 for (int it = 0; it < Clip::iterationCount; ++it)
                     c->setAttribute("iter" + juce::String(it), clip.iterations[static_cast<size_t>(it)]);
@@ -3892,6 +3893,7 @@ bool StudioEngine::loadProject(const juce::File& file)
                 Clip::WarpMarker wm;
                 wm.srcNorm = juce::jlimit(0.0, 1.0, w->getDoubleAttribute("src", 0.0));
                 wm.dstNorm = juce::jlimit(0.0, 1.0, w->getDoubleAttribute("dst", 0.0));
+                wm.active = w->getIntAttribute("active", 1) != 0;
                 clip.warpMarkers.push_back(wm);
             }
             std::sort(clip.warpMarkers.begin(), clip.warpMarkers.end(),

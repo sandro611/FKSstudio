@@ -125,6 +125,7 @@ struct Clip
     {
         double srcNorm = 0.0; // fixed anchor in source audio [0..1]
         double dstNorm = 0.0; // timeline position within clip [0..1]
+        bool active = true;   // false = detected beat candidate (double-click to activate)
     };
     std::vector<WarpMarker> warpMarkers;
 
@@ -137,6 +138,8 @@ struct Clip
         double prevSrc = 0.0;
         for (const auto& m : warpMarkers)
         {
+            if (!m.active)
+                continue;
             if (d <= m.dstNorm)
             {
                 const double span = m.dstNorm - prevDst;

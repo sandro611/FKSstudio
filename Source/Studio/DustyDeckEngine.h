@@ -132,6 +132,8 @@ public:
     bool isPreviewPlaying() const { return previewPlaying.load(std::memory_order_relaxed); }
     juce::String getPreviewFilePath() const;
     static double analyzeFileBpm(const juce::File& file);
+    static double estimateBpm(const juce::AudioBuffer<float>& buf, double sr);
+    static double estimateBeatOffset(const juce::AudioBuffer<float>& buf, double sr, double bpm);
 
     // 0 = Off (vinyl pitch), 1 = Paulstretch, 2 = WSOLA, 3 = Paul Original, 4 = Granular, 5 = ESOLA
     void setStretchMode(int deck, int mode);
@@ -336,8 +338,6 @@ private:
         ~DeckState();
     };
 
-    static double estimateBpm(const juce::AudioBuffer<float>& buf, double sr);
-    static double estimateBeatOffset(const juce::AudioBuffer<float>& buf, double sr, double bpm);
     static std::vector<float> buildOverview(const juce::AudioBuffer<float>& buf, int numBins);
     static void updatePeakAtomic(std::atomic<float>& target, float value) noexcept;
 
