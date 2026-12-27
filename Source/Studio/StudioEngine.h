@@ -433,6 +433,13 @@ public:
     juce::String getSampleBrowseDirectory() const { return sampleBrowseDirectory; }
     void setHeadphoneOutChannel(int firstChannelIndex);
     int getHeadphoneOutChannel() const { return headphoneOutChannel.load(std::memory_order_relaxed); }
+    // 0 = Stereo (L+R), 1 = Left Only (Mono), 2 = Right Only (Mono)
+    void setHeadphoneOutMode(int mode);
+    int getHeadphoneOutMode() const { return headphoneOutMode.load(std::memory_order_relaxed); }
+    void setHeadphoneDevice(const juce::String& typeName, const juce::String& deviceName);
+    juce::String getHeadphoneDeviceType() const { return headphoneDeviceType; }
+    juce::String getHeadphoneDeviceName() const { return headphoneDeviceName; }
+    juce::String getHeadphoneDeviceStatus() const { return headphoneDeviceStatus; }
     void setSampleBrowseDirectory(const juce::String& path);
     juce::String getOutputDirectory() const { return outputDirectory; }
     void setOutputDirectory(const juce::String& path);
@@ -614,6 +621,13 @@ private:
     juce::StringArray vst3Directories;
     juce::String sampleBrowseDirectory;
     std::atomic<int> headphoneOutChannel { -1 }; // -1 = Off, 2 = Out 3-4, 4 = Out 5-6, etc.
+    std::atomic<int> headphoneOutMode { 0 };     // 0 = Stereo, 1 = Left Only, 2 = Right Only
+    juce::String headphoneDeviceType;
+    juce::String headphoneDeviceName;
+    juce::String headphoneDeviceStatus { "Same as Master" };
+    struct HeadphoneOutputBridge;
+    std::unique_ptr<HeadphoneOutputBridge> headphoneBridge;
+    juce::AudioBuffer<float> headphoneScratch { 2, 2048 };
     juce::String outputDirectory;
 
     struct LaneSnapshot

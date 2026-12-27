@@ -162,7 +162,9 @@ public:
 
     DustyDeckStatus getDeckStatus(int deck);
     // Returns false if dataLock is contended or deck is empty; preserves caller buffer otherwise.
-    bool copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded, double windowSeconds = 3.0) const;
+    bool copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded,
+                        double& outBeatOffsetSec, double& outBeatPeriodSec, double windowSeconds = 3.0) const;
+    bool isSyncLocked(int deck) const;
 
     // Master headphone cue output level (0..1.5)
     void setHeadphoneGain(float gain);
@@ -209,6 +211,7 @@ private:
         std::atomic<float> fader { 0.85f };
         std::atomic<bool> muted { false };
         std::atomic<bool> pfl { false };
+        std::atomic<bool> syncLocked { false };
         std::atomic<float> eqLow { 0.5f };
         std::atomic<float> eqMid { 0.5f };
         std::atomic<float> eqHigh { 0.5f };

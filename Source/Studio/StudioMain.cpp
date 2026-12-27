@@ -222,11 +222,60 @@ public:
         addAndMakeVisible(hpBox);
         refreshHeadphoneChoices();
 
-        hpRefreshBtn.setTooltip("Refresh output channel pairs from active audio device");
+        hpRefreshBtn.setTooltip("Refresh output channel pairs and audio devices");
         hpRefreshBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         hpRefreshBtn.setColour(juce::TextButton::textColourOffId, textColour);
         hpRefreshBtn.onClick = [this] { refreshHeadphoneChoices(); };
         addAndMakeVisible(hpRefreshBtn);
+
+        hpModeLabel.setText("HP PAN", juce::dontSendNotification);
+        hpModeLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        hpModeLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(hpModeLabel);
+
+        hpModeBox.addItem("Stereo (L+R)", 1);
+        hpModeBox.addItem("Left Only", 2);
+        hpModeBox.addItem("Right Only", 3);
+        hpModeBox.setSelectedId(engine.getHeadphoneOutMode() + 1, juce::dontSendNotification);
+        hpModeBox.setTooltip("Route headphone cue to Stereo, Left ear only, or Right ear only");
+        hpModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        hpModeBox.setColour(juce::ComboBox::textColourId, textColour);
+        hpModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+        hpModeBox.setColour(juce::ComboBox::arrowColourId, accent);
+        hpModeBox.onChange = [this] { engine.setHeadphoneOutMode(hpModeBox.getSelectedId() - 1); };
+        addAndMakeVisible(hpModeBox);
+
+        hpDevLabel.setText("HP DRIVER", juce::dontSendNotification);
+        hpDevLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        hpDevLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(hpDevLabel);
+
+        hpDevBox.setTooltip("Choose a separate audio driver/device for headphones (e.g. ASIO4ALL)");
+        hpDevBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        hpDevBox.setColour(juce::ComboBox::textColourId, textColour);
+        hpDevBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+        hpDevBox.setColour(juce::ComboBox::arrowColourId, accent);
+        hpDevBox.onChange = [this]
+        {
+            const int id = hpDevBox.getSelectedId();
+            if (id <= 1)
+            {
+                engine.setHeadphoneDevice({}, {});
+            }
+            else if (id - 2 < hpDevEntries.size())
+            {
+                const auto& entry = hpDevEntries[id - 2];
+                engine.setHeadphoneDevice(entry.first, entry.second);
+            }
+            hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
+        };
+        addAndMakeVisible(hpDevBox);
+
+        hpDevStatus.setFont(juce::Font(juce::FontOptions(10.0f)));
+        hpDevStatus.setColour(juce::Label::textColourId, dimText);
+        hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
+        addAndMakeVisible(hpDevStatus);
+        refreshHeadphoneChoices();
 
         gpuNote.setText("Note: Audio DSP and VST3 plugins always run on the CPU for low latency. OpenGL accelerates UI drawing only.",
                         juce::dontSendNotification);
@@ -240,7 +289,7 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(12);
-        auto footer = area.removeFromBottom(204);
+        auto footer = area.removeFromBottom(234);
         selector.setBounds(area);
 
         latencyPanel.setBounds(footer.removeFromTop(54));
@@ -253,9 +302,19 @@ public:
 
         auto hpRow = footer.removeFromTop(26);
         hpLabel.setBounds(hpRow.removeFromLeft(90));
-        hpBox.setBounds(hpRow.removeFromLeft(220));
+        hpBox.setBounds(hpRow.removeFromLeft(190));
+        hpRow.removeFromLeft(10);
+        hpModeLabel.setBounds(hpRow.removeFromLeft(56));
+        hpModeBox.setBounds(hpRow.removeFromLeft(120));
         hpRow.removeFromLeft(6);
-        hpRefreshBtn.setBounds(hpRow.removeFromLeft(74));
+        hpRefreshBtn.setBounds(hpRow.removeFromLeft(70));
+        footer.removeFromTop(4);
+
+        auto hpDevRow = footer.removeFromTop(26);
+        hpDevLabel.setBounds(hpDevRow.removeFromLeft(90));
+        hpDevBox.setBounds(hpDevRow.removeFromLeft(300));
+        hpDevRow.removeFromLeft(8);
+        hpDevStatus.setBounds(hpDevRow);
         footer.removeFromTop(4);
 
         auto defaultRow = footer.removeFromTop(26);
@@ -293,12 +352,44 @@ private:
             hpBox.setSelectedId((saved / 2) + 2, juce::dontSendNotification);
         else
             hpBox.setSelectedId(1, juce::dontSendNotification);
+
+        hpDevEntries.clear();
+        hpDevBox.clear(juce::dontSendNotification);
+        hpDevBox.addItem("Same as Master", 1);
+        int selectedDevId = 1;
+        const auto savedType = engine.getHeadphoneDeviceType();
+        const auto savedDev = engine.getHeadphoneDeviceName();
+        int nextId = 2;
+        for (auto* t : engine.deviceManager.getAvailableDeviceTypes())
+        {
+            if (t == nullptr)
+                continue;
+            t->scanForDevices();
+            const auto tName = t->getTypeName();
+            const auto devs = t->getDeviceNames(false); // output devices
+            for (const auto& dName : devs)
+            {
+                hpDevEntries.push_back({ tName, dName });
+                hpDevBox.addItem(tName + ": " + dName, nextId);
+                if (tName == savedType && dName == savedDev)
+                    selectedDevId = nextId;
+                ++nextId;
+            }
+        }
+        hpDevBox.setSelectedId(selectedDevId, juce::dontSendNotification);
+        hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
     }
 
     juce::Label recDelayLabel;
     juce::Slider recDelaySlider;
     juce::Label hpLabel;
     juce::ComboBox hpBox;
+    juce::Label hpModeLabel;
+    juce::ComboBox hpModeBox;
+    juce::Label hpDevLabel;
+    juce::ComboBox hpDevBox;
+    juce::Label hpDevStatus;
+    std::vector<std::pair<juce::String, juce::String>> hpDevEntries;
     juce::TextButton hpRefreshBtn { "REFRESH" };
     juce::TextButton setDefaultBtn { "SET AS DEFAULT" };
     juce::Label defaultStatusLabel;

@@ -197,7 +197,8 @@ class DustyDeckView::LiveWaveformStrip final : public juce::Component
 public:
     static constexpr size_t kBins = 128;
 
-    void setDeckData(int deck, const std::array<float, kBins>& data, bool isLoaded, juce::Colour acc)
+    void setDeckData(int deck, const std::array<float, kBins>& data, bool isLoaded, juce::Colour acc,
+                     double beatOffsetSec, double beatPeriodSec)
     {
         if (deck < 0 || deck >= DustyDeckEngine::kNumDecks)
             return;
@@ -205,6 +206,8 @@ public:
         peaks[idx] = data;
         loaded[idx] = isLoaded;
         deckCols[idx] = acc;
+        beatOffsetSecs[idx] = beatOffsetSec;
+        beatPeriodSecs[idx] = beatPeriodSec;
     }
 
     void setTheme(juce::Colour bg, juce::Colour line, juce::Colour dim)
@@ -255,6 +258,23 @@ public:
                     g.setColour(x <= cx ? acc.withAlpha(0.95f) : acc.withAlpha(0.42f));
                     g.fillRect(x, midY - h, juce::jmax(1.0f, barW - 0.4f), h * 2.0f);
                 }
+
+                // Visual kick beat-grid ticks (window = 3.0s centered on cx)
+                const double period = beatPeriodSecs[idx];
+                if (period > 0.15)
+                {
+                    const double pxPerSec = static_cast<double>(inner.getWidth()) / 3.0;
+                    const double firstRel = -beatOffsetSecs[idx];
+                    g.setColour(juce::Colours::white.withAlpha(0.42f));
+                    for (int b = -8; b <= 8; ++b)
+                    {
+                        const double t = firstRel + static_cast<double>(b) * period;
+                        if (t < -1.5 || t > 1.5)
+                            continue;
+                        const float bx = cx + static_cast<float>(t * pxPerSec);
+                        g.drawVerticalLine(static_cast<int>(bx), ly + 1.0f, ly + laneH - 1.0f);
+                    }
+                }
             }
 
             // Deck letter badge on left edge
@@ -275,6 +295,8 @@ private:
     std::array<std::array<float, kBins>, DustyDeckEngine::kNumDecks> peaks {};
     std::array<bool, DustyDeckEngine::kNumDecks> loaded {};
     std::array<juce::Colour, DustyDeckEngine::kNumDecks> deckCols {};
+    std::array<double, DustyDeckEngine::kNumDecks> beatOffsetSecs {};
+    std::array<double, DustyDeckEngine::kNumDecks> beatPeriodSecs {};
     juce::Colour bgCol { 0xff111317 };
     juce::Colour lineCol { 0xff2b3340 };
     juce::Colour dimCol { 0xff8b94a5 };
@@ -869,8 +891,8 @@ struct DustyDeckView::DeckCard : public juce::Component
 
         tempoSlider.setSliderStyle(juce::Slider::LinearVertical);
         tempoSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 16);
-        tempoSlider.setTooltip("Pitch / tempo fader (-25% to +25%). Double-click to reset to 0.0%.");
-        tempoSlider.setRange(0.75, 1.25, 0.001);
+        tempoSlider.setTooltip("Pitch / tempo fader (-50% to +50%). Double-click to reset to 0.0%.");
+        tempoSlider.setRange(0.50, 1.50, 0.001);
         tempoSlider.setValue(1.0, juce::dontSendNotification);
         tempoSlider.setDoubleClickReturnValue(true, 1.0);
         tempoSlider.textFromValueFunction = [](double v)
@@ -1536,8 +1558,9 @@ void DustyDeckView::timerCallback()
 
         std::array<float, LiveWaveformStrip::kBins> liveBins {};
         bool isLoaded = false;
-        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, 3.0))
-            liveWaveforms->setDeckData(i, liveBins, isLoaded, dAcc);
+        double beatOff = 0.0, beatPer = 0.0;
+        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, beatOff, beatPer, 3.0))
+            liveWaveforms->setDeckData(i, liveBins, isLoaded, dAcc, beatOff, beatPer);
 
         const float pk = juce::jmax(st.peakL, st.peakR);
         smoothedDeckPeaks[static_cast<size_t>(i)] = juce::jmax(pk, smoothedDeckPeaks[static_cast<size_t>(i)] * 0.80f);

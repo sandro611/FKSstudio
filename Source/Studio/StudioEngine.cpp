@@ -190,9 +190,150 @@ void StudioEngine::setSampleBrowseDirectory(const juce::String& path)
     saveSettings();
 }
 
+struct StudioEngine::HeadphoneOutputBridge final : public juce::AudioIODeviceCallback
+{
+    static constexpr int kCap = 8192;
+    juce::AudioDeviceManager manager;
+    juce::AbstractFifo fifo { kCap };
+    juce::AudioBuffer<float> ring { 2, kCap };
+    std::atomic<bool> active { false };
+
+    HeadphoneOutputBridge() { ring.clear(); }
+    ~HeadphoneOutputBridge() override { close(); }
+
+    void close()
+    {
+        active.store(false, std::memory_order_relaxed);
+        manager.removeAudioCallback(this);
+        manager.closeAudioDevice();
+        fifo.reset();
+        ring.clear();
+    }
+
+    juce::String open(const juce::String& typeName, const juce::String& deviceName, double preferredSr, int preferredBuf)
+    {
+        close();
+        if (deviceName.isEmpty())
+            return "Same as Master";
+
+        if (typeName.isNotEmpty())
+            manager.setCurrentAudioDeviceType(typeName, true);
+
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        manager.getAudioDeviceSetup(setup);
+        setup.outputDeviceName = deviceName;
+        setup.inputDeviceName.clear();
+        setup.useDefaultInputChannels = false;
+        setup.useDefaultOutputChannels = true;
+        setup.sampleRate = preferredSr > 8000.0 ? preferredSr : setup.sampleRate;
+        if (preferredBuf >= 64 && preferredBuf <= 4096)
+            setup.bufferSize = preferredBuf;
+
+        const auto err = manager.setAudioDeviceSetup(setup, true);
+        if (err.isNotEmpty())
+            return "Error: " + err;
+
+        if (manager.getCurrentAudioDevice() == nullptr)
+            return "Device unavailable";
+
+        manager.addAudioCallback(this);
+        active.store(true, std::memory_order_relaxed);
+        return "Active: " + deviceName;
+    }
+
+    void push(const float* inL, const float* inR, int numSamples) noexcept
+    {
+        if (!active.load(std::memory_order_relaxed) || numSamples <= 0)
+            return;
+        int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
+        fifo.prepareToWrite(numSamples, start1, size1, start2, size2);
+        if (size1 > 0)
+        {
+            ring.copyFrom(0, start1, inL, size1);
+            ring.copyFrom(1, start1, inR, size1);
+        }
+        if (size2 > 0)
+        {
+            ring.copyFrom(0, start2, inL + size1, size2);
+            ring.copyFrom(1, start2, inR + size1, size2);
+        }
+        fifo.finishedWrite(size1 + size2);
+    }
+
+    void audioDeviceAboutToStart(juce::AudioIODevice*) override
+    {
+        fifo.reset();
+        ring.clear();
+    }
+
+    void audioDeviceStopped() override {}
+
+    void audioDeviceIOCallbackWithContext(const float* const*, int,
+                                          float* const* out, int numOut,
+                                          int numSamples,
+                                          const juce::AudioIODeviceCallbackContext&) override
+    {
+        for (int c = 0; c < numOut; ++c)
+            if (out[c] != nullptr)
+                juce::FloatVectorOperations::clear(out[c], numSamples);
+
+        if (numOut <= 0 || out[0] == nullptr)
+            return;
+
+        int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
+        fifo.prepareToRead(numSamples, start1, size1, start2, size2);
+        const int total = size1 + size2;
+        if (size1 > 0)
+        {
+            juce::FloatVectorOperations::copy(out[0], ring.getReadPointer(0, start1), size1);
+            if (numOut > 1 && out[1] != nullptr)
+                juce::FloatVectorOperations::copy(out[1], ring.getReadPointer(1, start1), size1);
+        }
+        if (size2 > 0)
+        {
+            juce::FloatVectorOperations::copy(out[0] + size1, ring.getReadPointer(0, start2), size2);
+            if (numOut > 1 && out[1] != nullptr)
+                juce::FloatVectorOperations::copy(out[1] + size1, ring.getReadPointer(1, start2), size2);
+        }
+        fifo.finishedRead(total);
+    }
+};
+
 void StudioEngine::setHeadphoneOutChannel(int firstChannelIndex)
 {
     headphoneOutChannel.store(firstChannelIndex >= 0 ? firstChannelIndex : -1, std::memory_order_relaxed);
+    saveSettings();
+}
+
+void StudioEngine::setHeadphoneOutMode(int mode)
+{
+    headphoneOutMode.store(juce::jlimit(0, 2, mode), std::memory_order_relaxed);
+    saveSettings();
+}
+
+void StudioEngine::setHeadphoneDevice(const juce::String& typeName, const juce::String& deviceName)
+{
+    headphoneDeviceType = typeName;
+    headphoneDeviceName = deviceName;
+    if (deviceName.isEmpty())
+    {
+        if (headphoneBridge != nullptr)
+            headphoneBridge->close();
+        headphoneDeviceStatus = "Same as Master";
+    }
+    else
+    {
+        if (headphoneBridge == nullptr)
+            headphoneBridge = std::make_unique<HeadphoneOutputBridge>();
+        double sr = 44100.0;
+        int bs = 512;
+        if (auto* d = deviceManager.getCurrentAudioDevice())
+        {
+            sr = d->getCurrentSampleRate();
+            bs = d->getCurrentBufferSizeSamples();
+        }
+        headphoneDeviceStatus = headphoneBridge->open(typeName, deviceName, sr, bs);
+    }
     saveSettings();
 }
 
@@ -593,6 +734,9 @@ void StudioEngine::loadSettings()
         sampleBrowseDirectory = xml->getStringAttribute("sampleBrowseDir");
         outputDirectory = xml->getStringAttribute("outputDir");
         headphoneOutChannel.store(xml->getIntAttribute("headphoneOutChannel", -1), std::memory_order_relaxed);
+        headphoneOutMode.store(juce::jlimit(0, 2, xml->getIntAttribute("headphoneOutMode", 0)), std::memory_order_relaxed);
+        headphoneDeviceType = xml->getStringAttribute("headphoneDeviceType");
+        headphoneDeviceName = xml->getStringAttribute("headphoneDeviceName");
         vst3Directories.clear();
         for (auto* dirXml : xml->getChildWithTagNameIterator("VST3DIR"))
         {
@@ -615,6 +759,9 @@ bool StudioEngine::saveAudioSettingsAsDefault()
     root.setAttribute("sampleBrowseDir", sampleBrowseDirectory);
     root.setAttribute("outputDir", outputDirectory);
     root.setAttribute("headphoneOutChannel", headphoneOutChannel.load(std::memory_order_relaxed));
+    root.setAttribute("headphoneOutMode", headphoneOutMode.load(std::memory_order_relaxed));
+    root.setAttribute("headphoneDeviceType", headphoneDeviceType);
+    root.setAttribute("headphoneDeviceName", headphoneDeviceName);
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -637,6 +784,9 @@ void StudioEngine::saveSettings() const
     root.setAttribute("sampleBrowseDir", sampleBrowseDirectory);
     root.setAttribute("outputDir", outputDirectory);
     root.setAttribute("headphoneOutChannel", headphoneOutChannel.load(std::memory_order_relaxed));
+    root.setAttribute("headphoneOutMode", headphoneOutMode.load(std::memory_order_relaxed));
+    root.setAttribute("headphoneDeviceType", headphoneDeviceType);
+    root.setAttribute("headphoneDeviceName", headphoneDeviceName);
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -2106,15 +2256,49 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
     // Mix DustyDeck 4-deck DJ controller directly into stereo output before master FX.
     // Route headphone-only cue decks exclusively to the selected separate headphone output pair.
     const int hpCh = headphoneOutChannel.load(std::memory_order_relaxed);
+    const int hpMode = headphoneOutMode.load(std::memory_order_relaxed);
+    auto applyHpPan = [hpMode](float* l, float* r, int n) noexcept
+    {
+        if (hpMode == 1)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const float m = 0.5f * (l[i] + r[i]);
+                l[i] = m;
+                r[i] = 0.0f;
+            }
+        }
+        else if (hpMode == 2)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const float m = 0.5f * (l[i] + r[i]);
+                l[i] = 0.0f;
+                r[i] = m;
+            }
+        }
+    };
     if (numOut >= 2)
     {
         float* djPtrs[2] = { out[0], out[1] };
         juce::AudioBuffer<float> djSlice(djPtrs, 2, numSamples);
-        if (hpCh >= 2 && hpCh + 1 < numOut && out[hpCh] != nullptr && out[hpCh + 1] != nullptr)
+        const bool useBridge = (headphoneBridge != nullptr && headphoneBridge->active.load(std::memory_order_relaxed)
+                                && numSamples <= headphoneScratch.getNumSamples());
+        if (useBridge)
+        {
+            headphoneScratch.clear(0, numSamples);
+            float* bPtrs[2] = { headphoneScratch.getWritePointer(0), headphoneScratch.getWritePointer(1) };
+            juce::AudioBuffer<float> hpSlice(bPtrs, 2, numSamples);
+            dustyDeck.process(djSlice, &hpSlice);
+            applyHpPan(bPtrs[0], bPtrs[1], numSamples);
+            headphoneBridge->push(bPtrs[0], bPtrs[1], numSamples);
+        }
+        else if (hpCh >= 2 && hpCh + 1 < numOut && out[hpCh] != nullptr && out[hpCh + 1] != nullptr)
         {
             float* hpPtrs[2] = { out[hpCh], out[hpCh + 1] };
             juce::AudioBuffer<float> hpSlice(hpPtrs, 2, numSamples);
             dustyDeck.process(djSlice, &hpSlice);
+            applyHpPan(hpPtrs[0], hpPtrs[1], numSamples);
         }
         else
         {
