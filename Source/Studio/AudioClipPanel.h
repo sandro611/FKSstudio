@@ -30,6 +30,7 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
     std::function<void()> onClose;
     std::function<void()> onClipChanged;
@@ -46,7 +47,16 @@ private:
     const Clip* findClipCopy(Clip& outClip) const;
     void modifyTargetClip(const std::function<void(Clip&)>& fn);
     void refreshFromClip();
-    void applySamplePencil(juce::Point<float> prevPt, juce::Point<float> curPt, bool eraseToZero);
+    void splitClipAtNorm(double norm);
+    void splitSelection();
+    void joinLane();
+    void reverseRangeOrClip();
+    void pitchShiftRangeOrClip(float semitones);
+    void silenceSelection();
+    void trimToSelection();
+    void showEditContextMenu(juce::Point<int> screenPos, int hitMarkerIdx);
+    bool hasValidSelection() const { return hasSelection && std::abs(selEndNorm - selStartNorm) > 0.002; }
+    void getOrderedSelection(double& outA, double& outB) const { outA = juce::jmin(selStartNorm, selEndNorm); outB = juce::jmax(selStartNorm, selEndNorm); }
     void detectBeatsAndPlaceMarkers();
 
     double snapNormToGrid(double norm, int lengthBeats) const;
@@ -70,11 +80,15 @@ private:
     float panStartX = 0.0f;
     double panStartOffset = 0.0;
 
-    // Direct waveform sample editing (pencil/erase)
+    // Sample edit mode: mark-select grid, cursor split line (Ctrl+X), and context menu tools
     bool editSampleMode = false;
-    bool editingSamples = false;
-    juce::Point<float> lastEditPt;
-    std::shared_ptr<juce::AudioBuffer<float>> editableBuffer;
+    bool draggingSelection = false;
+    bool hasSelection = false;
+    double selAnchorNorm = 0.0;
+    double selStartNorm = 0.0;
+    double selEndNorm = 0.0;
+    bool hasCursor = false;
+    double cursorNorm = 0.5;
 
     juce::Colour bgColour     { 0xff16181d };
     juce::Colour panelColour  { 0xff1e2128 };
