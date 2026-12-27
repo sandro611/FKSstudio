@@ -21,7 +21,7 @@ use the trademarks, product names, logos, custom symbols, or branding of the
 author, including:
   - "FKStracker" / "FKStracker Studio" / "FrankensteinTracker"
   - "PlasticGen" / "PlasticGen Brain Creator"
-  - "SliceScrambler", "FluxRack", and "Beat to MIDI"
+  - "SliceScrambler", "DustyDeck", "FluxRack", and "Beat to MIDI"
 
 No copying or replication of these names, logos, or brand assets is permitted
 without prior written permission. Forks distributed under GPLv3 must use a
@@ -34,6 +34,10 @@ FKStracker source code in this repository. It does NOT cover separately
 developed, non-linked standalone tools or separately distributed assets,
 including:
   - PlasticGen Brain Creator (governed by its own proprietary EULA/license);
+  - SliceScrambler (governed by its own separate license/terms when distributed
+    as a standalone product or separate package);
+  - DustyDeck (governed by its own separate license/terms as a standalone 4-deck
+    DJ application and separately licensed module);
   - Separately distributed sample packs, preset banks, artwork, documentation,
     and starter .pgbrain model files.
 
