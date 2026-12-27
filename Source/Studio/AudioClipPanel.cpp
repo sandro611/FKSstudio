@@ -513,7 +513,7 @@ double AudioClipPanel::snapNormToGrid(double norm, int lengthBeats) const
     const int gid = gridBox.getSelectedId();
     if (gid <= 1 || lengthBeats <= 0)
         return norm;
-    const double bpb = static_cast<double>(juce::jmax(1, engine.getBeatsPerBar()));
+    const double bpb = juce::jmax(1.0, engine.getBeatsPerBar());
     double divBeats = 1.0;
     switch (gid)
     {
@@ -889,7 +889,7 @@ void AudioClipPanel::paint(juce::Graphics& g)
     // Beat / bar grid overlay inside visible zoom window
     const int gid = gridBox.getSelectedId();
     const int lenBeats = juce::jmax(1, clip.lengthBeats);
-    const int bpb = juce::jmax(1, engine.getBeatsPerBar());
+    const int bpb = juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
     const double vStart = viewOffsetNorm;
     const double vEnd = juce::jmin(1.0, viewOffsetNorm + visibleSpanNorm());
     if (gid > 1)
