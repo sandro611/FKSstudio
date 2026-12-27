@@ -22,9 +22,6 @@ struct DustyDeckAudioData
     std::vector<double> phraseNorms;
     juce::String trackName;
     juce::String fullPath;
-    juce::String keyName;
-    juce::String camelotCode;
-    std::vector<double> phraseNorms;
     std::vector<float> overviewPeaks;
 };
 
@@ -69,6 +66,9 @@ struct DustyDeckStatus
     double loopBeats = 4.0;
     std::array<double, 4> cueNorms { -1.0, -1.0, -1.0, -1.0 };
     std::vector<float> overviewPeaks;
+    juce::String keyName;
+    juce::String camelotCode;
+    std::vector<double> phraseNorms;
     float peakL = 0.0f;
     float peakR = 0.0f;
 };
