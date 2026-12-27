@@ -317,7 +317,7 @@ void StudioEngine::setHeadphoneOutChannel(int firstChannelIndex)
 
 void StudioEngine::setHeadphoneOutMode(int mode)
 {
-    headphoneOutMode.store(juce::jlimit(0, 2, mode), std::memory_order_relaxed);
+    headphoneOutMode.store(juce::jlimit(0, 4, mode), std::memory_order_relaxed);
     saveSettings();
 }
 
@@ -764,7 +764,7 @@ void StudioEngine::loadSettings()
         sampleBrowseDirectory = xml->getStringAttribute("sampleBrowseDir");
         outputDirectory = xml->getStringAttribute("outputDir");
         headphoneOutChannel.store(xml->getIntAttribute("headphoneOutChannel", -1), std::memory_order_relaxed);
-        headphoneOutMode.store(juce::jlimit(0, 2, xml->getIntAttribute("headphoneOutMode", 0)), std::memory_order_relaxed);
+        headphoneOutMode.store(juce::jlimit(0, 4, xml->getIntAttribute("headphoneOutMode", 0)), std::memory_order_relaxed);
         headphoneDeviceOutChannel.store(juce::jmax(0, xml->getIntAttribute("headphoneDeviceOutChannel", 0)), std::memory_order_relaxed);
         headphoneDeviceType = xml->getStringAttribute("headphoneDeviceType");
         headphoneDeviceName = xml->getStringAttribute("headphoneDeviceName");
@@ -2571,13 +2571,24 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
             }
         }
     };
+    const bool isSplitCue = (hpMode == 3 || hpMode == 4);
+    bool splitCueReady = false;
     if (numOut >= 2)
     {
         float* djPtrs[2] = { out[0], out[1] };
         juce::AudioBuffer<float> djSlice(djPtrs, 2, numSamples);
+        const bool canUseScratch = (numSamples <= headphoneScratch.getNumSamples());
         const bool useBridge = (headphoneBridge != nullptr && headphoneBridge->active.load(std::memory_order_relaxed)
-                                && numSamples <= headphoneScratch.getNumSamples());
-        if (useBridge)
+                                && canUseScratch && !isSplitCue);
+        if (isSplitCue && canUseScratch)
+        {
+            headphoneScratch.clear(0, numSamples);
+            float* bPtrs[2] = { headphoneScratch.getWritePointer(0), headphoneScratch.getWritePointer(1) };
+            juce::AudioBuffer<float> hpSlice(bPtrs, 2, numSamples);
+            dustyDeck.process(djSlice, &hpSlice);
+            splitCueReady = true;
+        }
+        else if (useBridge)
         {
             headphoneScratch.clear(0, numSamples);
             float* bPtrs[2] = { headphoneScratch.getWritePointer(0), headphoneScratch.getWritePointer(1) };
@@ -2669,6 +2680,22 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
     else
     {
         updatePeak(masterPeakR, mPeakL);
+    }
+
+    // Single-headphone Split Cue: route mono Master to one ear and mono Cue (HP) to the other.
+    // Applied after recording, master FX, and master meters so WAV recording and meters remain pure stereo Master.
+    if (splitCueReady && numOut >= 2)
+    {
+        const float* cueL = headphoneScratch.getReadPointer(0);
+        const float* cueR = headphoneScratch.getReadPointer(1);
+        const bool cueOnLeft = (hpMode == 3);
+        for (int s = 0; s < numSamples; ++s)
+        {
+            const float masterMono = 0.5f * (out[0][s] + out[1][s]);
+            const float cueMono = 0.5f * (cueL[s] + cueR[s]);
+            out[0][s] = cueOnLeft ? cueMono : masterMono;
+            out[1][s] = cueOnLeft ? masterMono : cueMono;
+        }
     }
 
     position.store(beat);

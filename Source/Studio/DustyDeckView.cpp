@@ -631,11 +631,22 @@ private:
 class DustyDeckView::HpLevelCard final : public juce::Component
 {
 public:
-    explicit HpLevelCard(DustyDeckEngine& djEngine) : dj(djEngine)
+    explicit HpLevelCard(StudioEngine& eng) : engine(eng), dj(eng.getDustyDeck())
     {
         lbl.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
         lbl.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(lbl);
+
+        splitBtn.setButtonText("SPL");
+        splitBtn.setTooltip("Split Cue (single headphone): Off -> Cue L/Master R -> Master L/Cue R");
+        splitBtn.onClick = [this]
+        {
+            const int cur = engine.getHeadphoneOutMode();
+            const int next = (cur == 3) ? 4 : (cur == 4) ? 0 : 3;
+            engine.setHeadphoneOutMode(next);
+            syncSplitButton();
+        };
+        addAndMakeVisible(splitBtn);
 
         knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -645,6 +656,35 @@ public:
         knob.setTooltip("Headphone cue output level (double-click for 100%)");
         knob.onValueChange = [this] { dj.setHeadphoneGain(static_cast<float>(knob.getValue())); };
         addAndMakeVisible(knob);
+
+        syncSplitButton();
+    }
+
+    void syncSplitButton()
+    {
+        const int mode = engine.getHeadphoneOutMode();
+        if (mode == lastSplitMode)
+            return;
+        lastSplitMode = mode;
+        if (mode == 3)
+        {
+            splitBtn.setButtonText("C:L");
+            splitBtn.setColour(juce::TextButton::buttonColourId, accCol);
+            splitBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff0d1014));
+        }
+        else if (mode == 4)
+        {
+            splitBtn.setButtonText("C:R");
+            splitBtn.setColour(juce::TextButton::buttonColourId, accCol);
+            splitBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff0d1014));
+        }
+        else
+        {
+            splitBtn.setButtonText("SPL");
+            splitBtn.setColour(juce::TextButton::buttonColourId, bgCol.brighter(0.08f));
+            splitBtn.setColour(juce::TextButton::textColourOffId, dimCol);
+        }
+        splitBtn.repaint();
     }
 
     void setLevel(float peakL, float peakR)
@@ -663,9 +703,12 @@ public:
     {
         bgCol = bg;
         lineCol = line;
+        dimCol = dim;
         accCol = acc;
         lbl.setColour(juce::Label::textColourId, dim);
         knob.setColour(juce::Slider::rotarySliderFillColourId, acc);
+        lastSplitMode = -1;
+        syncSplitButton();
         repaint();
     }
 
@@ -703,19 +746,25 @@ public:
     {
         auto inner = getLocalBounds().reduced(1, 1);
         inner.removeFromBottom(12); // reserve space for horizontal L/R HP meter bar
-        lbl.setBounds(inner.removeFromBottom(10));
+        auto botRow = inner.removeFromBottom(11);
+        splitBtn.setBounds(botRow.removeFromRight(26).reduced(1, 0));
+        lbl.setBounds(botRow);
         const int sz = juce::jmin(inner.getWidth(), inner.getHeight() + 2);
         knob.setBounds(inner.withSizeKeepingCentre(sz, sz));
     }
 
 private:
+    StudioEngine& engine;
     DustyDeckEngine& dj;
     juce::Label lbl { {}, "HP LVL" };
+    juce::TextButton splitBtn;
     juce::Slider knob;
+    int lastSplitMode = -1;
     float smoothedL = 0.0f;
     float smoothedR = 0.0f;
     juce::Colour bgCol { 0xff111317 };
     juce::Colour lineCol { 0xff2b3340 };
+    juce::Colour dimCol { 0xff8a94a6 };
     juce::Colour accCol { 0xff66dd55 };
 };
 
@@ -2075,7 +2124,7 @@ DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
     stereoScopeCard = std::make_unique<StereoScopeCard>();
     addAndMakeVisible(*stereoScopeCard);
 
-    hpLevelCard = std::make_unique<HpLevelCard>(engine.getDustyDeck());
+    hpLevelCard = std::make_unique<HpLevelCard>(engine);
     addAndMakeVisible(*hpLevelCard);
 
     recordBtn.setTooltip("1st press: Arm REC (blinks until PLAY). Starts recording WAV to Preferences Output Directory. Press again to stop.");
@@ -2424,6 +2473,7 @@ void DustyDeckView::timerCallback()
         float hpL = 0.0f, hpR = 0.0f;
         dj.consumeHeadphonePeaks(hpL, hpR);
         hpLevelCard->setLevel(hpL, hpR);
+        hpLevelCard->syncSplitButton();
     }
 
     const bool anyPlaying = dj.isPlaying(0) || dj.isPlaying(1) || dj.isPlaying(2) || dj.isPlaying(3);

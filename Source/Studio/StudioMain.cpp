@@ -294,8 +294,10 @@ public:
         hpModeBox.addItem("Stereo (L+R)", 1);
         hpModeBox.addItem("Left Only", 2);
         hpModeBox.addItem("Right Only", 3);
+        hpModeBox.addItem("Split Cue (Cue L / Master R)", 4);
+        hpModeBox.addItem("Split Cue (Master L / Cue R)", 5);
         hpModeBox.setSelectedId(engine.getHeadphoneOutMode() + 1, juce::dontSendNotification);
-        hpModeBox.setTooltip("Route headphone cue to Stereo, Left ear only, or Right ear only");
+        hpModeBox.setTooltip("Route headphone cue: Stereo, Left/Right Only, or Single-Headphone Split Cue (Master in one ear, Cue in the other)");
         hpModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         hpModeBox.setColour(juce::ComboBox::textColourId, textColour);
         hpModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
