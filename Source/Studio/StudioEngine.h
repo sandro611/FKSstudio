@@ -120,6 +120,37 @@ struct Clip
     bool syncToTempo = false;
     std::shared_ptr<const juce::AudioBuffer<float>> audioData;
 
+    // Piecewise-linear warp markers for marker-to-marker audio stretching.
+    struct WarpMarker
+    {
+        double srcNorm = 0.0; // fixed anchor in source audio [0..1]
+        double dstNorm = 0.0; // timeline position within clip [0..1]
+    };
+    std::vector<WarpMarker> warpMarkers;
+
+    double mapDstToSrc(double dstNorm) const noexcept
+    {
+        const double d = juce::jlimit(0.0, 1.0, dstNorm);
+        if (warpMarkers.empty())
+            return d;
+        double prevDst = 0.0;
+        double prevSrc = 0.0;
+        for (const auto& m : warpMarkers)
+        {
+            if (d <= m.dstNorm)
+            {
+                const double span = m.dstNorm - prevDst;
+                const double t = (span > 1.0e-6) ? ((d - prevDst) / span) : 0.0;
+                return prevSrc + t * (m.srcNorm - prevSrc);
+            }
+            prevDst = m.dstNorm;
+            prevSrc = m.srcNorm;
+        }
+        const double span = 1.0 - prevDst;
+        const double t = (span > 1.0e-6) ? ((d - prevDst) / span) : 0.0;
+        return prevSrc + t * (1.0 - prevSrc);
+    }
+
     // MIDI notes (used on LaneType::midi and LaneType::vst).
     std::vector<MidiNote> midiNotes;
     int nextNoteId = 1;

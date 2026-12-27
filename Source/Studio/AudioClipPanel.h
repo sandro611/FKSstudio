@@ -24,19 +24,56 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     std::function<void()> onClose;
     std::function<void()> onClipChanged;
 
 private:
+    struct PanelIconBtn final : public juce::TextButton
+    {
+        enum Kind { Load, Split, Copy, Join, Delete };
+        Kind kind;
+        explicit PanelIconBtn(Kind k, const juce::String& name) : juce::TextButton(name), kind(k) {}
+        void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+    };
+
     const Clip* findClipCopy(Clip& outClip) const;
     void modifyTargetClip(const std::function<void(Clip&)>& fn);
     void refreshFromClip();
+    void applySamplePencil(juce::Point<float> prevPt, juce::Point<float> curPt, bool eraseToZero);
+
+    double snapNormToGrid(double norm, int lengthBeats) const;
+    int findMarkerAt(juce::Point<float> p, const Clip& clip) const;
+    double xToNorm(float x) const;
+    float normToX(double norm) const;
+    double visibleSpanNorm() const { return 1.0 / juce::jmax(1.0, viewZoom); }
+    void clampViewOffset();
 
     StudioEngine& engine;
     int targetLane = -1;
     int targetClipId = -1;
     bool updating = false;
+    int draggingMarkerIdx = -1;
+    int hoverMarkerIdx = -1;
+
+    // Horizontal zoom & pan state (Ctrl+Wheel zoom, Middle-mouse drag pan)
+    double viewZoom = 1.0;
+    double viewOffsetNorm = 0.0;
+    bool panningView = false;
+    float panStartX = 0.0f;
+    double panStartOffset = 0.0;
+
+    // Direct waveform sample editing (pencil/erase)
+    bool editSampleMode = false;
+    bool editingSamples = false;
+    juce::Point<float> lastEditPt;
+    std::shared_ptr<juce::AudioBuffer<float>> editableBuffer;
 
     juce::Colour bgColour     { 0xff16181d };
     juce::Colour panelColour  { 0xff1e2128 };
@@ -48,12 +85,12 @@ private:
 
     juce::Label titleLabel;
     juce::Label infoLabel;
-    juce::TextButton loadBtn        { "LOAD" };
-    juce::TextButton splitBtn       { "SPLIT" };
-    juce::TextButton copyBtn        { "COPY" };
-    juce::TextButton consolidateBtn { "JOIN" };
-    juce::TextButton deleteBtn      { "DEL" };
-    juce::TextButton closeBtn       { "X" };
+    PanelIconBtn loadBtn        { PanelIconBtn::Load,   "LOAD" };
+    PanelIconBtn splitBtn       { PanelIconBtn::Split,  "SPLIT" };
+    PanelIconBtn copyBtn        { PanelIconBtn::Copy,   "COPY" };
+    PanelIconBtn consolidateBtn { PanelIconBtn::Join,   "JOIN" };
+    PanelIconBtn deleteBtn      { PanelIconBtn::Delete, "DEL" };
+    juce::TextButton closeBtn   { "X" };
 
     juce::Label gainLabel;
     juce::Slider gainSlider;
@@ -63,6 +100,14 @@ private:
     juce::Slider offsetSlider;
     juce::ToggleButton reverseBtn { "REVERSE" };
     juce::ToggleButton syncBtn    { "SYNC TO TEMPO" };
+
+    juce::Label gridLabel;
+    juce::ComboBox gridBox;
+    juce::ToggleButton snapBtn    { "SNAP" };
+    juce::TextButton quantizeBtn  { "QUANTIZE" };
+    juce::TextButton clearMkBtn   { "CLR MK" };
+    juce::TextButton editModeBtn  { "EDIT" };
+    juce::Label zoomLabel;
 
     juce::Rectangle<int> waveBounds;
     std::unique_ptr<juce::FileChooser> fileChooser;

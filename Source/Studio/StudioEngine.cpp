@@ -2870,7 +2870,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                         if (b < clipStart - 1.0e-9 || b >= clipEnd - 1.0e-9)
                             continue;
                         const double relSec = (b - clipStart) * secPerBeat;
-                        double srcPos = (c.audioOffsetSeconds + relSec * ratio) * c.audioSampleRate;
+                        double srcPos = 0.0;
+                        if (!c.warpMarkers.empty() && clipLenSec > 0.001)
+                        {
+                            const double dstNorm = juce::jlimit(0.0, 1.0, relSec / clipLenSec);
+                            const double srcNorm = c.mapDstToSrc(dstNorm);
+                            srcPos = srcNorm * static_cast<double>(srcLen - 1);
+                        }
+                        else
+                        {
+                            srcPos = (c.audioOffsetSeconds + relSec * ratio) * c.audioSampleRate;
+                        }
                         if (c.reverse)
                             srcPos = static_cast<double>(srcLen - 1) - srcPos;
                         const int s0 = static_cast<int>(std::floor(srcPos));
@@ -3644,6 +3654,12 @@ bool StudioEngine::saveProject(const juce::File& file)
                 c->setAttribute("reverse", clip.reverse);
                 c->setAttribute("stretch", clip.stretchRatio);
                 c->setAttribute("sync", clip.syncToTempo);
+                for (const auto& wm : clip.warpMarkers)
+                {
+                    auto* w = c->createNewChildElement("WARP");
+                    w->setAttribute("src", wm.srcNorm);
+                    w->setAttribute("dst", wm.dstNorm);
+                }
                 for (int it = 0; it < Clip::iterationCount; ++it)
                     c->setAttribute("iter" + juce::String(it), clip.iterations[static_cast<size_t>(it)]);
                 for (const auto& mn : clip.midiNotes)
@@ -3870,6 +3886,16 @@ bool StudioEngine::loadProject(const juce::File& file)
             clip.reverse = c->getBoolAttribute("reverse", false);
             clip.stretchRatio = juce::jlimit(0.25f, 4.0f, static_cast<float>(c->getDoubleAttribute("stretch", 1.0)));
             clip.syncToTempo = c->getBoolAttribute("sync", false);
+            clip.warpMarkers.clear();
+            for (auto* w : c->getChildWithTagNameIterator("WARP"))
+            {
+                Clip::WarpMarker wm;
+                wm.srcNorm = juce::jlimit(0.0, 1.0, w->getDoubleAttribute("src", 0.0));
+                wm.dstNorm = juce::jlimit(0.0, 1.0, w->getDoubleAttribute("dst", 0.0));
+                clip.warpMarkers.push_back(wm);
+            }
+            std::sort(clip.warpMarkers.begin(), clip.warpMarkers.end(),
+                      [](const Clip::WarpMarker& a, const Clip::WarpMarker& b) { return a.dstNorm < b.dstNorm; });
             const auto audioPath = c->getStringAttribute("audioFile");
             if (audioPath.isNotEmpty())
             {

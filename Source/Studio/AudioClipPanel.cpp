@@ -4,6 +4,82 @@
 
 namespace studio
 {
+void AudioClipPanel::PanelIconBtn::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto b = getLocalBounds().toFloat();
+    auto bg = findColour(juce::TextButton::buttonColourId);
+    if (down) bg = bg.darker(0.18f);
+    else if (highlighted) bg = bg.brighter(0.12f);
+    g.setColour(bg);
+    g.fillRoundedRectangle(b, 3.0f);
+    g.setColour(bg.brighter(0.22f));
+    g.drawRoundedRectangle(b.reduced(0.5f), 3.0f, 1.0f);
+
+    const auto fg = findColour(juce::TextButton::textColourOffId);
+    g.setColour(fg);
+    const auto c = b.getCentre();
+    const float s = juce::jmin(b.getWidth(), b.getHeight()) * 0.28f;
+
+    switch (kind)
+    {
+        case Load:
+        {
+            juce::Path folder;
+            folder.startNewSubPath(c.x - s * 1.15f, c.y - s * 0.65f);
+            folder.lineTo(c.x - s * 0.25f, c.y - s * 0.65f);
+            folder.lineTo(c.x, c.y - s * 0.30f);
+            folder.lineTo(c.x + s * 1.15f, c.y - s * 0.30f);
+            folder.lineTo(c.x + s * 1.15f, c.y + s * 0.85f);
+            folder.lineTo(c.x - s * 1.15f, c.y + s * 0.85f);
+            folder.closeSubPath();
+            g.strokePath(folder, juce::PathStrokeType(1.4f));
+            g.drawLine(c.x, c.y - s * 0.1f, c.x, c.y + s * 0.55f, 1.4f);
+            g.drawLine(c.x - s * 0.35f, c.y + s * 0.22f, c.x, c.y + s * 0.55f, 1.4f);
+            g.drawLine(c.x + s * 0.35f, c.y + s * 0.22f, c.x, c.y + s * 0.55f, 1.4f);
+            break;
+        }
+        case Split:
+        {
+            g.drawLine(c.x, c.y - s * 1.05f, c.x, c.y + s * 1.05f, 1.5f);
+            juce::Path triL, triR;
+            triL.addTriangle(c.x - s * 1.05f, c.y - s * 0.45f,
+                             c.x - s * 1.05f, c.y + s * 0.45f,
+                             c.x - s * 0.35f, c.y);
+            triR.addTriangle(c.x + s * 1.05f, c.y - s * 0.45f,
+                             c.x + s * 1.05f, c.y + s * 0.45f,
+                             c.x + s * 0.35f, c.y);
+            g.fillPath(triL);
+            g.fillPath(triR);
+            break;
+        }
+        case Copy:
+        {
+            g.drawRect(c.x - s * 0.95f, c.y - s * 0.95f, s * 1.25f, s * 1.35f, 1.3f);
+            g.setColour(bg);
+            g.fillRect(c.x - s * 0.30f, c.y - s * 0.35f, s * 1.25f, s * 1.35f);
+            g.setColour(fg);
+            g.drawRect(c.x - s * 0.30f, c.y - s * 0.35f, s * 1.25f, s * 1.35f, 1.3f);
+            break;
+        }
+        case Join:
+        {
+            g.fillRoundedRectangle(c.x - s * 1.15f, c.y - s * 0.65f, s * 0.85f, s * 1.30f, 1.2f);
+            g.fillRoundedRectangle(c.x + s * 0.30f, c.y - s * 0.65f, s * 0.85f, s * 1.30f, 1.2f);
+            g.fillRect(c.x - s * 0.35f, c.y - s * 0.18f, s * 0.70f, s * 0.36f);
+            break;
+        }
+        case Delete:
+        {
+            g.drawLine(c.x - s * 0.95f, c.y - s * 0.65f, c.x + s * 0.95f, c.y - s * 0.65f, 1.5f);
+            g.drawRect(c.x - s * 0.35f, c.y - s * 1.00f, s * 0.70f, s * 0.35f, 1.2f);
+            g.drawRect(c.x - s * 0.70f, c.y - s * 0.60f, s * 1.40f, s * 1.55f, 1.3f);
+            g.drawLine(c.x - s * 0.25f, c.y - s * 0.25f, c.x - s * 0.25f, c.y + s * 0.60f, 1.1f);
+            g.drawLine(c.x + s * 0.25f, c.y - s * 0.25f, c.x + s * 0.25f, c.y + s * 0.60f, 1.1f);
+            break;
+        }
+    }
+}
+
 AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
 {
     titleLabel.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
@@ -38,7 +114,6 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
             const int startBeat = safe->findClipCopy(clipCopy) != nullptr
                                     ? clipCopy.startBeat
                                     : static_cast<int>(safe->engine.getPositionBeats());
-            // Remove old clip if replacing, then load new one at the same beat.
             if (safe->targetClipId >= 0)
             {
                 ClipList list = *l->getClips();
@@ -85,6 +160,7 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
             right.id = lane->nextClipId++;
             right.startBeat = splitBeat;
             right.lengthBeats = rightLen;
+            right.warpMarkers.clear();
             const double secPerBeat = 60.0 / juce::jmax(1.0, engine.getTempo());
             right.audioOffsetSeconds += static_cast<double>(leftLen) * secPerBeat
                                         * static_cast<double>(juce::jmax(0.1f, right.stretchRatio));
@@ -231,6 +307,70 @@ AudioClipPanel::AudioClipPanel(StudioEngine& engineIn) : engine(engineIn)
     };
     addAndMakeVisible(syncBtn);
 
+    gridLabel.setText("GRID", juce::dontSendNotification);
+    gridLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    addAndMakeVisible(gridLabel);
+
+    gridBox.addItem("OFF",   1);
+    gridBox.addItem("1 Bar", 2);
+    gridBox.addItem("1/2",   3);
+    gridBox.addItem("1/4",   4);
+    gridBox.addItem("1/8",   5);
+    gridBox.addItem("1/16",  6);
+    gridBox.setSelectedId(4, juce::dontSendNotification);
+    gridBox.setTooltip("Grid division for waveform overlay and marker quantization");
+    gridBox.onChange = [this] { repaint(); };
+    addAndMakeVisible(gridBox);
+
+    snapBtn.setToggleState(true, juce::dontSendNotification);
+    snapBtn.setTooltip("Snap warp markers to the selected grid when adding or dragging");
+    addAndMakeVisible(snapBtn);
+
+    quantizeBtn.setTooltip("Quantize all existing warp markers to the nearest grid line");
+    quantizeBtn.onClick = [this]
+    {
+        engine.pushUndoSnapshot();
+        modifyTargetClip([this](Clip& c)
+        {
+            const int lenBeats = juce::jmax(1, c.lengthBeats);
+            for (auto& m : c.warpMarkers)
+                m.dstNorm = juce::jlimit(0.004, 0.996, snapNormToGrid(m.dstNorm, lenBeats));
+            std::sort(c.warpMarkers.begin(), c.warpMarkers.end(),
+                      [](const Clip::WarpMarker& a, const Clip::WarpMarker& b) { return a.dstNorm < b.dstNorm; });
+            for (size_t i = 1; i < c.warpMarkers.size(); ++i)
+                if (c.warpMarkers[i].dstNorm < c.warpMarkers[i - 1].dstNorm + 0.006)
+                    c.warpMarkers[i].dstNorm = juce::jmin(0.996, c.warpMarkers[i - 1].dstNorm + 0.006);
+        });
+        repaint();
+    };
+    addAndMakeVisible(quantizeBtn);
+
+    clearMkBtn.setTooltip("Remove all warp markers from this audio cell");
+    clearMkBtn.onClick = [this]
+    {
+        engine.pushUndoSnapshot();
+        modifyTargetClip([](Clip& c) { c.warpMarkers.clear(); });
+        repaint();
+    };
+    addAndMakeVisible(clearMkBtn);
+
+    editModeBtn.setClickingTogglesState(true);
+    editModeBtn.setTooltip("Direct Sample Edit mode: drag on waveform to draw samples (Shift/Right-drag to silence). Updates lane audio immediately.");
+    editModeBtn.onClick = [this]
+    {
+        editSampleMode = editModeBtn.getToggleState();
+        editModeBtn.setColour(juce::TextButton::buttonColourId, editSampleMode ? accentColour : raisedColour);
+        editModeBtn.setColour(juce::TextButton::textColourOffId, editSampleMode ? juce::Colour(0xff0d1014) : textColour);
+        setMouseCursor(editSampleMode ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    };
+    addAndMakeVisible(editModeBtn);
+
+    zoomLabel.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 10.0f, juce::Font::bold)));
+    zoomLabel.setJustificationType(juce::Justification::centredRight);
+    zoomLabel.setText("1.0x", juce::dontSendNotification);
+    addAndMakeVisible(zoomLabel);
+
     setThemeColours(bgColour, panelColour, raisedColour, accentColour, textColour, dimColour, lineColour);
 }
 
@@ -238,6 +378,12 @@ void AudioClipPanel::setTargetClip(int laneIndex, int clipId)
 {
     targetLane = laneIndex;
     targetClipId = clipId;
+    draggingMarkerIdx = -1;
+    hoverMarkerIdx = -1;
+    viewZoom = 1.0;
+    viewOffsetNorm = 0.0;
+    editableBuffer.reset();
+    zoomLabel.setText("1.0x", juce::dontSendNotification);
     refreshFromClip();
 }
 
@@ -258,13 +404,29 @@ void AudioClipPanel::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
     gainLabel.setColour(juce::Label::textColourId, dimColour);
     stretchLabel.setColour(juce::Label::textColourId, dimColour);
     offsetLabel.setColour(juce::Label::textColourId, dimColour);
+    gridLabel.setColour(juce::Label::textColourId, dimColour);
+    zoomLabel.setColour(juce::Label::textColourId, accentColour);
 
-    for (auto* b : { &loadBtn, &splitBtn, &copyBtn, &consolidateBtn, &deleteBtn, &closeBtn })
+    for (auto* b : { static_cast<juce::TextButton*>(&loadBtn),
+                     static_cast<juce::TextButton*>(&splitBtn),
+                     static_cast<juce::TextButton*>(&copyBtn),
+                     static_cast<juce::TextButton*>(&consolidateBtn),
+                     static_cast<juce::TextButton*>(&deleteBtn),
+                     &closeBtn, &quantizeBtn, &clearMkBtn })
     {
         b->setColour(juce::TextButton::buttonColourId, raisedColour);
         b->setColour(juce::TextButton::textColourOffId, textColour);
     }
     loadBtn.setColour(juce::TextButton::textColourOffId, accentColour);
+    editModeBtn.setColour(juce::TextButton::buttonColourId, editSampleMode ? accentColour : raisedColour);
+    editModeBtn.setColour(juce::TextButton::buttonOnColourId, accentColour);
+    editModeBtn.setColour(juce::TextButton::textColourOffId, editSampleMode ? juce::Colour(0xff0d1014) : textColour);
+    editModeBtn.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff0d1014));
+
+    gridBox.setColour(juce::ComboBox::backgroundColourId, raisedColour);
+    gridBox.setColour(juce::ComboBox::textColourId, textColour);
+    gridBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    gridBox.setColour(juce::ComboBox::arrowColourId, accentColour);
 
     for (auto* sl : { &gainSlider, &stretchSlider, &offsetSlider })
     {
@@ -275,7 +437,7 @@ void AudioClipPanel::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
         sl->setColour(juce::Slider::textBoxOutlineColourId, lineColour);
     }
 
-    for (auto* tb : { &reverseBtn, &syncBtn })
+    for (auto* tb : { &reverseBtn, &syncBtn, &snapBtn })
     {
         tb->setColour(juce::ToggleButton::textColourId, textColour);
         tb->setColour(juce::ToggleButton::tickColourId, accentColour);
@@ -325,6 +487,326 @@ void AudioClipPanel::modifyTargetClip(const std::function<void(Clip&)>& fn)
     }
 }
 
+void AudioClipPanel::clampViewOffset()
+{
+    const double span = visibleSpanNorm();
+    viewOffsetNorm = juce::jlimit(0.0, juce::jmax(0.0, 1.0 - span), viewOffsetNorm);
+}
+
+double AudioClipPanel::xToNorm(float x) const
+{
+    const float w = static_cast<float>(juce::jmax(1, waveBounds.getWidth() - 4));
+    const double local = juce::jlimit(0.0, 1.0, static_cast<double>(x - (waveBounds.getX() + 2)) / static_cast<double>(w));
+    return juce::jlimit(0.0, 1.0, viewOffsetNorm + local * visibleSpanNorm());
+}
+
+float AudioClipPanel::normToX(double norm) const
+{
+    const float w = static_cast<float>(juce::jmax(1, waveBounds.getWidth() - 4));
+    const double span = visibleSpanNorm();
+    const double rel = (norm - viewOffsetNorm) / juce::jmax(1.0e-6, span);
+    return static_cast<float>(waveBounds.getX() + 2) + static_cast<float>(rel) * w;
+}
+
+double AudioClipPanel::snapNormToGrid(double norm, int lengthBeats) const
+{
+    const int gid = gridBox.getSelectedId();
+    if (gid <= 1 || lengthBeats <= 0)
+        return norm;
+    const double bpb = static_cast<double>(juce::jmax(1, engine.getBeatsPerBar()));
+    double divBeats = 1.0;
+    switch (gid)
+    {
+        case 2: divBeats = bpb; break;
+        case 3: divBeats = 2.0; break;
+        case 4: divBeats = 1.0; break;
+        case 5: divBeats = 0.5; break;
+        case 6: divBeats = 0.25; break;
+        default: return norm;
+    }
+    const double beatPos = norm * static_cast<double>(lengthBeats);
+    const double snappedBeat = std::round(beatPos / divBeats) * divBeats;
+    return juce::jlimit(0.0, 1.0, snappedBeat / static_cast<double>(lengthBeats));
+}
+
+int AudioClipPanel::findMarkerAt(juce::Point<float> p, const Clip& clip) const
+{
+    if (!waveBounds.toFloat().expanded(4.0f, 4.0f).contains(p))
+        return -1;
+    int best = -1;
+    float bestDist = 8.0f;
+    for (int i = 0; i < static_cast<int>(clip.warpMarkers.size()); ++i)
+    {
+        const float mx = normToX(clip.warpMarkers[static_cast<size_t>(i)].dstNorm);
+        const float dist = std::abs(p.x - mx);
+        if (dist < bestDist)
+        {
+            bestDist = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void AudioClipPanel::applySamplePencil(juce::Point<float> prevPt, juce::Point<float> curPt, bool eraseToZero)
+{
+    if (editableBuffer == nullptr || editableBuffer->getNumSamples() <= 0 || waveBounds.isEmpty())
+        return;
+
+    Clip clip;
+    if (findClipCopy(clip) == nullptr)
+        return;
+
+    const int total = editableBuffer->getNumSamples();
+    const int numCh = editableBuffer->getNumChannels();
+    const float midY = waveBounds.toFloat().getCentreY();
+    const float halfH = juce::jmax(1.0f, waveBounds.toFloat().getHeight() * 0.44f);
+    const float invGain = 1.0f / juce::jmax(0.05f, clip.gain);
+
+    auto yToAmp = [&](float y) -> float
+    {
+        if (eraseToZero)
+            return 0.0f;
+        return juce::jlimit(-1.0f, 1.0f, ((midY - y) / halfH) * invGain);
+    };
+
+    const double d0 = xToNorm(prevPt.x);
+    const double d1 = xToNorm(curPt.x);
+    double sNorm0 = clip.mapDstToSrc(d0);
+    double sNorm1 = clip.mapDstToSrc(d1);
+    if (clip.reverse)
+    {
+        sNorm0 = 1.0 - sNorm0;
+        sNorm1 = 1.0 - sNorm1;
+    }
+
+    int s0 = juce::jlimit(0, total - 1, static_cast<int>(std::round(sNorm0 * (total - 1))));
+    int s1 = juce::jlimit(0, total - 1, static_cast<int>(std::round(sNorm1 * (total - 1))));
+    float a0 = yToAmp(prevPt.y);
+    float a1 = yToAmp(curPt.y);
+    if (s0 > s1)
+    {
+        std::swap(s0, s1);
+        std::swap(a0, a1);
+    }
+
+    const int span = s1 - s0;
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        float* ptr = editableBuffer->getWritePointer(ch);
+        if (span == 0)
+        {
+            ptr[s0] = a1;
+        }
+        else
+        {
+            for (int s = s0; s <= s1; ++s)
+            {
+                const float t = static_cast<float>(s - s0) / static_cast<float>(span);
+                ptr[s] = a0 + (a1 - a0) * t;
+            }
+        }
+    }
+
+    // Push updated shared buffer to clip so playback & Arranger lane update immediately
+    auto sharedUpdated = std::shared_ptr<const juce::AudioBuffer<float>>(editableBuffer);
+    modifyTargetClip([sharedUpdated](Clip& c) { c.audioData = sharedUpdated; });
+    repaint();
+}
+
+void AudioClipPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (!waveBounds.contains(e.getPosition()))
+    {
+        Component::mouseWheelMove(e, wheel);
+        return;
+    }
+
+    if (e.mods.isCtrlDown() || e.mods.isCommandDown())
+    {
+        const double anchorNorm = xToNorm(e.position.x);
+        const double factor = (wheel.deltaY > 0.0f) ? 1.25 : (1.0 / 1.25);
+        viewZoom = juce::jlimit(1.0, 64.0, viewZoom * factor);
+        const float w = static_cast<float>(juce::jmax(1, waveBounds.getWidth() - 4));
+        const double cursorLocal = juce::jlimit(0.0, 1.0, static_cast<double>(e.position.x - (waveBounds.getX() + 2)) / static_cast<double>(w));
+        viewOffsetNorm = anchorNorm - cursorLocal * visibleSpanNorm();
+        clampViewOffset();
+        zoomLabel.setText(juce::String(viewZoom, 1) + "x", juce::dontSendNotification);
+        repaint();
+    }
+    else
+    {
+        // Plain wheel pans horizontally when zoomed in
+        const double panDelta = (static_cast<double>(-wheel.deltaY) + static_cast<double>(-wheel.deltaX)) * visibleSpanNorm() * 0.18;
+        viewOffsetNorm += panDelta;
+        clampViewOffset();
+        repaint();
+    }
+}
+
+void AudioClipPanel::mouseMove(const juce::MouseEvent& e)
+{
+    if (editSampleMode)
+    {
+        setMouseCursor(waveBounds.contains(e.getPosition()) ? juce::MouseCursor::CrosshairCursor
+                                                            : juce::MouseCursor::NormalCursor);
+        return;
+    }
+    Clip clip;
+    if (findClipCopy(clip) != nullptr)
+    {
+        const int hit = findMarkerAt(e.position, clip);
+        if (hit != hoverMarkerIdx)
+        {
+            hoverMarkerIdx = hit;
+            setMouseCursor(hit >= 0 ? juce::MouseCursor::LeftRightResizeCursor
+                                    : juce::MouseCursor::NormalCursor);
+            repaint();
+        }
+    }
+}
+
+void AudioClipPanel::mouseDown(const juce::MouseEvent& e)
+{
+    if (!waveBounds.contains(e.getPosition()))
+        return;
+
+    // Middle mouse button (wheel click) grabs and pans the grid view
+    if (e.mods.isMiddleButtonDown())
+    {
+        panningView = true;
+        panStartX = e.position.x;
+        panStartOffset = viewOffsetNorm;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
+
+    Clip clip;
+    if (findClipCopy(clip) == nullptr)
+        return;
+
+    if (editSampleMode)
+    {
+        if (clip.audioData != nullptr && clip.audioData->getNumSamples() > 0)
+        {
+            engine.pushUndoSnapshot();
+            editableBuffer = std::make_shared<juce::AudioBuffer<float>>(*clip.audioData);
+            editingSamples = true;
+            lastEditPt = e.position;
+            const bool erase = e.mods.isRightButtonDown() || e.mods.isShiftDown();
+            applySamplePencil(e.position, e.position, erase);
+        }
+        return;
+    }
+
+    const int hit = findMarkerAt(e.position, clip);
+    if (hit < 0)
+        return;
+
+    if (e.mods.isRightButtonDown())
+    {
+        engine.pushUndoSnapshot();
+        modifyTargetClip([hit](Clip& c)
+        {
+            if (hit >= 0 && hit < static_cast<int>(c.warpMarkers.size()))
+                c.warpMarkers.erase(c.warpMarkers.begin() + hit);
+        });
+        draggingMarkerIdx = -1;
+        hoverMarkerIdx = -1;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        repaint();
+        return;
+    }
+
+    engine.pushUndoSnapshot();
+    draggingMarkerIdx = hit;
+}
+
+void AudioClipPanel::mouseDrag(const juce::MouseEvent& e)
+{
+    if (panningView)
+    {
+        const float w = static_cast<float>(juce::jmax(1, waveBounds.getWidth() - 4));
+        const double dxNorm = (static_cast<double>(e.position.x - panStartX) / static_cast<double>(w)) * visibleSpanNorm();
+        viewOffsetNorm = panStartOffset - dxNorm;
+        clampViewOffset();
+        repaint();
+        return;
+    }
+
+    if (editingSamples)
+    {
+        const bool erase = e.mods.isRightButtonDown() || e.mods.isShiftDown();
+        applySamplePencil(lastEditPt, e.position, erase);
+        lastEditPt = e.position;
+        return;
+    }
+
+    if (draggingMarkerIdx < 0)
+        return;
+    double dst = xToNorm(e.position.x);
+    modifyTargetClip([this, dst](Clip& c)
+    {
+        const int idx = draggingMarkerIdx;
+        if (idx < 0 || idx >= static_cast<int>(c.warpMarkers.size()))
+            return;
+        double target = snapBtn.getToggleState() ? snapNormToGrid(dst, juce::jmax(1, c.lengthBeats)) : dst;
+        const double minD = (idx > 0) ? (c.warpMarkers[static_cast<size_t>(idx - 1)].dstNorm + 0.008) : 0.004;
+        const double maxD = (idx + 1 < static_cast<int>(c.warpMarkers.size()))
+                                ? (c.warpMarkers[static_cast<size_t>(idx + 1)].dstNorm - 0.008)
+                                : 0.996;
+        c.warpMarkers[static_cast<size_t>(idx)].dstNorm = juce::jlimit(minD, maxD, target);
+    });
+    repaint();
+}
+
+void AudioClipPanel::mouseUp(const juce::MouseEvent&)
+{
+    if (panningView)
+    {
+        panningView = false;
+        setMouseCursor(editSampleMode ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    }
+    if (editingSamples)
+    {
+        editingSamples = false;
+        editableBuffer.reset();
+    }
+    draggingMarkerIdx = -1;
+}
+
+void AudioClipPanel::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (editSampleMode)
+        return;
+    if (!waveBounds.contains(e.getPosition()))
+        return;
+    if (!e.mods.isLeftButtonDown())
+        return;
+
+    Clip clip;
+    if (findClipCopy(clip) == nullptr || clip.audioData == nullptr || clip.audioData->getNumSamples() <= 0)
+        return;
+
+    const double clickNorm = juce::jlimit(0.004, 0.996, xToNorm(e.position.x));
+    const double srcNorm = clip.mapDstToSrc(clickNorm);
+    const double dstNorm = snapBtn.getToggleState()
+                               ? juce::jlimit(0.004, 0.996, snapNormToGrid(clickNorm, juce::jmax(1, clip.lengthBeats)))
+                               : clickNorm;
+
+    engine.pushUndoSnapshot();
+    modifyTargetClip([srcNorm, dstNorm](Clip& c)
+    {
+        for (const auto& m : c.warpMarkers)
+            if (std::abs(m.dstNorm - dstNorm) < 0.008)
+                return;
+        c.warpMarkers.push_back({ srcNorm, dstNorm });
+        std::sort(c.warpMarkers.begin(), c.warpMarkers.end(),
+                  [](const Clip::WarpMarker& a, const Clip::WarpMarker& b) { return a.dstNorm < b.dstNorm; });
+    });
+    repaint();
+}
+
 void AudioClipPanel::refreshFromClip()
 {
     updating = true;
@@ -350,10 +832,14 @@ void AudioClipPanel::refreshFromClip()
     if (clip.audioData != nullptr && clip.audioSampleRate > 0.0)
         durSec = static_cast<double>(clip.audioData->getNumSamples()) / clip.audioSampleRate;
 
+    const juce::String mkInfo = clip.warpMarkers.empty()
+                                    ? ""
+                                    : (" | " + juce::String(static_cast<int>(clip.warpMarkers.size())) + " mk");
     infoLabel.setText("Bar " + juce::String(bar)
-                      + "  (" + juce::String(clip.lengthBeats) + " beats)   |   "
-                      + juce::String(durSec, 2) + " s   |   "
-                      + juce::String(static_cast<int>(std::round(clip.audioSampleRate))) + " Hz",
+                      + " (" + juce::String(clip.lengthBeats) + "b) | "
+                      + juce::String(durSec, 2) + "s | "
+                      + juce::String(static_cast<int>(std::round(clip.audioSampleRate))) + "Hz"
+                      + mkInfo + "   [Ctrl+Wheel: Zoom | Mid-Drag: Pan | DblClick: Marker | EDIT: Draw Sample]",
                       juce::dontSendNotification);
 
     gainSlider.setValue(clip.gain, juce::dontSendNotification);
@@ -381,8 +867,8 @@ void AudioClipPanel::paint(juce::Graphics& g)
     const auto wf = waveBounds.toFloat();
     g.setColour(bgColour);
     g.fillRoundedRectangle(wf, 4.0f);
-    g.setColour(lineColour);
-    g.drawRoundedRectangle(wf.reduced(0.5f), 4.0f, 1.0f);
+    g.setColour(editSampleMode ? accentColour : lineColour);
+    g.drawRoundedRectangle(wf.reduced(0.5f), 4.0f, editSampleMode ? 1.5f : 1.0f);
 
     const float midY = wf.getCentreY();
     g.setColour(lineColour.withAlpha(0.5f));
@@ -397,6 +883,44 @@ void AudioClipPanel::paint(juce::Graphics& g)
         return;
     }
 
+    juce::Graphics::ScopedSaveState ss(g);
+    g.reduceClipRegion(waveBounds.reduced(2, 2));
+
+    // Beat / bar grid overlay inside visible zoom window
+    const int gid = gridBox.getSelectedId();
+    const int lenBeats = juce::jmax(1, clip.lengthBeats);
+    const int bpb = juce::jmax(1, engine.getBeatsPerBar());
+    const double vStart = viewOffsetNorm;
+    const double vEnd = juce::jmin(1.0, viewOffsetNorm + visibleSpanNorm());
+    if (gid > 1)
+    {
+        double divBeats = 1.0;
+        switch (gid)
+        {
+            case 2: divBeats = static_cast<double>(bpb); break;
+            case 3: divBeats = 2.0; break;
+            case 4: divBeats = 1.0; break;
+            case 5: divBeats = 0.5; break;
+            case 6: divBeats = 0.25; break;
+            default: break;
+        }
+        const int maxLines = 512;
+        const double visibleBeats = (vEnd - vStart) * static_cast<double>(lenBeats);
+        const double step = juce::jmax(divBeats, visibleBeats / static_cast<double>(maxLines));
+        const double firstBeat = std::floor((vStart * lenBeats) / step) * step;
+        for (double b = firstBeat; b <= vEnd * lenBeats + step; b += step)
+        {
+            if (b < 0.0 || b > lenBeats)
+                continue;
+            const float gx = normToX(b / static_cast<double>(lenBeats));
+            const bool isBar = (std::abs(std::fmod(b, static_cast<double>(bpb))) < 1.0e-3);
+            g.setColour(isBar ? lineColour.brighter(0.55f).withAlpha(0.75f)
+                              : lineColour.withAlpha(0.35f));
+            g.drawVerticalLine(static_cast<int>(gx), wf.getY() + 2.0f, wf.getBottom() - 2.0f);
+        }
+    }
+
+    // Warped waveform rendering across visible zoomed window
     const int total = clip.audioData->getNumSamples();
     const int numCh = clip.audioData->getNumChannels();
     const float* dL = clip.audioData->getReadPointer(0);
@@ -404,32 +928,77 @@ void AudioClipPanel::paint(juce::Graphics& g)
     const int widthPx = juce::jmax(1, waveBounds.getWidth() - 4);
     const float halfH = wf.getHeight() * 0.44f;
 
-    const int span = juce::jmax(1, total / widthPx);
-    const int stride = juce::jmax(1, span / 8);
-    g.setColour(accentColour.withAlpha(0.75f));
-    for (int px = 0; px < widthPx; ++px)
+    const double visibleSamples = static_cast<double>(total) * (vEnd - vStart);
+    if (visibleSamples <= static_cast<double>(widthPx) * 2.0)
     {
-        const double norm = static_cast<double>(px) / static_cast<double>(widthPx);
-        const double mapped = clip.reverse ? (1.0 - norm) : norm;
-        const int sIdx = juce::jlimit(0, total - 1, static_cast<int>(mapped * (total - 1)));
-        const int endIdx = juce::jmin(total, sIdx + span);
-        float peak = 0.0f;
-        for (int i = sIdx; i < endIdx; i += stride)
-            peak = juce::jmax(peak, 0.5f * (std::abs(dL[i]) + std::abs(dR[i])));
-        peak = juce::jmin(1.0f, peak * clip.gain);
-
-        const float x = wf.getX() + 2.0f + static_cast<float>(px);
-        g.drawVerticalLine(static_cast<int>(x), midY - peak * halfH, midY + peak * halfH);
+        // High-zoom sample polyline mode (ideal for direct pencil sample editing)
+        juce::Path wavePath;
+        bool started = false;
+        for (int px = 0; px < widthPx; ++px)
+        {
+            const double dstNorm = vStart + (static_cast<double>(px) / static_cast<double>(widthPx)) * (vEnd - vStart);
+            const double srcNorm = clip.mapDstToSrc(dstNorm);
+            const double mapped = clip.reverse ? (1.0 - srcNorm) : srcNorm;
+            const int sIdx = juce::jlimit(0, total - 1, static_cast<int>(mapped * (total - 1)));
+            const float sample = juce::jlimit(-1.0f, 1.0f, 0.5f * (dL[sIdx] + dR[sIdx]) * clip.gain);
+            const float x = wf.getX() + 2.0f + static_cast<float>(px);
+            const float y = midY - sample * halfH;
+            if (!started) { wavePath.startNewSubPath(x, y); started = true; }
+            else wavePath.lineTo(x, y);
+        }
+        g.setColour(accentColour);
+        g.strokePath(wavePath, juce::PathStrokeType(1.6f));
+    }
+    else
+    {
+        const int baseSpan = juce::jmax(1, static_cast<int>(visibleSamples / static_cast<double>(widthPx)));
+        const int stride = juce::jmax(1, baseSpan / 8);
+        g.setColour(accentColour.withAlpha(0.78f));
+        for (int px = 0; px < widthPx; ++px)
+        {
+            const double dstNorm = vStart + (static_cast<double>(px) / static_cast<double>(widthPx)) * (vEnd - vStart);
+            const double srcNorm = clip.mapDstToSrc(dstNorm);
+            const double mapped = clip.reverse ? (1.0 - srcNorm) : srcNorm;
+            const int sIdx = juce::jlimit(0, total - 1, static_cast<int>(mapped * (total - 1)));
+            const int endIdx = juce::jmin(total, sIdx + baseSpan);
+            float peak = 0.0f;
+            for (int i = sIdx; i < endIdx; i += stride)
+                peak = juce::jmax(peak, 0.5f * (std::abs(dL[i]) + std::abs(dR[i])));
+            peak = juce::jmin(1.0f, peak * clip.gain);
+            const float x = wf.getX() + 2.0f + static_cast<float>(px);
+            g.drawVerticalLine(static_cast<int>(x), midY - peak * halfH, midY + peak * halfH);
+        }
     }
 
-    // Offset marker line.
-    if (clip.audioSampleRate > 0.0 && total > 0)
+    // Offset marker line (when no warp markers override source mapping)
+    if (clip.warpMarkers.empty() && clip.audioSampleRate > 0.0 && total > 0)
     {
         const double dur = static_cast<double>(total) / clip.audioSampleRate;
         const double frac = juce::jlimit(0.0, 1.0, clip.audioOffsetSeconds / juce::jmax(0.001, dur));
-        const float ox = wf.getX() + 2.0f + static_cast<float>(frac) * static_cast<float>(widthPx);
-        g.setColour(textColour.withAlpha(0.85f));
-        g.drawVerticalLine(static_cast<int>(ox), wf.getY() + 2.0f, wf.getBottom() - 2.0f);
+        if (frac >= vStart && frac <= vEnd)
+        {
+            const float ox = normToX(frac);
+            g.setColour(textColour.withAlpha(0.75f));
+            g.drawVerticalLine(static_cast<int>(ox), wf.getY() + 2.0f, wf.getBottom() - 2.0f);
+        }
+    }
+
+    // Warp markers (red dashed vertical lines + top handle dots)
+    const float dashes[2] = { 5.0f, 4.0f };
+    for (int i = 0; i < static_cast<int>(clip.warpMarkers.size()); ++i)
+    {
+        const double dm = clip.warpMarkers[static_cast<size_t>(i)].dstNorm;
+        if (dm < vStart - 0.01 || dm > vEnd + 0.01)
+            continue;
+        const float mx = normToX(dm);
+        const bool active = (i == draggingMarkerIdx || i == hoverMarkerIdx);
+        const auto mCol = active ? juce::Colour(0xffff758f) : juce::Colour(0xffe63946);
+        g.setColour(mCol.withAlpha(active ? 1.0f : 0.90f));
+        g.drawDashedLine(juce::Line<float>(mx, wf.getY() + 9.0f, mx, wf.getBottom() - 2.0f),
+                         dashes, 2, active ? 2.2f : 1.6f);
+        g.fillEllipse(mx - 4.5f, wf.getY() + 2.0f, 9.0f, 9.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.85f));
+        g.drawEllipse(mx - 4.5f, wf.getY() + 2.0f, 9.0f, 9.0f, 1.0f);
     }
 }
 
@@ -439,15 +1008,15 @@ void AudioClipPanel::resized()
     auto bar = area.removeFromTop(30).reduced(8, 4);
     closeBtn.setBounds(bar.removeFromRight(26));
     bar.removeFromRight(6);
-    deleteBtn.setBounds(bar.removeFromRight(42));
+    deleteBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    consolidateBtn.setBounds(bar.removeFromRight(48));
+    consolidateBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    copyBtn.setBounds(bar.removeFromRight(48));
+    copyBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    splitBtn.setBounds(bar.removeFromRight(48));
+    splitBtn.setBounds(bar.removeFromRight(30));
     bar.removeFromRight(4);
-    loadBtn.setBounds(bar.removeFromRight(52));
+    loadBtn.setBounds(bar.removeFromRight(32));
     bar.removeFromRight(10);
     titleLabel.setBounds(bar);
 
@@ -472,9 +1041,21 @@ void AudioClipPanel::resized()
 
     controls.removeFromTop(6);
     auto row2 = controls.removeFromTop(24);
-    reverseBtn.setBounds(row2.removeFromLeft(105));
+    reverseBtn.setBounds(row2.removeFromLeft(90));
+    row2.removeFromLeft(6);
+    syncBtn.setBounds(row2.removeFromLeft(126));
     row2.removeFromLeft(12);
-    syncBtn.setBounds(row2.removeFromLeft(140));
+    gridLabel.setBounds(row2.removeFromLeft(34));
+    gridBox.setBounds(row2.removeFromLeft(74));
+    row2.removeFromLeft(6);
+    snapBtn.setBounds(row2.removeFromLeft(60));
+    row2.removeFromLeft(6);
+    quantizeBtn.setBounds(row2.removeFromLeft(78));
+    row2.removeFromLeft(6);
+    clearMkBtn.setBounds(row2.removeFromLeft(60));
+    row2.removeFromLeft(6);
+    editModeBtn.setBounds(row2.removeFromLeft(56));
+    zoomLabel.setBounds(row2.removeFromRight(52));
 
     body.removeFromBottom(8);
     waveBounds = body;
