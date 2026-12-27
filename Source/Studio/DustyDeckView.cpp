@@ -744,13 +744,12 @@ public:
 
     void resized() override
     {
-        auto inner = getLocalBounds().reduced(1, 1);
-        inner.removeFromBottom(12); // reserve space for horizontal L/R HP meter bar
-        auto botRow = inner.removeFromBottom(11);
-        splitBtn.setBounds(botRow.removeFromRight(26).reduced(1, 0));
-        lbl.setBounds(botRow);
-        const int sz = juce::jmin(inner.getWidth(), inner.getHeight() + 2);
-        knob.setBounds(inner.withSizeKeepingCentre(sz, sz));
+        auto inner = getLocalBounds().reduced(2, 2);
+        inner.removeFromBottom(11); // reserve space for horizontal L/R HP meter bar
+        lbl.setBounds(inner.removeFromBottom(10));
+        splitBtn.setBounds(getWidth() - 28, 2, 25, 13);
+        const int sz = juce::jmin(inner.getWidth() - 18, inner.getHeight() + 2);
+        knob.setBounds(inner.withSizeKeepingCentre(juce::jmax(18, sz), juce::jmax(18, sz)));
     }
 
 private:
@@ -1405,7 +1404,7 @@ struct DustyDeckView::DeckCard : public juce::Component
     juce::TextButton loopOutBtn  { "OUT" };
     juce::TextButton loopToggle  { "LOOP" };
     std::array<juce::TextButton, 5> autoLoopBtns;
-    const double autoLoopVals[5] = { 0.5, 1.0, 2.0, 4.0, 8.0 };
+    const double autoLoopVals[5] = { 2.0, 4.0, 8.0, 16.0, 32.0 };
 
     struct MiniIconBtn final : public juce::TextButton
     {
@@ -1912,7 +1911,7 @@ struct DustyDeckView::DeckCard : public juce::Component
         addAndMakeVisible(loopOutBtn);
         addAndMakeVisible(loopToggle);
 
-        const char* loopLabels[5] = { "1/2", "1", "2", "4", "8" };
+        const char* loopLabels[5] = { "2", "4", "8", "16", "32" };
         for (size_t i = 0; i < 5; ++i)
         {
             auto& b = autoLoopBtns[i];
@@ -2129,7 +2128,35 @@ struct DustyDeckView::MixerStrip : public juce::Component
     juce::Label title;
     juce::Label fltLbl { {}, "FLT" }, gainLbl { {}, "GAIN" }, hiLbl { {}, "HI" }, midLbl { {}, "MID" }, loLbl { {}, "LOW" };
     juce::Slider fltSlider, gainSlider, hiSlider, midSlider, loSlider;
-    juce::TextButton hpBtn { "HP" };
+    struct HpIconBtn final : public juce::TextButton
+    {
+        explicit HpIconBtn(const juce::String& name) : juce::TextButton(name) {}
+        void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            const bool on = getToggleState();
+            auto bg = on ? findColour(juce::TextButton::buttonOnColourId)
+                         : findColour(juce::TextButton::buttonColourId);
+            if (down) bg = bg.darker(0.18f);
+            else if (highlighted) bg = bg.brighter(0.12f);
+            g.setColour(bg);
+            g.fillRoundedRectangle(b, 3.0f);
+            g.setColour(on ? bg.brighter(0.28f) : juce::Colour(0xff384152));
+            g.drawRoundedRectangle(b.reduced(0.5f), 3.0f, 1.0f);
+
+            const auto fg = on ? findColour(juce::TextButton::textColourOnId)
+                               : findColour(juce::TextButton::textColourOffId);
+            g.setColour(fg);
+            const auto c = b.getCentre();
+            const float r = juce::jmin(b.getWidth(), b.getHeight()) * 0.30f;
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y + 1.0f, r, r, 0.0f, -1.57f, 1.57f, true);
+            g.strokePath(arc, juce::PathStrokeType(1.6f));
+            g.fillRoundedRectangle(c.x - r - 1.5f, c.y + 0.2f, 3.0f, r * 0.95f, 1.0f);
+            g.fillRoundedRectangle(c.x + r - 1.5f, c.y + 0.2f, 3.0f, r * 0.95f, 1.0f);
+        }
+    };
+    HpIconBtn hpBtn { "HP" };
     juce::TextButton xfBtn { "T" };
     juce::TextButton muteBtn { "M" };
     juce::Slider fader;

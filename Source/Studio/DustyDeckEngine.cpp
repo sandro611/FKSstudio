@@ -315,13 +315,63 @@ std::vector<float> buildKickOnsetEnvelope(const juce::AudioBuffer<float>& buf, d
     const auto& srcEnv = useKick ? kickEnv : drumEnv;
 
     // Positive first-difference onset strength (sharpens kick attack, ignores sustain)
+    // Subtract slow local floor so sustained synth pads don't create false peaks
     std::vector<float> onset(static_cast<size_t>(envLen), 0.0f);
+    double sumOn = 0.0;
     for (int e = 1; e < envLen; ++e)
     {
         const float diff = srcEnv[static_cast<size_t>(e)] - srcEnv[static_cast<size_t>(e - 1)];
-        onset[static_cast<size_t>(e)] = (diff > 0.0f) ? diff : 0.0f;
+        const float v = (diff > 0.0f) ? diff : 0.0f;
+        onset[static_cast<size_t>(e)] = v;
+        sumOn += static_cast<double>(v);
+    }
+    const float floorVal = static_cast<float>((sumOn / static_cast<double>(juce::jmax(1, envLen))) * 0.35);
+    for (int e = 1; e < envLen; ++e)
+    {
+        const float v = onset[static_cast<size_t>(e)] - floorVal;
+        onset[static_cast<size_t>(e)] = (v > 0.0f) ? v : 0.0f;
     }
     return onset;
+}
+
+static int pickBestKickWindowStart(const juce::AudioBuffer<float>& buf, double sr, int winLen)
+{
+    const int n = buf.getNumSamples();
+    if (n <= winLen + static_cast<int>(sr * 10.0))
+        return 0;
+    // Sample 3 candidate windows (15%, 35%, 55%) and pick the one with strongest low-end RMS
+    // so quiet intros or ambient breakdowns never hijack BPM or beat-grid detection.
+    const int ch = buf.getNumChannels();
+    const float* lPtr = buf.getReadPointer(0);
+    const float* rPtr = (ch > 1) ? buf.getReadPointer(1) : lPtr;
+    const float aLp = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979323846 * 150.0 / juce::jmax(8000.0, sr)));
+    const int cands[3] = {
+        juce::jlimit(0, n - winLen, static_cast<int>(n * 0.15)),
+        juce::jlimit(0, n - winLen, static_cast<int>(n * 0.35)),
+        juce::jlimit(0, n - winLen, static_cast<int>(n * 0.55)),
+    };
+    int bestStart = cands[0];
+    double bestE = -1.0;
+    for (int c = 0; c < 3; ++c)
+    {
+        const int s0 = cands[c];
+        const int step = juce::jmax(1, winLen / 20000);
+        double sumSq = 0.0;
+        float lp = 0.0f;
+        const float aEff = static_cast<float>(1.0 - std::pow(1.0 - aLp, step));
+        for (int s = s0; s < s0 + winLen; s += step)
+        {
+            const float x = 0.5f * (lPtr[s] + rPtr[s]);
+            lp += aEff * (x - lp);
+            sumSq += static_cast<double>(lp * lp);
+        }
+        if (sumSq > bestE)
+        {
+            bestE = sumSq;
+            bestStart = s0;
+        }
+    }
+    return bestStart;
 }
 } // namespace
 
@@ -331,28 +381,37 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     if (n < static_cast<int>(sr * 2.0) || sr < 8000.0)
         return 120.0;
 
-    // Analyze up to 90 seconds from the active body of the track via StemSeparatorDSP kick isolation
+    // Pick the highest-energy kick window (up to 90 s) via StemSeparatorDSP kick isolation
     const int maxLen = juce::jmin(n, static_cast<int>(sr * 90.0));
-    const int start = (n > maxLen + static_cast<int>(sr * 15.0)) ? static_cast<int>(sr * 15.0) : 0;
+    const int start = pickBestKickWindowStart(buf, sr, maxLen);
     double envRate = 200.0;
     const auto onset = buildKickOnsetEnvelope(buf, sr, start, maxLen, envRate);
     const int envLen = static_cast<int>(onset.size());
     if (envLen < 400)
         return 120.0;
 
+    // Mean-center onset envelope to remove DC positive autocorrelation bias toward short lags
+    double meanOn = 0.0;
+    for (int i = 0; i < envLen; ++i)
+        meanOn += static_cast<double>(onset[static_cast<size_t>(i)]);
+    meanOn /= static_cast<double>(envLen);
+    std::vector<double> zm(static_cast<size_t>(envLen), 0.0);
+    for (int i = 0; i < envLen; ++i)
+        zm[static_cast<size_t>(i)] = static_cast<double>(onset[static_cast<size_t>(i)]) - meanOn;
+
     const int minLag = juce::jmax(2, static_cast<int>(envRate * 60.0 / 180.0));
     const int maxLag = juce::jmin(envLen / 4, static_cast<int>(envRate * 60.0 / 70.0));
     if (maxLag <= minLag)
         return 120.0;
 
-    // Kick-period autocorrelation reinforced with 2x/3x/4x bar-multiple energy
+    // Zero-mean kick autocorrelation reinforced with 2x/3x/4x bar-multiple energy
     std::vector<double> rawCorr(static_cast<size_t>(maxLag + 1), 0.0);
     for (int lag = minLag; lag <= maxLag; ++lag)
     {
         double corr = 0.0;
         const int limit = envLen - lag;
         for (int i = 0; i < limit; ++i)
-            corr += static_cast<double>(onset[static_cast<size_t>(i)]) * onset[static_cast<size_t>(i + lag)];
+            corr += zm[static_cast<size_t>(i)] * zm[static_cast<size_t>(i + lag)];
         rawCorr[static_cast<size_t>(lag)] = corr / static_cast<double>(juce::jmax(1, limit));
     }
 
@@ -362,11 +421,16 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     for (int lag = minLag; lag <= maxLag; ++lag)
     {
         double comb = rawCorr[static_cast<size_t>(lag)];
-        if (lag * 2 <= maxLag) comb += 0.45 * rawCorr[static_cast<size_t>(lag * 2)];
-        if (lag * 4 <= maxLag) comb += 0.25 * rawCorr[static_cast<size_t>(lag * 4)];
+        if (lag * 2 <= maxLag) comb += 0.48 * rawCorr[static_cast<size_t>(lag * 2)];
+        if (lag * 3 <= maxLag) comb += 0.14 * rawCorr[static_cast<size_t>(lag * 3)];
+        if (lag * 4 <= maxLag) comb += 0.28 * rawCorr[static_cast<size_t>(lag * 4)];
+        if (comb <= 0.0)
+            continue;
+        // Smooth log-Gaussian DJ tempo prior centered at 124 BPM (eliminates octave step jumps)
         const double candBpm = 60.0 * envRate / static_cast<double>(lag);
-        const double weight = (candBpm >= 95.0 && candBpm <= 155.0) ? 1.12 : 1.0;
-        const double sc = comb * weight;
+        const double logDist = std::log2(candBpm / 124.0) / 0.48;
+        const double prior = 0.65 + 0.35 * std::exp(-0.5 * logDist * logDist);
+        const double sc = comb * prior;
         scores[static_cast<size_t>(lag)] = sc;
         if (sc > bestScore)
         {
@@ -391,8 +455,8 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     }
 
     double bpm = 60.0 * envRate / juce::jmax(1.0, exactLag);
-    while (bpm < 78.0) bpm *= 2.0;
-    while (bpm > 175.0) bpm *= 0.5;
+    while (bpm < 76.0) bpm *= 2.0;
+    while (bpm > 168.0) bpm *= 0.5;
     return std::round(bpm * 100.0) / 100.0;
 }
 
@@ -402,9 +466,9 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
     if (bpm < 40.0 || sr < 8000.0 || n < static_cast<int>(sr * 2.0))
         return 0.0;
 
-    // Skip quiet ambient intros so beat grid locks onto the actual drop/kick section
-    const int maxLen = juce::jmin(n, static_cast<int>(sr * 90.0));
-    const int startSample = (n > static_cast<int>(sr * 45.0)) ? (n / 4) : 0;
+    // Lock beat grid onto the highest kick-energy section instead of a fixed 25% offset
+    const int maxLen = juce::jmin(n, static_cast<int>(sr * 60.0));
+    const int startSample = pickBestKickWindowStart(buf, sr, maxLen);
     const int safeLen = juce::jmin(maxLen, n - startSample);
     double envRate = 200.0;
     const auto onset = buildKickOnsetEnvelope(buf, sr, startSample, safeLen, envRate);
@@ -664,6 +728,18 @@ bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& 
     d.beatOffsetSample.store(data->beatOffsetSample, std::memory_order_relaxed);
     d.tempoRatio.store(1.0f, std::memory_order_relaxed);
     d.stretchDirty.store(true, std::memory_order_relaxed);
+    d.beatRepeatActive.store(false, std::memory_order_relaxed);
+    d.beatRepeatWasActive = false;
+    d.beatRepeatMix = 0.0f;
+    d.beatRepeatWrite = 0;
+    std::fill(d.delayL.begin(), d.delayL.end(), 0.0f);
+    std::fill(d.delayR.begin(), d.delayR.end(), 0.0f);
+    std::fill(d.combL1.begin(), d.combL1.end(), 0.0f);
+    std::fill(d.combR1.begin(), d.combR1.end(), 0.0f);
+    std::fill(d.combL2.begin(), d.combL2.end(), 0.0f);
+    std::fill(d.combR2.begin(), d.combR2.end(), 0.0f);
+    std::fill(d.beatRepeatL.begin(), d.beatRepeatL.end(), 0.0f);
+    std::fill(d.beatRepeatR.begin(), d.beatRepeatR.end(), 0.0f);
     for (auto& c : d.cueSamples)
         c.store(-1.0, std::memory_order_relaxed);
 
@@ -868,8 +944,8 @@ static float matchTempoRatio(double targetBpm, double detBpm) noexcept
     if (targetBpm <= 20.0 || detBpm <= 20.0)
         return 1.0f;
     double ratio = targetBpm / detBpm;
-    if (ratio < 0.65) ratio *= 2.0;
-    else if (ratio > 1.45) ratio *= 0.5;
+    while (ratio < 0.65) ratio *= 2.0;
+    while (ratio > 1.45) ratio *= 0.5;
     return juce::jlimit(0.4f, 2.0f, static_cast<float>(ratio));
 }
 
@@ -926,6 +1002,23 @@ void DustyDeckEngine::scaleBpm(int deck, double factor)
         double off = std::fmod(d.beatOffsetSample.load(std::memory_order_relaxed), beatLen);
         if (off < 0.0) off += beatLen;
         d.beatOffsetSample.store(off, std::memory_order_relaxed);
+    }
+    if (masterDeck.load(std::memory_order_relaxed) == deck)
+    {
+        const double masterEffBpm = next * static_cast<double>(d.tempoRatio.load(std::memory_order_relaxed));
+        if (masterEffBpm > 20.0)
+        {
+            for (int i = 0; i < kNumDecks; ++i)
+            {
+                if (i == deck) continue;
+                auto& sd = decks[static_cast<size_t>(i)];
+                if (!sd.syncLocked.load(std::memory_order_relaxed))
+                    continue;
+                const double det = sd.detectedBpm.load(std::memory_order_relaxed);
+                if (det > 20.0)
+                    sd.tempoRatio.store(matchTempoRatio(masterEffBpm, det), std::memory_order_relaxed);
+            }
+        }
     }
 }
 
