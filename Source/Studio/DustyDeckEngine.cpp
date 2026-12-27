@@ -1418,8 +1418,8 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
         const int assign = d.xfaderAssign.load(std::memory_order_relaxed);
         const float xfG = (assign == 0) ? xfGainA : ((assign == 2) ? xfGainB : 1.0f);
         const float trimG = d.gain.load(std::memory_order_relaxed);
-        // When headphone-only send (PFL) is active, route exclusively to headphones and NOT to master.
-        const float targetGain = (muted || hpOnly) ? 0.0f : (trimG * d.fader.load(std::memory_order_relaxed) * xfG * mGain);
+        // Pre-Fader Listen (PFL): headphone cue monitors pre-fader, while moving the fader up brings the channel into Master.
+        const float targetGain = muted ? 0.0f : (trimG * d.fader.load(std::memory_order_relaxed) * xfG * mGain);
         const float hpMasterG = headphoneGain.load(std::memory_order_relaxed);
         const float targetHpGain = (hpOnly && hasHpOut) ? (trimG * hpMasterG) : 0.0f;
         const float eqKillL = (eqL <= 0.02f) ? 0.0f : 1.0f;
