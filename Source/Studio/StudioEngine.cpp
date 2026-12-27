@@ -197,6 +197,7 @@ struct StudioEngine::HeadphoneOutputBridge final : public juce::AudioIODeviceCal
     juce::AbstractFifo fifo { kCap };
     juce::AudioBuffer<float> ring { 2, kCap };
     std::atomic<bool> active { false };
+    std::atomic<int> outChannel { 0 };
 
     HeadphoneOutputBridge() { ring.clear(); }
     ~HeadphoneOutputBridge() override { close(); }
@@ -283,17 +284,26 @@ struct StudioEngine::HeadphoneOutputBridge final : public juce::AudioIODeviceCal
         int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
         fifo.prepareToRead(numSamples, start1, size1, start2, size2);
         const int total = size1 + size2;
+        const int ch0 = juce::jlimit(0, juce::jmax(0, numOut - 1), outChannel.load(std::memory_order_relaxed));
+        const int ch1 = (ch0 + 1 < numOut) ? (ch0 + 1) : ch0;
+        float* dL = out[ch0];
+        float* dR = (ch1 != ch0) ? out[ch1] : nullptr;
+        if (dL == nullptr)
+        {
+            fifo.finishedRead(total);
+            return;
+        }
         if (size1 > 0)
         {
-            juce::FloatVectorOperations::copy(out[0], ring.getReadPointer(0, start1), size1);
-            if (numOut > 1 && out[1] != nullptr)
-                juce::FloatVectorOperations::copy(out[1], ring.getReadPointer(1, start1), size1);
+            juce::FloatVectorOperations::copy(dL, ring.getReadPointer(0, start1), size1);
+            if (dR != nullptr)
+                juce::FloatVectorOperations::copy(dR, ring.getReadPointer(1, start1), size1);
         }
         if (size2 > 0)
         {
-            juce::FloatVectorOperations::copy(out[0] + size1, ring.getReadPointer(0, start2), size2);
-            if (numOut > 1 && out[1] != nullptr)
-                juce::FloatVectorOperations::copy(out[1] + size1, ring.getReadPointer(1, start2), size2);
+            juce::FloatVectorOperations::copy(dL + size1, ring.getReadPointer(0, start2), size2);
+            if (dR != nullptr)
+                juce::FloatVectorOperations::copy(dR + size1, ring.getReadPointer(1, start2), size2);
         }
         fifo.finishedRead(total);
     }
@@ -311,6 +321,25 @@ void StudioEngine::setHeadphoneOutMode(int mode)
     saveSettings();
 }
 
+void StudioEngine::setHeadphoneDeviceOutChannel(int firstChannelIndex)
+{
+    const int ch0 = juce::jmax(0, firstChannelIndex);
+    headphoneDeviceOutChannel.store(ch0, std::memory_order_relaxed);
+    if (headphoneBridge != nullptr)
+        headphoneBridge->outChannel.store(ch0, std::memory_order_relaxed);
+    saveSettings();
+}
+
+juce::StringArray StudioEngine::getHeadphoneDeviceOutputChannels() const
+{
+    if (headphoneBridge != nullptr)
+    {
+        if (auto* d = headphoneBridge->manager.getCurrentAudioDevice())
+            return d->getOutputChannelNames();
+    }
+    return {};
+}
+
 void StudioEngine::setHeadphoneDevice(const juce::String& typeName, const juce::String& deviceName)
 {
     headphoneDeviceType = typeName;
@@ -325,6 +354,7 @@ void StudioEngine::setHeadphoneDevice(const juce::String& typeName, const juce::
     {
         if (headphoneBridge == nullptr)
             headphoneBridge = std::make_unique<HeadphoneOutputBridge>();
+        headphoneBridge->outChannel.store(headphoneDeviceOutChannel.load(std::memory_order_relaxed), std::memory_order_relaxed);
         double sr = 44100.0;
         int bs = 512;
         if (auto* d = deviceManager.getCurrentAudioDevice())
@@ -735,6 +765,7 @@ void StudioEngine::loadSettings()
         outputDirectory = xml->getStringAttribute("outputDir");
         headphoneOutChannel.store(xml->getIntAttribute("headphoneOutChannel", -1), std::memory_order_relaxed);
         headphoneOutMode.store(juce::jlimit(0, 2, xml->getIntAttribute("headphoneOutMode", 0)), std::memory_order_relaxed);
+        headphoneDeviceOutChannel.store(juce::jmax(0, xml->getIntAttribute("headphoneDeviceOutChannel", 0)), std::memory_order_relaxed);
         headphoneDeviceType = xml->getStringAttribute("headphoneDeviceType");
         headphoneDeviceName = xml->getStringAttribute("headphoneDeviceName");
         vst3Directories.clear();
@@ -760,6 +791,7 @@ bool StudioEngine::saveAudioSettingsAsDefault()
     root.setAttribute("outputDir", outputDirectory);
     root.setAttribute("headphoneOutChannel", headphoneOutChannel.load(std::memory_order_relaxed));
     root.setAttribute("headphoneOutMode", headphoneOutMode.load(std::memory_order_relaxed));
+    root.setAttribute("headphoneDeviceOutChannel", headphoneDeviceOutChannel.load(std::memory_order_relaxed));
     root.setAttribute("headphoneDeviceType", headphoneDeviceType);
     root.setAttribute("headphoneDeviceName", headphoneDeviceName);
     for (const auto& dir : vst3Directories)
@@ -785,6 +817,7 @@ void StudioEngine::saveSettings() const
     root.setAttribute("outputDir", outputDirectory);
     root.setAttribute("headphoneOutChannel", headphoneOutChannel.load(std::memory_order_relaxed));
     root.setAttribute("headphoneOutMode", headphoneOutMode.load(std::memory_order_relaxed));
+    root.setAttribute("headphoneDeviceOutChannel", headphoneDeviceOutChannel.load(std::memory_order_relaxed));
     root.setAttribute("headphoneDeviceType", headphoneDeviceType);
     root.setAttribute("headphoneDeviceName", headphoneDeviceName);
     for (const auto& dir : vst3Directories)

@@ -204,12 +204,67 @@ public:
         };
         addAndMakeVisible(recDelaySlider);
 
-        hpLabel.setText("HEADPHONES", juce::dontSendNotification);
-        hpLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        hpDevLabel.setText("HP DRIVER", juce::dontSendNotification);
+        hpDevLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        hpDevLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(hpDevLabel);
+
+        hpDriverBox.setTooltip("1. Select audio driver type for headphones (e.g. ASIO, Windows Audio)");
+        hpDriverBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        hpDriverBox.setColour(juce::ComboBox::textColourId, textColour);
+        hpDriverBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+        hpDriverBox.setColour(juce::ComboBox::arrowColourId, accent);
+        hpDriverBox.onChange = [this]
+        {
+            const int id = hpDriverBox.getSelectedId();
+            if (id <= 1)
+            {
+                engine.setHeadphoneDevice({}, {});
+                refreshInterfaceChoices({});
+            }
+            else
+            {
+                const auto tName = hpDriverBox.getText();
+                refreshInterfaceChoices(tName);
+            }
+            refreshOutputChoices();
+            hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
+        };
+        addAndMakeVisible(hpDriverBox);
+
+        hpIfaceLabel.setText("HP INTERFACE", juce::dontSendNotification);
+        hpIfaceLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        hpIfaceLabel.setColour(juce::Label::textColourId, textColour);
+        addAndMakeVisible(hpIfaceLabel);
+
+        hpIfaceBox.setTooltip("2. Select audio interface/device under the chosen HP DRIVER (e.g. ASIO4ALL v2)");
+        hpIfaceBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+        hpIfaceBox.setColour(juce::ComboBox::textColourId, textColour);
+        hpIfaceBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+        hpIfaceBox.setColour(juce::ComboBox::arrowColourId, accent);
+        hpIfaceBox.onChange = [this]
+        {
+            const int drvId = hpDriverBox.getSelectedId();
+            const int ifId = hpIfaceBox.getSelectedId();
+            if (drvId <= 1 || ifId <= 0)
+            {
+                engine.setHeadphoneDevice({}, {});
+            }
+            else
+            {
+                engine.setHeadphoneDevice(hpDriverBox.getText(), hpIfaceBox.getText());
+            }
+            refreshOutputChoices();
+            hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
+        };
+        addAndMakeVisible(hpIfaceBox);
+
+        hpLabel.setText("HP OUTPUT", juce::dontSendNotification);
+        hpLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
         hpLabel.setColour(juce::Label::textColourId, textColour);
         addAndMakeVisible(hpLabel);
 
-        hpBox.setTooltip("Separate stereo output pair for headphone-only deck cueing (not sent to Master)");
+        hpBox.setTooltip("3. Select stereo output pair routed to headphones");
         hpBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         hpBox.setColour(juce::ComboBox::textColourId, textColour);
         hpBox.setColour(juce::ComboBox::outlineColourId, lineColour);
@@ -217,12 +272,15 @@ public:
         hpBox.onChange = [this]
         {
             const int id = hpBox.getSelectedId();
-            engine.setHeadphoneOutChannel(id <= 1 ? -1 : (id - 2) * 2);
+            const bool usingSeparate = (hpDriverBox.getSelectedId() > 1 && engine.getHeadphoneDeviceName().isNotEmpty());
+            if (usingSeparate)
+                engine.setHeadphoneDeviceOutChannel(juce::jmax(0, (id - 1) * 2));
+            else
+                engine.setHeadphoneOutChannel(id <= 1 ? -1 : (id - 2) * 2);
         };
         addAndMakeVisible(hpBox);
-        refreshHeadphoneChoices();
 
-        hpRefreshBtn.setTooltip("Refresh output channel pairs and audio devices");
+        hpRefreshBtn.setTooltip("Refresh audio drivers, interfaces, and output channel pairs");
         hpRefreshBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         hpRefreshBtn.setColour(juce::TextButton::textColourOffId, textColour);
         hpRefreshBtn.onClick = [this] { refreshHeadphoneChoices(); };
@@ -245,32 +303,6 @@ public:
         hpModeBox.onChange = [this] { engine.setHeadphoneOutMode(hpModeBox.getSelectedId() - 1); };
         addAndMakeVisible(hpModeBox);
 
-        hpDevLabel.setText("HP DRIVER", juce::dontSendNotification);
-        hpDevLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-        hpDevLabel.setColour(juce::Label::textColourId, textColour);
-        addAndMakeVisible(hpDevLabel);
-
-        hpDevBox.setTooltip("Choose a separate audio driver/device for headphones (e.g. ASIO4ALL)");
-        hpDevBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
-        hpDevBox.setColour(juce::ComboBox::textColourId, textColour);
-        hpDevBox.setColour(juce::ComboBox::outlineColourId, lineColour);
-        hpDevBox.setColour(juce::ComboBox::arrowColourId, accent);
-        hpDevBox.onChange = [this]
-        {
-            const int id = hpDevBox.getSelectedId();
-            if (id <= 1)
-            {
-                engine.setHeadphoneDevice({}, {});
-            }
-            else if (id - 2 < hpDevEntries.size())
-            {
-                const auto& entry = hpDevEntries[id - 2];
-                engine.setHeadphoneDevice(entry.first, entry.second);
-            }
-            hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
-        };
-        addAndMakeVisible(hpDevBox);
-
         hpDevStatus.setFont(juce::Font(juce::FontOptions(10.0f)));
         hpDevStatus.setColour(juce::Label::textColourId, dimText);
         hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
@@ -289,32 +321,37 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced(12);
-        auto footer = area.removeFromBottom(234);
+        auto footer = area.removeFromBottom(264);
         selector.setBounds(area);
 
         latencyPanel.setBounds(footer.removeFromTop(54));
         footer.removeFromTop(8);
 
         auto delayRow = footer.removeFromTop(26);
-        recDelayLabel.setBounds(delayRow.removeFromLeft(90));
+        recDelayLabel.setBounds(delayRow.removeFromLeft(96));
         recDelaySlider.setBounds(delayRow.removeFromLeft(220));
         footer.removeFromTop(4);
 
+        auto hpDrvRow = footer.removeFromTop(26);
+        hpDevLabel.setBounds(hpDrvRow.removeFromLeft(96));
+        hpDriverBox.setBounds(hpDrvRow.removeFromLeft(220));
+        hpDrvRow.removeFromLeft(8);
+        hpRefreshBtn.setBounds(hpDrvRow.removeFromLeft(74));
+        hpDrvRow.removeFromLeft(8);
+        hpDevStatus.setBounds(hpDrvRow);
+        footer.removeFromTop(4);
+
+        auto hpIfRow = footer.removeFromTop(26);
+        hpIfaceLabel.setBounds(hpIfRow.removeFromLeft(96));
+        hpIfaceBox.setBounds(hpIfRow.removeFromLeft(302));
+        footer.removeFromTop(4);
+
         auto hpRow = footer.removeFromTop(26);
-        hpLabel.setBounds(hpRow.removeFromLeft(90));
-        hpBox.setBounds(hpRow.removeFromLeft(190));
+        hpLabel.setBounds(hpRow.removeFromLeft(96));
+        hpBox.setBounds(hpRow.removeFromLeft(220));
         hpRow.removeFromLeft(10);
         hpModeLabel.setBounds(hpRow.removeFromLeft(56));
         hpModeBox.setBounds(hpRow.removeFromLeft(120));
-        hpRow.removeFromLeft(6);
-        hpRefreshBtn.setBounds(hpRow.removeFromLeft(70));
-        footer.removeFromTop(4);
-
-        auto hpDevRow = footer.removeFromTop(26);
-        hpDevLabel.setBounds(hpDevRow.removeFromLeft(90));
-        hpDevBox.setBounds(hpDevRow.removeFromLeft(300));
-        hpDevRow.removeFromLeft(8);
-        hpDevStatus.setBounds(hpDevRow);
         footer.removeFromTop(4);
 
         auto defaultRow = footer.removeFromTop(26);
@@ -331,9 +368,70 @@ private:
     studio::StudioEngine& engine;
     juce::AudioDeviceSelectorComponent selector;
     LatencyMeterPanel latencyPanel;
-    void refreshHeadphoneChoices()
+    void refreshInterfaceChoices(const juce::String& driverType)
+    {
+        hpIfaceBox.clear(juce::dontSendNotification);
+        if (driverType.isEmpty())
+        {
+            hpIfaceBox.addItem("Using Master Device", 1);
+            hpIfaceBox.setSelectedId(1, juce::dontSendNotification);
+            hpIfaceBox.setEnabled(false);
+            return;
+        }
+        hpIfaceBox.setEnabled(true);
+        const auto savedDev = engine.getHeadphoneDeviceName();
+        int selectedId = 1;
+        int nextId = 1;
+        for (auto* t : engine.deviceManager.getAvailableDeviceTypes())
+        {
+            if (t == nullptr || t->getTypeName() != driverType)
+                continue;
+            t->scanForDevices();
+            const auto devs = t->getDeviceNames(false); // output devices
+            for (const auto& dName : devs)
+            {
+                hpIfaceBox.addItem(dName, nextId);
+                if (dName == savedDev)
+                    selectedId = nextId;
+                ++nextId;
+            }
+            break;
+        }
+        if (nextId == 1)
+        {
+            hpIfaceBox.addItem("No output interfaces found", 1);
+            hpIfaceBox.setSelectedId(1, juce::dontSendNotification);
+            hpIfaceBox.setEnabled(false);
+        }
+        else
+        {
+            hpIfaceBox.setSelectedId(selectedId, juce::dontSendNotification);
+        }
+    }
+
+    void refreshOutputChoices()
     {
         hpBox.clear(juce::dontSendNotification);
+        const bool usingSeparate = (hpDriverBox.getSelectedId() > 1 && engine.getHeadphoneDeviceName().isNotEmpty());
+        if (usingSeparate)
+        {
+            const auto names = engine.getHeadphoneDeviceOutputChannels();
+            const int chCount = names.size();
+            const int maxPairs = juce::jmax(1, chCount / 2);
+            for (int pair = 0; pair < maxPairs; ++pair)
+            {
+                const int ch0 = pair * 2;
+                juce::String lbl = "Out " + juce::String(ch0 + 1) + "-" + juce::String(ch0 + 2);
+                if (ch0 + 1 < chCount)
+                    lbl += " (" + names[ch0] + " / " + names[ch0 + 1] + ")";
+                hpBox.addItem(lbl, pair + 1);
+            }
+            const int saved = engine.getHeadphoneDeviceOutChannel();
+            const int selId = (saved >= 0 && (saved / 2) < maxPairs) ? ((saved / 2) + 1) : 1;
+            hpBox.setSelectedId(selId, juce::dontSendNotification);
+            return;
+        }
+
         hpBox.addItem("None (Off)", 1);
         int maxPairs = 4;
         if (auto* dev = engine.deviceManager.getCurrentAudioDevice())
@@ -352,31 +450,28 @@ private:
             hpBox.setSelectedId((saved / 2) + 2, juce::dontSendNotification);
         else
             hpBox.setSelectedId(1, juce::dontSendNotification);
+    }
 
-        hpDevEntries.clear();
-        hpDevBox.clear(juce::dontSendNotification);
-        hpDevBox.addItem("Same as Master", 1);
-        int selectedDevId = 1;
+    void refreshHeadphoneChoices()
+    {
+        hpDriverBox.clear(juce::dontSendNotification);
+        hpDriverBox.addItem("Same as Master", 1);
         const auto savedType = engine.getHeadphoneDeviceType();
-        const auto savedDev = engine.getHeadphoneDeviceName();
+        int selectedTypeId = 1;
         int nextId = 2;
         for (auto* t : engine.deviceManager.getAvailableDeviceTypes())
         {
             if (t == nullptr)
                 continue;
-            t->scanForDevices();
             const auto tName = t->getTypeName();
-            const auto devs = t->getDeviceNames(false); // output devices
-            for (const auto& dName : devs)
-            {
-                hpDevEntries.push_back({ tName, dName });
-                hpDevBox.addItem(tName + ": " + dName, nextId);
-                if (tName == savedType && dName == savedDev)
-                    selectedDevId = nextId;
-                ++nextId;
-            }
+            hpDriverBox.addItem(tName, nextId);
+            if (tName == savedType)
+                selectedTypeId = nextId;
+            ++nextId;
         }
-        hpDevBox.setSelectedId(selectedDevId, juce::dontSendNotification);
+        hpDriverBox.setSelectedId(selectedTypeId, juce::dontSendNotification);
+        refreshInterfaceChoices(selectedTypeId > 1 ? savedType : juce::String());
+        refreshOutputChoices();
         hpDevStatus.setText(engine.getHeadphoneDeviceStatus(), juce::dontSendNotification);
     }
 
@@ -387,9 +482,10 @@ private:
     juce::Label hpModeLabel;
     juce::ComboBox hpModeBox;
     juce::Label hpDevLabel;
-    juce::ComboBox hpDevBox;
+    juce::ComboBox hpDriverBox;
+    juce::Label hpIfaceLabel;
+    juce::ComboBox hpIfaceBox;
     juce::Label hpDevStatus;
-    std::vector<std::pair<juce::String, juce::String>> hpDevEntries;
     juce::TextButton hpRefreshBtn { "REFRESH" };
     juce::TextButton setDefaultBtn { "SET AS DEFAULT" };
     juce::Label defaultStatusLabel;

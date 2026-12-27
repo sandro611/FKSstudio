@@ -360,13 +360,16 @@ class DustyDeckView::LiveWaveformStrip final : public juce::Component
 public:
     static constexpr size_t kBins = 128;
 
-    void setDeckData(int deck, const std::array<float, kBins>& data, bool isLoaded, juce::Colour acc,
+    void setDeckData(int deck, const std::array<float, kBins>& data,
+                     const std::array<DustyDeckBandPeak, kBins>& bandData,
+                     bool isLoaded, juce::Colour acc,
                      double beatOffsetSec, double beatPeriodSec, float phaseErr)
     {
         if (deck < 0 || deck >= DustyDeckEngine::kNumDecks)
             return;
         const size_t idx = static_cast<size_t>(deck);
         peaks[idx] = data;
+        bands[idx] = bandData;
         loaded[idx] = isLoaded;
         deckCols[idx] = acc;
         beatOffsetSecs[idx] = beatOffsetSec;
@@ -415,12 +418,21 @@ public:
             if (loaded[idx])
             {
                 const float barW = inner.getWidth() / static_cast<float>(kBins);
+                const float rw = juce::jmax(1.0f, barW - 0.4f);
+                const auto lowCol = juce::Colour(0xffff4b2b);   // LOW (bass/kick): red-orange
+                const auto midCol = juce::Colour(0xff66dd55);   // MID (vocals/snare): green
+                const auto highCol = juce::Colour(0xff38bdf8);  // HIGH (hats/air): cyan-blue
                 for (size_t k = 0; k < kBins; ++k)
                 {
                     const float x = inner.getX() + static_cast<float>(k) * barW;
-                    const float h = juce::jmax(0.75f, peaks[idx][k] * halfH);
-                    g.setColour(x <= cx ? acc.withAlpha(0.95f) : acc.withAlpha(0.42f));
-                    g.fillRect(x, midY - h, juce::jmax(1.0f, barW - 0.4f), h * 2.0f);
+                    const float alpha = (x <= cx) ? 0.94f : 0.46f;
+                    const auto& bp = bands[idx][k];
+                    const float hL = juce::jmax(0.0f, bp.low * halfH);
+                    const float hM = juce::jmax(0.0f, bp.mid * halfH);
+                    const float hH = juce::jmax(0.0f, bp.high * halfH);
+                    if (hL > 0.4f) { g.setColour(lowCol.withAlpha(alpha));  g.fillRect(x, midY - hL, rw, hL * 2.0f); }
+                    if (hM > 0.4f) { g.setColour(midCol.withAlpha(alpha * 0.92f)); g.fillRect(x, midY - hM, rw, hM * 2.0f); }
+                    if (hH > 0.4f) { g.setColour(highCol.withAlpha(alpha * 0.85f)); g.fillRect(x, midY - hH, rw, hH * 2.0f); }
                 }
 
                 // Visual kick beat-grid ticks (window = 3.0s centered on cx)
@@ -475,6 +487,7 @@ public:
 
 private:
     std::array<std::array<float, kBins>, DustyDeckEngine::kNumDecks> peaks {};
+    std::array<std::array<DustyDeckBandPeak, kBins>, DustyDeckEngine::kNumDecks> bands {};
     std::array<bool, DustyDeckEngine::kNumDecks> loaded {};
     std::array<juce::Colour, DustyDeckEngine::kNumDecks> deckCols {};
     std::array<double, DustyDeckEngine::kNumDecks> beatOffsetSecs {};
@@ -794,17 +807,36 @@ public:
             g.drawVerticalLine(static_cast<int>(lx1), inner.getY(), inner.getBottom());
         }
 
-        // Overview waveform bars
+        // 3-band RGB overview waveform (LOW: red-orange, MID: green, HIGH: cyan-blue)
         const size_t n = status.overviewPeaks.size();
+        const bool hasBands = (status.overviewBands.size() == n);
         const float barW = inner.getWidth() / static_cast<float>(n);
+        const float rw = juce::jmax(1.0f, barW - 0.6f);
         const float playX = inner.getX() + static_cast<float>(status.positionNorm) * inner.getWidth();
+        const auto lowCol = juce::Colour(0xffff4b2b);
+        const auto midCol = juce::Colour(0xff66dd55);
+        const auto highCol = juce::Colour(0xff38bdf8);
         for (size_t i = 0; i < n; ++i)
         {
             const float x = inner.getX() + static_cast<float>(i) * barW;
-            const float p = juce::jlimit(0.04f, 1.0f, status.overviewPeaks[i]);
-            const float h = p * halfH;
-            g.setColour(x <= playX ? acc : acc.withAlpha(0.38f));
-            g.fillRect(x, midY - h, juce::jmax(1.0f, barW - 0.6f), h * 2.0f);
+            const float alpha = (x <= playX) ? 0.96f : 0.40f;
+            if (hasBands)
+            {
+                const auto& bp = status.overviewBands[i];
+                const float hL = juce::jlimit(0.02f, 1.0f, bp.low) * halfH;
+                const float hM = juce::jlimit(0.02f, 1.0f, bp.mid) * halfH;
+                const float hH = juce::jlimit(0.02f, 1.0f, bp.high) * halfH;
+                g.setColour(lowCol.withAlpha(alpha));          g.fillRect(x, midY - hL, rw, hL * 2.0f);
+                g.setColour(midCol.withAlpha(alpha * 0.90f));  g.fillRect(x, midY - hM, rw, hM * 2.0f);
+                g.setColour(highCol.withAlpha(alpha * 0.82f)); g.fillRect(x, midY - hH, rw, hH * 2.0f);
+            }
+            else
+            {
+                const float p = juce::jlimit(0.04f, 1.0f, status.overviewPeaks[i]);
+                const float h = p * halfH;
+                g.setColour(x <= playX ? acc : acc.withAlpha(0.38f));
+                g.fillRect(x, midY - h, rw, h * 2.0f);
+            }
         }
 
         // Structural 8/16-bar phrase boundaries (Foote SSM novelty peaks)
@@ -1916,11 +1948,12 @@ void DustyDeckView::timerCallback()
         }
 
         std::array<float, LiveWaveformStrip::kBins> liveBins {};
+        std::array<DustyDeckBandPeak, LiveWaveformStrip::kBins> liveBands {};
         bool isLoaded = false;
         double beatOff = 0.0, beatPer = 0.0;
         float phaseErr = 0.0f;
-        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, beatOff, beatPer, phaseErr, 3.0))
-            liveWaveforms->setDeckData(i, liveBins, isLoaded, dAcc, beatOff, beatPer, phaseErr);
+        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, beatOff, beatPer, phaseErr, 3.0, &liveBands))
+            liveWaveforms->setDeckData(i, liveBins, liveBands, isLoaded, dAcc, beatOff, beatPer, phaseErr);
 
         const float pk = juce::jmax(st.peakL, st.peakR);
         smoothedDeckPeaks[static_cast<size_t>(i)] = juce::jmax(pk, smoothedDeckPeaks[static_cast<size_t>(i)] * 0.80f);

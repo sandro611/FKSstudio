@@ -9,6 +9,13 @@
 
 namespace studio
 {
+struct DustyDeckBandPeak
+{
+    float low = 0.0f;
+    float mid = 0.0f;
+    float high = 0.0f;
+};
+
 struct DustyDeckAudioData
 {
     juce::AudioBuffer<float> buffer;
@@ -23,6 +30,7 @@ struct DustyDeckAudioData
     juce::String trackName;
     juce::String fullPath;
     std::vector<float> overviewPeaks;
+    std::vector<DustyDeckBandPeak> overviewBands;
 };
 
 struct DustyDeckBiquad
@@ -66,6 +74,7 @@ struct DustyDeckStatus
     double loopBeats = 4.0;
     std::array<double, 4> cueNorms { -1.0, -1.0, -1.0, -1.0 };
     std::vector<float> overviewPeaks;
+    std::vector<DustyDeckBandPeak> overviewBands;
     juce::String keyName;
     juce::String camelotCode;
     std::vector<double> phraseNorms;
@@ -188,7 +197,8 @@ public:
     // Returns false if dataLock is contended or deck is empty; preserves caller buffer otherwise.
     bool copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded,
                         double& outBeatOffsetSec, double& outBeatPeriodSec, float& outPhaseError,
-                        double windowSeconds = 3.0) const;
+                        double windowSeconds = 3.0,
+                        std::array<DustyDeckBandPeak, 128>* outBands = nullptr) const;
     bool isSyncLocked(int deck) const;
 
     // Master headphone cue output level (0..1.5)

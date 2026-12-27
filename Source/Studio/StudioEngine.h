@@ -437,6 +437,9 @@ public:
     void setHeadphoneOutMode(int mode);
     int getHeadphoneOutMode() const { return headphoneOutMode.load(std::memory_order_relaxed); }
     void setHeadphoneDevice(const juce::String& typeName, const juce::String& deviceName);
+    void setHeadphoneDeviceOutChannel(int firstChannelIndex);
+    int getHeadphoneDeviceOutChannel() const { return headphoneDeviceOutChannel.load(std::memory_order_relaxed); }
+    juce::StringArray getHeadphoneDeviceOutputChannels() const;
     juce::String getHeadphoneDeviceType() const { return headphoneDeviceType; }
     juce::String getHeadphoneDeviceName() const { return headphoneDeviceName; }
     juce::String getHeadphoneDeviceStatus() const { return headphoneDeviceStatus; }
@@ -622,6 +625,7 @@ private:
     juce::String sampleBrowseDirectory;
     std::atomic<int> headphoneOutChannel { -1 }; // -1 = Off, 2 = Out 3-4, 4 = Out 5-6, etc.
     std::atomic<int> headphoneOutMode { 0 };     // 0 = Stereo, 1 = Left Only, 2 = Right Only
+    std::atomic<int> headphoneDeviceOutChannel { 0 }; // 0 = Out 1-2, 2 = Out 3-4, etc. on separate HP interface
     juce::String headphoneDeviceType;
     juce::String headphoneDeviceName;
     juce::String headphoneDeviceStatus { "Same as Master" };

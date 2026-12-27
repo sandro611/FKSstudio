@@ -598,6 +598,54 @@ bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& 
         data->phraseNorms = analysis.phraseNorms;
     }
     data->overviewPeaks = buildOverview(data->buffer, 180);
+    {
+        const int numBins = 180;
+        data->overviewBands.assign(static_cast<size_t>(numBins), DustyDeckBandPeak{});
+        const int total = data->buffer.getNumSamples();
+        if (total > 0)
+        {
+            const float* lPtr = data->buffer.getReadPointer(0);
+            const float* rPtr = data->buffer.getReadPointer(data->buffer.getNumChannels() > 1 ? 1 : 0);
+            const double sr = juce::jmax(8000.0, data->sampleRate);
+            // Two lightweight 1-pole crossovers split LOW (<250 Hz), MID (250-2500 Hz), HIGH (>2500 Hz)
+            const float aLow = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 250.0 / sr));
+            const float aHigh = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 2500.0 / sr));
+            float lpLow = 0.0f;
+            float lpHigh = 0.0f;
+            const int samplesPerBin = juce::jmax(1, total / numBins);
+            const int step = juce::jmax(1, samplesPerBin / 128);
+            const float aLowS = static_cast<float>(1.0 - std::pow(1.0 - aLow, step));
+            const float aHighS = static_cast<float>(1.0 - std::pow(1.0 - aHigh, step));
+            float maxBand = 0.05f;
+            for (int b = 0; b < numBins; ++b)
+            {
+                const int s0 = b * samplesPerBin;
+                const int s1 = (b == numBins - 1) ? total : juce::jmin(total, s0 + samplesPerBin);
+                float pkL = 0.0f, pkM = 0.0f, pkH = 0.0f;
+                for (int s = s0; s < s1; s += step)
+                {
+                    const float x = 0.5f * (lPtr[s] + rPtr[s]);
+                    lpLow += aLowS * (x - lpLow);
+                    lpHigh += aHighS * (x - lpHigh);
+                    const float lo = std::abs(lpLow);
+                    const float md = std::abs(lpHigh - lpLow);
+                    const float hi = std::abs(x - lpHigh);
+                    if (lo > pkL) pkL = lo;
+                    if (md > pkM) pkM = md;
+                    if (hi > pkH) pkH = hi;
+                }
+                data->overviewBands[static_cast<size_t>(b)] = { pkL, pkM, pkH };
+                maxBand = juce::jmax(maxBand, juce::jmax(pkL, juce::jmax(pkM, pkH)));
+            }
+            const float inv = 1.0f / maxBand;
+            for (auto& bp : data->overviewBands)
+            {
+                bp.low = juce::jlimit(0.0f, 1.0f, bp.low * inv);
+                bp.mid = juce::jlimit(0.0f, 1.0f, bp.mid * inv);
+                bp.high = juce::jlimit(0.0f, 1.0f, bp.high * inv);
+            }
+        }
+    }
 
     auto& d = decks[static_cast<size_t>(deck)];
     d.playing.store(false, std::memory_order_relaxed);
@@ -1656,6 +1704,7 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
         st.camelotCode = d.audio->camelotCode;
         st.phraseNorms = d.audio->phraseNorms;
         st.overviewPeaks = d.audio->overviewPeaks;
+        st.overviewBands = d.audio->overviewBands;
         for (int c = 0; c < kNumHotCues; ++c)
         {
             const double cp = d.cueSamples[static_cast<size_t>(c)].load(std::memory_order_relaxed);
@@ -1667,7 +1716,8 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
 
 bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded,
                                      double& outBeatOffsetSec, double& outBeatPeriodSec, float& outPhaseError,
-                                     double windowSeconds) const
+                                     double windowSeconds,
+                                     std::array<DustyDeckBandPeak, 128>* outBands) const
 {
     if (deck < 0 || deck >= kNumDecks)
     {
@@ -1735,6 +1785,11 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
     const float* lPtr = d.audio->buffer.getReadPointer(0);
     const float* rPtr = d.audio->buffer.getReadPointer(d.audio->buffer.getNumChannels() > 1 ? 1 : 0);
 
+    const float baseLow = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 250.0 / sr));
+    const float baseHigh = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 2500.0 / sr));
+    float lpLow = 0.0f;
+    float lpHigh = 0.0f;
+
     for (size_t b = 0; b < outPeaks.size(); ++b)
     {
         const double bStart = startPos + static_cast<double>(b) * samplesPerBin;
@@ -1745,20 +1800,40 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
         if (i1 <= 0 || i0 >= total)
         {
             outPeaks[b] = 0.0f;
+            if (outBands != nullptr) (*outBands)[b] = DustyDeckBandPeak{};
             continue;
         }
         const juce::int64 c0 = std::max<juce::int64>(0, i0);
         const juce::int64 c1 = std::min<juce::int64>(total, i1);
         const juce::int64 span = c1 - c0;
         const juce::int64 step = std::max<juce::int64>(1, span / 24);
-        float pk = 0.0f;
+        const float aLowS = static_cast<float>(1.0 - std::pow(1.0 - baseLow, static_cast<double>(step)));
+        const float aHighS = static_cast<float>(1.0 - std::pow(1.0 - baseHigh, static_cast<double>(step)));
+        float pk = 0.0f, pkL = 0.0f, pkM = 0.0f, pkH = 0.0f;
         for (juce::int64 s = c0; s < c1; s += step)
         {
-            const float m = 0.5f * (std::abs(lPtr[s]) + std::abs(rPtr[s]));
-            if (m > pk)
-                pk = m;
+            const float x = 0.5f * (lPtr[s] + rPtr[s]);
+            const float m = std::abs(x);
+            if (m > pk) pk = m;
+            if (outBands != nullptr)
+            {
+                lpLow += aLowS * (x - lpLow);
+                lpHigh += aHighS * (x - lpHigh);
+                const float lo = std::abs(lpLow);
+                const float md = std::abs(lpHigh - lpLow);
+                const float hi = std::abs(x - lpHigh);
+                if (lo > pkL) pkL = lo;
+                if (md > pkM) pkM = md;
+                if (hi > pkH) pkH = hi;
+            }
         }
         outPeaks[b] = juce::jlimit(0.0f, 1.0f, pk);
+        if (outBands != nullptr)
+        {
+            (*outBands)[b] = { juce::jlimit(0.0f, 1.0f, pkL * 1.45f),
+                               juce::jlimit(0.0f, 1.0f, pkM * 1.45f),
+                               juce::jlimit(0.0f, 1.0f, pkH * 1.85f) };
+        }
     }
     return true;
 }
