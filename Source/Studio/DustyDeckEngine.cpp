@@ -897,16 +897,16 @@ void DustyDeckEngine::syncDeckToMaster(int deck, double fallbackHostBpm)
         juce::int64 dTotal = 0;
 
         {
-            const juce::SpinLock::ScopedTryLockType mLock(m.dataLock);
-            if (mLock.isLocked() && m.audio != nullptr && m.detectedBpm.load(std::memory_order_relaxed) > 20.0)
+            const juce::SpinLock::ScopedLockType mLock(m.dataLock);
+            if (m.audio != nullptr && m.detectedBpm.load(std::memory_order_relaxed) > 20.0)
             {
                 mBeatLen = (60.0 / m.detectedBpm.load(std::memory_order_relaxed)) * m.audio->sampleRate;
                 mOffset = m.audio->beatOffsetSample;
             }
         }
         {
-            const juce::SpinLock::ScopedTryLockType dLock(d.dataLock);
-            if (dLock.isLocked() && d.audio != nullptr)
+            const juce::SpinLock::ScopedLockType dLock(d.dataLock);
+            if (d.audio != nullptr)
             {
                 dBeatLen = (60.0 / det) * d.audio->sampleRate;
                 dOffset = d.audio->beatOffsetSample;
@@ -1133,9 +1133,9 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
                         double dp = mPh - dPh;
                         if (dp > 0.5) dp -= 1.0;
                         if (dp < -0.5) dp += 1.0;
-                        // Gentle dead-zone phase-lock servo keeps kicks glued together
-                        if (std::abs(dp) > 0.008)
-                            phaseBend = juce::jlimit(-0.025f, 0.025f, static_cast<float>(dp * 0.22));
+                        // Tight phase-lock servo keeps beats aligned continuously
+                        if (std::abs(dp) > 0.004)
+                            phaseBend = juce::jlimit(-0.035f, 0.035f, static_cast<float>(dp * 0.30));
                     }
                 }
             }
@@ -1465,14 +1465,16 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
 
     outLoaded = true;
     const double sr = juce::jmax(1.0, d.audio->sampleRate);
+    const double ratio = juce::jmax(0.25, static_cast<double>(d.tempoRatio.load(std::memory_order_relaxed)));
     const double bpm = d.detectedBpm.load(std::memory_order_relaxed);
     if (bpm > 20.0)
     {
         const double beatSamples = (60.0 / bpm) * sr;
         double phMod = std::fmod(ph - d.audio->beatOffsetSample, beatSamples);
         if (phMod < 0.0) phMod += beatSamples;
-        outBeatOffsetSec = phMod / sr;
-        outBeatPeriodSec = beatSamples / sr;
+        // Convert source-sample beat offset/period into real-time playback seconds
+        outBeatOffsetSec = phMod / (sr * ratio);
+        outBeatPeriodSec = beatSamples / (sr * ratio);
     }
     else
     {
@@ -1480,7 +1482,8 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
         outBeatPeriodSec = 0.0;
     }
     const juce::int64 total = d.audio->numSamples;
-    const double halfWin = juce::jmax(0.25, windowSeconds * 0.5) * sr;
+    // Scale visible window by tempoRatio so all synced decks scroll at identical speed
+    const double halfWin = juce::jmax(0.25, windowSeconds * 0.5) * sr * ratio;
     const double startPos = ph - halfWin;
     const double samplesPerBin = (halfWin * 2.0) / static_cast<double>(outPeaks.size());
     const float* lPtr = d.audio->buffer.getReadPointer(0);
