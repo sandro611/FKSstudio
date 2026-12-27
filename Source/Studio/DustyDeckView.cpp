@@ -5,6 +5,84 @@
 
 namespace studio
 {
+struct DustyDeckView::DeckLookAndFeel final : public juce::LookAndFeel_V4
+{
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float /*minSliderPos*/, float /*maxSliderPos*/,
+                          const juce::Slider::SliderStyle style, juce::Slider& slider) override
+    {
+        const auto thumbCol = slider.findColour(juce::Slider::thumbColourId);
+        const auto grooveCol = juce::Colour(0xff232830);
+        const auto borderCol = juce::Colour(0xff38404d);
+
+        if (style == juce::Slider::LinearVertical)
+        {
+            const float cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
+            const float trackW = 4.0f;
+            const float topY = static_cast<float>(y);
+            const float trackH = static_cast<float>(height);
+
+            // Neutral dark grey groove (no coloured fill below thumb)
+            g.setColour(grooveCol);
+            g.fillRoundedRectangle(cx - trackW * 0.5f, topY, trackW, trackH, 2.0f);
+            g.setColour(borderCol.withAlpha(0.6f));
+            g.drawRoundedRectangle(cx - trackW * 0.5f, topY, trackW, trackH, 2.0f, 0.8f);
+
+            // Subtle scale tick marks
+            g.setColour(juce::Colour(0xff525c6b).withAlpha(0.55f));
+            for (int t = 0; t <= 4; ++t)
+            {
+                const float ty = topY + (trackH * static_cast<float>(t)) / 4.0f;
+                const float tw = (t == 2) ? 11.0f : 6.0f;
+                g.drawHorizontalLine(static_cast<int>(ty), cx - tw - 5.0f, cx - 5.0f);
+                g.drawHorizontalLine(static_cast<int>(ty), cx + 5.0f, cx + tw + 5.0f);
+            }
+
+            // Rectangular theme-coloured fader cap
+            const float capW = juce::jlimit(18.0f, 34.0f, static_cast<float>(width) * 0.72f);
+            const float capH = 12.0f;
+            const float capY = juce::jlimit(topY, topY + trackH - capH, sliderPos - capH * 0.5f);
+            const juce::Rectangle<float> cap(cx - capW * 0.5f, capY, capW, capH);
+            g.setColour(thumbCol);
+            g.fillRoundedRectangle(cap, 2.5f);
+            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.drawRoundedRectangle(cap, 2.5f, 1.0f);
+            g.setColour(thumbCol.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
+            g.drawHorizontalLine(static_cast<int>(cap.getCentreY()), cap.getX() + 3.0f, cap.getRight() - 3.0f);
+            return;
+        }
+
+        if (style == juce::Slider::LinearHorizontal)
+        {
+            const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+            const float trackH = 4.0f;
+            const float leftX = static_cast<float>(x);
+            const float trackW = static_cast<float>(width);
+
+            // Neutral dark grey groove
+            g.setColour(grooveCol);
+            g.fillRoundedRectangle(leftX, cy - trackH * 0.5f, trackW, trackH, 2.0f);
+            g.setColour(borderCol.withAlpha(0.6f));
+            g.drawRoundedRectangle(leftX, cy - trackH * 0.5f, trackW, trackH, 2.0f, 0.8f);
+
+            // Rectangular theme-coloured fader cap
+            const float capW = 12.0f;
+            const float capH = juce::jlimit(14.0f, 22.0f, static_cast<float>(height) * 0.80f);
+            const float capX = juce::jlimit(leftX, leftX + trackW - capW, sliderPos - capW * 0.5f);
+            const juce::Rectangle<float> cap(capX, cy - capH * 0.5f, capW, capH);
+            g.setColour(thumbCol);
+            g.fillRoundedRectangle(cap, 2.5f);
+            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.drawRoundedRectangle(cap, 2.5f, 1.0f);
+            g.setColour(thumbCol.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
+            g.drawVerticalLine(static_cast<int>(cap.getCentreX()), cap.getY() + 3.0f, cap.getBottom() - 3.0f);
+            return;
+        }
+
+        juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
+    }
+};
+
 namespace
 {
 bool isDjAudioFile(const juce::String& path)
@@ -369,9 +447,9 @@ public:
 
     void resized() override
     {
-        auto inner = getLocalBounds().reduced(2, 2);
-        lbl.setBounds(inner.removeFromBottom(11));
-        const int sz = juce::jmin(inner.getWidth(), inner.getHeight());
+        auto inner = getLocalBounds().reduced(1, 1);
+        lbl.setBounds(inner.removeFromBottom(10));
+        const int sz = juce::jmin(inner.getWidth(), inner.getHeight() + 2);
         knob.setBounds(inner.withSizeKeepingCentre(sz, sz));
     }
 
@@ -640,9 +718,69 @@ struct DustyDeckView::DeckCard : public juce::Component
     std::unique_ptr<WaveformDropZone> waveform;
     std::unique_ptr<PlatterWidget> platter;
 
-    juce::TextButton playBtn   { "PLAY" };
-    juce::TextButton cueBtn    { "CUE" };
-    juce::TextButton syncBtn   { "SYNC" };
+    struct IconTransportBtn final : public juce::TextButton
+    {
+        enum Kind { Play, Cue, Sync };
+        Kind kind;
+        bool active = false;
+        explicit IconTransportBtn(Kind k, const juce::String& name) : juce::TextButton(name), kind(k) {}
+
+        void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            auto bg = findColour(juce::TextButton::buttonColourId);
+            if (down) bg = bg.darker(0.15f);
+            else if (highlighted) bg = bg.brighter(0.12f);
+            const auto fg = findColour(juce::TextButton::textColourOffId);
+
+            g.setColour(bg);
+            g.fillRoundedRectangle(b, 4.0f);
+            g.setColour(fg.withAlpha(0.22f));
+            g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
+
+            const float cx = b.getCentreX();
+            const float cy = b.getCentreY();
+            g.setColour(fg);
+            if (kind == Play)
+            {
+                if (active)
+                {
+                    // Solid STOP square
+                    g.fillRoundedRectangle(cx - 6.0f, cy - 6.0f, 12.0f, 12.0f, 1.5f);
+                }
+                else
+                {
+                    // Solid PLAY triangle
+                    juce::Path p;
+                    p.addTriangle(cx - 5.0f, cy - 7.0f, cx - 5.0f, cy + 7.0f, cx + 7.5f, cy);
+                    g.fillPath(p);
+                }
+            }
+            else if (kind == Cue)
+            {
+                // Cue bar + return triangle
+                g.fillRect(cx - 7.5f, cy - 6.0f, 2.5f, 12.0f);
+                juce::Path p;
+                p.addTriangle(cx + 6.5f, cy - 6.0f, cx + 6.5f, cy + 6.0f, cx - 3.5f, cy);
+                g.fillPath(p);
+            }
+            else
+            {
+                // Opposing horizontal sync arrows
+                juce::Path p1, p2;
+                p1.addTriangle(cx + 7.5f, cy - 3.5f, cx + 2.5f, cy - 7.0f, cx + 2.5f, cy);
+                p2.addTriangle(cx - 7.5f, cy + 3.5f, cx - 2.5f, cy, cx - 2.5f, cy + 7.0f);
+                g.fillRect(cx - 7.5f, cy - 4.5f, 11.0f, 2.0f);
+                g.fillPath(p1);
+                g.fillRect(cx - 3.5f, cy + 2.5f, 11.0f, 2.0f);
+                g.fillPath(p2);
+            }
+        }
+    };
+
+    IconTransportBtn playBtn { IconTransportBtn::Play, "PLAY" };
+    IconTransportBtn cueBtn  { IconTransportBtn::Cue,  "CUE"  };
+    IconTransportBtn syncBtn { IconTransportBtn::Sync, "SYNC" };
     juce::TextButton nudgeMinus { "<" };
     juce::TextButton nudgePlus  { ">" };
     juce::Slider tempoSlider;
@@ -659,8 +797,8 @@ struct DustyDeckView::DeckCard : public juce::Component
     const double autoLoopVals[5] = { 0.5, 1.0, 2.0, 4.0, 8.0 };
 
     juce::Label fxLabel { {}, "FX" };
-    juce::Slider fltSlider, dlySlider, revSlider, gritSlider;
-    juce::Label fltLbl { {}, "FLT" }, dlyLbl { {}, "DLY" }, revLbl { {}, "REV" }, gritLbl { {}, "GRIT" };
+    juce::Slider dlySlider, revSlider, gritSlider;
+    juce::Label dlyLbl { {}, "DLY" }, revLbl { {}, "REV" }, gritLbl { {}, "GRIT" };
 
     DeckCard(DustyDeckView& o, int idx) : index(idx), owner(o)
     {
@@ -807,7 +945,6 @@ struct DustyDeckView::DeckCard : public juce::Component
             addAndMakeVisible(l);
         };
 
-        setupFx(fltSlider, fltLbl, -1.0, 1.0, 0.0, [&dj, idx](float v) { dj.setFilter(idx, v); });
         setupFx(dlySlider, dlyLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setDelayMix(idx, v); });
         setupFx(revSlider, revLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setReverbMix(idx, v); });
         setupFx(gritSlider, gritLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setGritMix(idx, v); });
@@ -854,24 +991,24 @@ struct DustyDeckView::DeckCard : public juce::Component
         waveform->setBounds(area.removeFromTop(wfH));
         area.removeFromTop(6);
 
-        // Transport + spinning platter + keylock selector
-        auto mid = area.removeFromTop(48);
-        const int platSz = juce::jmin(48, mid.getHeight());
+        // Transport (larger symbol buttons) + spinning platter + keylock selector
+        auto mid = area.removeFromTop(52);
+        const int platSz = juce::jmin(52, mid.getHeight());
         platter->setBounds(mid.removeFromLeft(platSz));
         mid.removeFromLeft(8);
 
-        auto tRow = mid.withSizeKeepingCentre(mid.getWidth(), 26);
-        stretchBox.setBounds(tRow.removeFromRight(68));
+        auto tRow = mid.withSizeKeepingCentre(mid.getWidth(), 34);
+        stretchBox.setBounds(tRow.removeFromRight(68).withSizeKeepingCentre(68, 26));
         tRow.removeFromRight(6);
-        playBtn.setBounds(tRow.removeFromLeft(52));
-        tRow.removeFromLeft(4);
-        cueBtn.setBounds(tRow.removeFromLeft(44));
-        tRow.removeFromLeft(4);
-        syncBtn.setBounds(tRow.removeFromLeft(48));
-        tRow.removeFromLeft(4);
-        nudgeMinus.setBounds(tRow.removeFromLeft(24));
-        tRow.removeFromLeft(2);
-        nudgePlus.setBounds(tRow.removeFromLeft(24));
+        playBtn.setBounds(tRow.removeFromLeft(58));
+        tRow.removeFromLeft(5);
+        cueBtn.setBounds(tRow.removeFromLeft(52));
+        tRow.removeFromLeft(5);
+        syncBtn.setBounds(tRow.removeFromLeft(52));
+        tRow.removeFromLeft(5);
+        nudgeMinus.setBounds(tRow.removeFromLeft(28).withSizeKeepingCentre(28, 28));
+        tRow.removeFromLeft(3);
+        nudgePlus.setBounds(tRow.removeFromLeft(28).withSizeKeepingCentre(28, 28));
 
         area.removeFromTop(8);
 
@@ -927,19 +1064,16 @@ struct DustyDeckView::DeckCard : public juce::Component
                 loopRow.removeFromLeft(3);
         }
 
-        controls.removeFromTop(8);
-
-        // Basic FX row (balanced compact rotary knobs)
-        auto fxRow = controls.removeFromTop(juce::jlimit(46, 60, controls.getHeight()));
-        fxLabel.setBounds(fxRow.removeFromLeft(20));
-        const int fxW = juce::jmax(38, fxRow.getWidth() / 4);
+        // Basic FX row moved to the bottom (DLY / REV / GRIT; FLT lives in mixer)
+        auto fxRow = controls.removeFromBottom(juce::jlimit(48, 62, controls.getHeight()));
+        fxLabel.setBounds(fxRow.removeFromLeft(22));
+        const int fxW = juce::jmax(44, fxRow.getWidth() / 3);
         auto placeFx = [](juce::Rectangle<int> cell, juce::Slider& s, juce::Label& l)
         {
             l.setBounds(cell.removeFromBottom(11));
-            const int sz = juce::jmin(cell.getWidth(), cell.getHeight(), 42);
+            const int sz = juce::jmin(cell.getWidth(), cell.getHeight(), 46);
             s.setBounds(cell.withSizeKeepingCentre(sz, sz));
         };
-        placeFx(fxRow.removeFromLeft(fxW), fltSlider, fltLbl);
         placeFx(fxRow.removeFromLeft(fxW), dlySlider, dlyLbl);
         placeFx(fxRow.removeFromLeft(fxW), revSlider, revLbl);
         placeFx(fxRow, gritSlider, gritLbl);
@@ -953,8 +1087,8 @@ struct DustyDeckView::MixerStrip : public juce::Component
     DustyDeckView& owner;
 
     juce::Label title;
-    juce::Label gainLbl { {}, "GAIN" }, hiLbl { {}, "HI" }, midLbl { {}, "MID" }, loLbl { {}, "LOW" };
-    juce::Slider gainSlider, hiSlider, midSlider, loSlider;
+    juce::Label fltLbl { {}, "FLT" }, gainLbl { {}, "GAIN" }, hiLbl { {}, "HI" }, midLbl { {}, "MID" }, loLbl { {}, "LOW" };
+    juce::Slider fltSlider, gainSlider, hiSlider, midSlider, loSlider;
     juce::TextButton hpBtn { "HP" };
     juce::TextButton xfBtn { "T" };
     juce::TextButton muteBtn { "M" };
@@ -982,6 +1116,7 @@ struct DustyDeckView::MixerStrip : public juce::Component
             addAndMakeVisible(l);
         };
 
+        setupKnob(fltSlider, fltLbl, -1.0, 1.0, 0.0, [&dj, idx](float v) { dj.setFilter(idx, v); });
         setupKnob(gainSlider, gainLbl, 0.0, 1.5, 1.0, [&dj, idx](float v) { dj.setGain(idx, v); });
         setupKnob(hiSlider, hiLbl, 0.0, 1.0, 0.5, [&dj, idx](float v) { dj.setEqHigh(idx, v); });
         setupKnob(midSlider, midLbl, 0.0, 1.0, 0.5, [&dj, idx](float v) { dj.setEqMid(idx, v); });
@@ -1033,12 +1168,12 @@ struct DustyDeckView::MixerStrip : public juce::Component
         auto area = getLocalBounds().reduced(3, 5);
 
         // Anchor fader row at the bottom (compact height with visible channel meter)
-        const int faderH = juce::jlimit(120, 220, static_cast<int>(area.getHeight() * 0.28));
+        const int faderH = juce::jlimit(110, 200, static_cast<int>(area.getHeight() * 0.255));
         auto faderRow = area.removeFromBottom(faderH);
         meter->setBounds(faderRow.removeFromRight(14).reduced(0, 2));
         faderRow.removeFromRight(4);
         fader.setBounds(faderRow);
-        area.removeFromBottom(6);
+        area.removeFromBottom(5);
 
         // Assign / Mute row directly above fader
         auto btns = area.removeFromBottom(20);
@@ -1050,11 +1185,12 @@ struct DustyDeckView::MixerStrip : public juce::Component
 
         // Headphone-only send button
         hpBtn.setBounds(area.removeFromBottom(20));
-        area.removeFromBottom(6);
+        area.removeFromBottom(5);
 
-        // Place knobs bottom-up so extra space stays empty at the top
-        const int maxKnobArea = juce::jmax(160, area.getHeight() - 19);
-        const int knobH = juce::jlimit(44, 70, (maxKnobArea - 8) / 4);
+        // Reserve ~148 px at top for live 4-deck waveforms + 4 info cards, then size all 5 knobs equally
+        const int topReserved = juce::jlimit(124, 152, static_cast<int>(getHeight() * 0.21));
+        const int availKnobs = juce::jmax(190, area.getHeight() - topReserved - 22);
+        const int knobH = juce::jlimit(40, 62, (availKnobs - 10) / 5);
         auto placeKnobBottom = [&area](juce::Slider& s, juce::Label& l, int h)
         {
             auto cell = area.removeFromBottom(h);
@@ -1067,15 +1203,18 @@ struct DustyDeckView::MixerStrip : public juce::Component
         placeKnobBottom(hiSlider, hiLbl, knobH);
         placeKnobBottom(gainSlider, gainLbl, knobH);
 
+        // Channel label + FLT knob directly above CH A-D (matching blue markers)
+        title.setBounds(area.removeFromBottom(15));
         area.removeFromBottom(2);
-        title.setBounds(area.removeFromBottom(16));
+        placeKnobBottom(fltSlider, fltLbl, knobH);
     }
 };
 
 //==============================================================================
 DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
 {
-    setLookAndFeel(&localLookAndFeel);
+    localLookAndFeel = std::make_unique<DeckLookAndFeel>();
+    setLookAndFeel(localLookAndFeel->get());
 
     titleLabel.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
     addAndMakeVisible(titleLabel);
@@ -1223,24 +1362,24 @@ void DustyDeckView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Col
 void DustyDeckView::applyTheme()
 {
     const auto onAccent = accentCol.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white;
-    localLookAndFeel.setColour(juce::TextButton::buttonColourId, raisedCol);
-    localLookAndFeel.setColour(juce::TextButton::buttonOnColourId, accentCol);
-    localLookAndFeel.setColour(juce::TextButton::textColourOffId, textCol);
-    localLookAndFeel.setColour(juce::TextButton::textColourOnId, onAccent);
-    localLookAndFeel.setColour(juce::Slider::backgroundColourId, bgCol);
-    localLookAndFeel.setColour(juce::Slider::trackColourId, accentCol);
-    localLookAndFeel.setColour(juce::Slider::thumbColourId, textCol);
-    localLookAndFeel.setColour(juce::Slider::textBoxTextColourId, textCol);
-    localLookAndFeel.setColour(juce::Slider::textBoxBackgroundColourId, bgCol);
-    localLookAndFeel.setColour(juce::Slider::textBoxOutlineColourId, lineCol);
-    localLookAndFeel.setColour(juce::ComboBox::backgroundColourId, bgCol);
-    localLookAndFeel.setColour(juce::ComboBox::textColourId, textCol);
-    localLookAndFeel.setColour(juce::ComboBox::outlineColourId, lineCol);
-    localLookAndFeel.setColour(juce::ComboBox::arrowColourId, accentCol);
-    localLookAndFeel.setColour(juce::PopupMenu::backgroundColourId, panelCol);
-    localLookAndFeel.setColour(juce::PopupMenu::textColourId, textCol);
-    localLookAndFeel.setColour(juce::PopupMenu::highlightedBackgroundColourId, accentCol);
-    localLookAndFeel.setColour(juce::PopupMenu::highlightedTextColourId, onAccent);
+    localLookAndFeel->setColour(juce::TextButton::buttonColourId, raisedCol);
+    localLookAndFeel->setColour(juce::TextButton::buttonOnColourId, accentCol);
+    localLookAndFeel->setColour(juce::TextButton::textColourOffId, textCol);
+    localLookAndFeel->setColour(juce::TextButton::textColourOnId, onAccent);
+    localLookAndFeel->setColour(juce::Slider::backgroundColourId, bgCol);
+    localLookAndFeel->setColour(juce::Slider::trackColourId, accentCol);
+    localLookAndFeel->setColour(juce::Slider::thumbColourId, accentCol);
+    localLookAndFeel->setColour(juce::Slider::textBoxTextColourId, textCol);
+    localLookAndFeel->setColour(juce::Slider::textBoxBackgroundColourId, bgCol);
+    localLookAndFeel->setColour(juce::Slider::textBoxOutlineColourId, lineCol);
+    localLookAndFeel->setColour(juce::ComboBox::backgroundColourId, bgCol);
+    localLookAndFeel->setColour(juce::ComboBox::textColourId, textCol);
+    localLookAndFeel->setColour(juce::ComboBox::outlineColourId, lineCol);
+    localLookAndFeel->setColour(juce::ComboBox::arrowColourId, accentCol);
+    localLookAndFeel->setColour(juce::PopupMenu::backgroundColourId, panelCol);
+    localLookAndFeel->setColour(juce::PopupMenu::textColourId, textCol);
+    localLookAndFeel->setColour(juce::PopupMenu::highlightedBackgroundColourId, accentCol);
+    localLookAndFeel->setColour(juce::PopupMenu::highlightedTextColourId, onAccent);
 
     titleLabel.setColour(juce::Label::textColourId, accentCol);
     masterBpmLabel.setColour(juce::Label::textColourId, textCol);
@@ -1263,19 +1402,20 @@ void DustyDeckView::applyTheme()
         dc.bpmLabel.setColour(juce::Label::textColourId, dAcc);
         dc.tempoLabel.setColour(juce::Label::textColourId, dimCol);
         dc.fxLabel.setColour(juce::Label::textColourId, dimCol);
-        dc.fltLbl.setColour(juce::Label::textColourId, dimCol);
         dc.dlyLbl.setColour(juce::Label::textColourId, dimCol);
         dc.revLbl.setColour(juce::Label::textColourId, dimCol);
         dc.gritLbl.setColour(juce::Label::textColourId, dimCol);
-        styleRotary(dc.fltSlider, dAcc, raisedCol, textCol);
         styleRotary(dc.dlySlider, dAcc, raisedCol, textCol);
         styleRotary(dc.revSlider, dAcc, raisedCol, textCol);
         styleRotary(dc.gritSlider, dAcc, raisedCol, textCol);
         dc.tempoSlider.setColour(juce::Slider::trackColourId, dAcc);
+        dc.tempoSlider.setColour(juce::Slider::thumbColourId, dAcc);
         dc.repaint();
 
         auto& ms = *mixerStrips[static_cast<size_t>(i)];
         ms.title.setColour(juce::Label::textColourId, dAcc);
+        ms.fltLbl.setColour(juce::Label::textColourId, dimCol);
+        styleRotary(ms.fltSlider, dAcc, raisedCol, textCol);
         ms.gainLbl.setColour(juce::Label::textColourId, dimCol);
         ms.hiLbl.setColour(juce::Label::textColourId, dimCol);
         ms.midLbl.setColour(juce::Label::textColourId, dimCol);
@@ -1285,6 +1425,7 @@ void DustyDeckView::applyTheme()
         styleRotary(ms.midSlider, dAcc, raisedCol, textCol);
         styleRotary(ms.loSlider, dAcc, raisedCol, textCol);
         ms.fader.setColour(juce::Slider::trackColourId, dAcc);
+        ms.fader.setColour(juce::Slider::thumbColourId, dAcc);
         ms.meter->setColours(bgCol, dAcc, warnColour, lineCol);
         ms.repaint();
     }
@@ -1368,7 +1509,8 @@ void DustyDeckView::timerCallback()
         dc.masterBtn.setColour(juce::TextButton::buttonColourId, (i == md) ? dAcc : raisedCol);
         dc.masterBtn.setColour(juce::TextButton::textColourOffId, (i == md) ? onAcc : textCol);
 
-        dc.playBtn.setButtonText(st.playing ? "STOP" : "PLAY");
+        dc.playBtn.active = st.playing;
+        dc.playBtn.repaint();
         dc.playBtn.setColour(juce::TextButton::buttonColourId, st.playing ? dAcc : raisedCol);
         dc.playBtn.setColour(juce::TextButton::textColourOffId, st.playing ? onAcc : textCol);
 
@@ -1533,7 +1675,7 @@ void DustyDeckView::resized()
         liveWaveforms->setBounds(topHeadroom.removeFromTop(liveH));
 
     topHeadroom.removeFromTop(6);
-    auto topCards = topHeadroom.removeFromTop(46);
+    auto topCards = topHeadroom.removeFromTop(54);
     const int cardGap = 5;
     const int cardW = (topCards.getWidth() - cardGap * 3) / 4;
     if (mixerMasterCard != nullptr)

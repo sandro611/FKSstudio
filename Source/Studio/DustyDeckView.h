@@ -42,7 +42,8 @@ private:
     static juce::String formatTime(double seconds);
 
     StudioEngine& engine;
-    juce::LookAndFeel_V4 localLookAndFeel;
+    struct DeckLookAndFeel;
+    std::unique_ptr<DeckLookAndFeel> localLookAndFeel;
 
     // Header strip controls
     juce::Label titleLabel { {}, "DUSTYDECK  //  4-DECK DJ" };

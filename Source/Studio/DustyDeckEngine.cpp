@@ -254,9 +254,9 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     // Analyze up to 24 seconds from the middle for a reliable beat envelope.
     const int maxLen = juce::jmin(n, static_cast<int>(sr * 24.0));
     const int start = (n > maxLen * 2) ? (n / 3) : 0;
-    const int hop = juce::jmax(1, static_cast<int>(sr / 100.0)); // ~100 Hz envelope
+    const int hop = juce::jmax(1, static_cast<int>(sr / 200.0)); // ~200 Hz envelope for high-precision lag
     const int envLen = maxLen / hop;
-    if (envLen < 200)
+    if (envLen < 400)
         return 120.0;
 
     std::vector<float> env(static_cast<size_t>(envLen), 0.0f);
@@ -284,7 +284,10 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     const double envRate = sr / static_cast<double>(hop);
     const int minLag = juce::jmax(2, static_cast<int>(envRate * 60.0 / 180.0));
     const int maxLag = juce::jmin(envLen / 2, static_cast<int>(envRate * 60.0 / 70.0));
+    if (maxLag <= minLag)
+        return 120.0;
 
+    std::vector<double> scores(static_cast<size_t>(maxLag + 1), 0.0);
     double bestScore = -1.0;
     int bestLag = minLag;
     for (int lag = minLag; lag <= maxLag; ++lag)
@@ -293,12 +296,14 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
         const int limit = envLen - lag;
         for (int i = 0; i < limit; ++i)
             corr += static_cast<double>(onset[static_cast<size_t>(i)]) * onset[static_cast<size_t>(i + lag)];
-        // Prefer common DJ tempo range (100 - 150 BPM).
+        // Prefer common DJ tempo range (95 - 155 BPM)
         const double candBpm = 60.0 * envRate / static_cast<double>(lag);
-        const double weight = (candBpm >= 95.0 && candBpm <= 155.0) ? 1.15 : 1.0;
-        if (corr * weight > bestScore)
+        const double weight = (candBpm >= 95.0 && candBpm <= 155.0) ? 1.12 : 1.0;
+        const double sc = corr * weight;
+        scores[static_cast<size_t>(lag)] = sc;
+        if (sc > bestScore)
         {
-            bestScore = corr * weight;
+            bestScore = sc;
             bestLag = lag;
         }
     }
@@ -306,10 +311,79 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     if (bestScore <= 1.0e-6 || bestLag <= 0)
         return 120.0;
 
-    double bpm = 60.0 * envRate / static_cast<double>(bestLag);
+    // Parabolic sub-sample interpolation around bestLag for < 0.05 BPM precision
+    double exactLag = static_cast<double>(bestLag);
+    if (bestLag > minLag && bestLag < maxLag)
+    {
+        const double y0 = scores[static_cast<size_t>(bestLag - 1)];
+        const double y1 = scores[static_cast<size_t>(bestLag)];
+        const double y2 = scores[static_cast<size_t>(bestLag + 1)];
+        const double denom = (y0 - 2.0 * y1 + y2);
+        if (std::abs(denom) > 1.0e-12)
+        {
+            const double delta = 0.5 * (y0 - y2) / denom;
+            exactLag += juce::jlimit(-0.5, 0.5, delta);
+        }
+    }
+
+    double bpm = 60.0 * envRate / juce::jmax(1.0, exactLag);
     while (bpm < 78.0) bpm *= 2.0;
     while (bpm > 175.0) bpm *= 0.5;
-    return std::round(bpm * 10.0) / 10.0;
+    return std::round(bpm * 100.0) / 100.0;
+}
+
+double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, double sr, double bpm)
+{
+    const int n = buf.getNumSamples();
+    if (bpm < 40.0 || sr < 8000.0 || n < static_cast<int>(sr * 2.0))
+        return 0.0;
+
+    const double beatSamples = (60.0 / bpm) * sr;
+    const int hop = juce::jmax(1, static_cast<int>(sr / 200.0));
+    const double envRate = sr / static_cast<double>(hop);
+    const int maxLen = juce::jmin(n, static_cast<int>(sr * 24.0));
+    const int envLen = maxLen / hop;
+    if (envLen < 100)
+        return 0.0;
+
+    std::vector<float> env(static_cast<size_t>(envLen), 0.0f);
+    const int ch = buf.getNumChannels();
+    for (int e = 0; e < envLen; ++e)
+    {
+        const int p = e * hop;
+        float sum = 0.0f;
+        const int cnt = juce::jmin(hop, n - p);
+        for (int i = 0; i < cnt; ++i)
+        {
+            float s = buf.getSample(0, p + i);
+            if (ch > 1)
+                s = 0.5f * (s + buf.getSample(1, p + i));
+            sum += s * s;
+        }
+        env[static_cast<size_t>(e)] = std::sqrt(sum / static_cast<float>(juce::jmax(1, cnt)));
+    }
+
+    const double beatBins = beatSamples / static_cast<double>(hop);
+    const int numPhases = juce::jlimit(8, 256, static_cast<int>(std::round(beatBins)));
+    double bestEnergy = -1.0;
+    int bestPhase = 0;
+    for (int ph = 0; ph < numPhases; ++ph)
+    {
+        double eSum = 0.0;
+        const double startBin = (static_cast<double>(ph) / static_cast<double>(numPhases)) * beatBins;
+        for (double b = startBin; b < static_cast<double>(envLen - 1); b += beatBins)
+        {
+            const int idx = static_cast<int>(std::round(b));
+            if (idx > 0 && idx < envLen)
+                eSum += juce::jmax(0.0f, env[static_cast<size_t>(idx)] - env[static_cast<size_t>(idx - 1)]);
+        }
+        if (eSum > bestEnergy)
+        {
+            bestEnergy = eSum;
+            bestPhase = ph;
+        }
+    }
+    return (static_cast<double>(bestPhase) / static_cast<double>(numPhases)) * beatSamples;
 }
 
 double DustyDeckEngine::analyzeFileBpm(const juce::File& file)
@@ -371,6 +445,7 @@ bool DustyDeckEngine::startPreview(const juce::File& file, double& outBpm, juce:
         data->buffer.copyFrom(1, 0, data->buffer, 0, 0, static_cast<int>(loadSamples));
 
     data->detectedBpm = estimateBpm(data->buffer, data->sampleRate);
+    data->beatOffsetSample = estimateBeatOffset(data->buffer, data->sampleRate, data->detectedBpm);
     outBpm = data->detectedBpm;
 
     {
@@ -750,16 +825,63 @@ void DustyDeckEngine::syncDeckToMaster(int deck, double fallbackHostBpm)
 {
     if (deck < 0 || deck >= kNumDecks)
         return;
-    const int md = juce::jlimit(0, kNumDecks - 1, masterDeck.load(std::memory_order_relaxed));
-    double targetBpm = fallbackHostBpm;
-    if (deck != md)
-        targetBpm = getMasterBpm(fallbackHostBpm);
-    else
-        targetBpm = fallbackHostBpm;
+    const int md = masterDeck.load(std::memory_order_relaxed);
+    const bool hasMasterDeck = (md >= 0 && md < kNumDecks && deck != md);
+    const double targetBpm = hasMasterDeck ? getMasterBpm(fallbackHostBpm) : fallbackHostBpm;
 
-    const double det = decks[static_cast<size_t>(deck)].detectedBpm.load(std::memory_order_relaxed);
-    if (det > 20.0)
-        setTempoRatio(deck, static_cast<float>(targetBpm / det));
+    auto& d = decks[static_cast<size_t>(deck)];
+    const double det = d.detectedBpm.load(std::memory_order_relaxed);
+    if (det <= 20.0)
+        return;
+
+    // Match tempo cleanly including half-time / double-time tracks
+    double ratio = targetBpm / det;
+    if (ratio < 0.65) ratio *= 2.0;
+    else if (ratio > 1.45) ratio *= 0.5;
+    setTempoRatio(deck, static_cast<float>(ratio));
+
+    // Phase-align beat grid to the nearest beat matching Master Deck's exact beat phase
+    if (hasMasterDeck)
+    {
+        auto& m = decks[static_cast<size_t>(md)];
+        double mBeatLen = 0.0, mOffset = 0.0, mPos = m.playhead.load(std::memory_order_relaxed);
+        double dBeatLen = 0.0, dOffset = 0.0, dPos = d.playhead.load(std::memory_order_relaxed);
+        juce::int64 dTotal = 0;
+
+        {
+            const juce::SpinLock::ScopedTryLockType mLock(m.dataLock);
+            if (mLock.isLocked() && m.audio != nullptr && m.detectedBpm.load(std::memory_order_relaxed) > 20.0)
+            {
+                mBeatLen = (60.0 / m.detectedBpm.load(std::memory_order_relaxed)) * m.audio->sampleRate;
+                mOffset = m.audio->beatOffsetSample;
+            }
+        }
+        {
+            const juce::SpinLock::ScopedTryLockType dLock(d.dataLock);
+            if (dLock.isLocked() && d.audio != nullptr)
+            {
+                dBeatLen = (60.0 / det) * d.audio->sampleRate;
+                dOffset = d.audio->beatOffsetSample;
+                dTotal = d.audio->numSamples;
+            }
+        }
+
+        if (mBeatLen > 128.0 && dBeatLen > 128.0 && dTotal > 256)
+        {
+            double mPhase = std::fmod((mPos - mOffset) / mBeatLen, 1.0);
+            if (mPhase < 0.0) mPhase += 1.0;
+            double dPhase = std::fmod((dPos - dOffset) / dBeatLen, 1.0);
+            if (dPhase < 0.0) dPhase += 1.0;
+
+            double deltaPhase = mPhase - dPhase;
+            if (deltaPhase > 0.5) deltaPhase -= 1.0;
+            if (deltaPhase < -0.5) deltaPhase += 1.0;
+
+            const double snapped = juce::jlimit(0.0, static_cast<double>(dTotal - 1), dPos + deltaPhase * dBeatLen);
+            d.playhead.store(snapped, std::memory_order_relaxed);
+            d.stretchDirty.store(true, std::memory_order_relaxed);
+        }
+    }
 }
 
 void DustyDeckEngine::syncAllDecks(double fallbackHostBpm)

@@ -16,6 +16,7 @@ struct DustyDeckAudioData
     juce::int64 numSamples = 0;
     double durationSeconds = 0.0;
     double detectedBpm = 120.0;
+    double beatOffsetSample = 0.0;
     juce::String trackName;
     juce::String fullPath;
     std::vector<float> overviewPeaks;
@@ -244,6 +245,7 @@ private:
     };
 
     static double estimateBpm(const juce::AudioBuffer<float>& buf, double sr);
+    static double estimateBeatOffset(const juce::AudioBuffer<float>& buf, double sr, double bpm);
     static std::vector<float> buildOverview(const juce::AudioBuffer<float>& buf, int numBins);
     static void updatePeakAtomic(std::atomic<float>& target, float value) noexcept;
 
