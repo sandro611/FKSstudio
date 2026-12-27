@@ -267,9 +267,9 @@ public:
                     const double pxPerSec = static_cast<double>(inner.getWidth()) / 3.0;
                     const double firstRel = -beatOffsetSecs[idx];
                     g.setColour(juce::Colours::white.withAlpha(0.42f));
-                    for (int b = -8; b <= 8; ++b)
+                    for (int beatIdx = -8; beatIdx <= 8; ++beatIdx)
                     {
-                        const double t = firstRel + static_cast<double>(b) * period;
+                        const double t = firstRel + static_cast<double>(beatIdx) * period;
                         if (t < -1.5 || t > 1.5)
                             continue;
                         const float bx = cx + static_cast<float>(t * pxPerSec);

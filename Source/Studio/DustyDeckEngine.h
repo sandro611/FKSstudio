@@ -215,6 +215,7 @@ private:
         std::atomic<bool> muted { false };
         std::atomic<bool> pfl { false };
         std::atomic<bool> syncLocked { false };
+        std::atomic<double> beatOffsetSample { 0.0 };
         std::atomic<float> eqLow { 0.5f };
         std::atomic<float> eqMid { 0.5f };
         std::atomic<float> eqHigh { 0.5f };

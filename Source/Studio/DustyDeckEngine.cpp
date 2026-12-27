@@ -569,6 +569,7 @@ bool DustyDeckEngine::loadTrack(int deck, const juce::File& file, juce::String& 
     d.loopInSample.store(0.0, std::memory_order_relaxed);
     d.loopOutSample.store(0.0, std::memory_order_relaxed);
     d.detectedBpm.store(data->detectedBpm, std::memory_order_relaxed);
+    d.beatOffsetSample.store(data->beatOffsetSample, std::memory_order_relaxed);
     d.tempoRatio.store(1.0f, std::memory_order_relaxed);
     d.stretchDirty.store(true, std::memory_order_relaxed);
     {
@@ -815,9 +816,9 @@ void DustyDeckEngine::scaleBpm(int deck, double factor)
     {
         // Keep beat offset wrapped inside the new beat length
         const double beatLen = (60.0 / next) * d.audio->sampleRate;
-        double off = std::fmod(d.audio->beatOffsetSample, beatLen);
+        double off = std::fmod(d.beatOffsetSample.load(std::memory_order_relaxed), beatLen);
         if (off < 0.0) off += beatLen;
-        d.audio->beatOffsetSample = off;
+        d.beatOffsetSample.store(off, std::memory_order_relaxed);
     }
 }
 
@@ -836,7 +837,7 @@ void DustyDeckEngine::setBeatGridToPlayhead(int deck)
         const double beatLen = (60.0 / bpm) * d.audio->sampleRate;
         double off = std::fmod(ph, beatLen);
         if (off < 0.0) off += beatLen;
-        d.audio->beatOffsetSample = off;
+        d.beatOffsetSample.store(off, std::memory_order_relaxed);
     }
 }
 
@@ -939,7 +940,7 @@ void DustyDeckEngine::syncDeckToMaster(int deck, double fallbackHostBpm)
             if (m.audio != nullptr && m.detectedBpm.load(std::memory_order_relaxed) > 20.0)
             {
                 mBeatLen = (60.0 / m.detectedBpm.load(std::memory_order_relaxed)) * m.audio->sampleRate;
-                mOffset = m.audio->beatOffsetSample;
+                mOffset = m.beatOffsetSample.load(std::memory_order_relaxed);
             }
         }
         {
@@ -947,7 +948,7 @@ void DustyDeckEngine::syncDeckToMaster(int deck, double fallbackHostBpm)
             if (d.audio != nullptr)
             {
                 dBeatLen = (60.0 / det) * d.audio->sampleRate;
-                dOffset = d.audio->beatOffsetSample;
+                dOffset = d.beatOffsetSample.load(std::memory_order_relaxed);
                 dTotal = d.audio->numSamples;
             }
         }
@@ -1164,9 +1165,9 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
                     const double dBeat = (60.0 / dBpm) * d.audio->sampleRate;
                     if (mBeat > 128.0 && dBeat > 128.0)
                     {
-                        double mPh = std::fmod((m.playhead.load(std::memory_order_relaxed) - m.audio->beatOffsetSample) / mBeat, 1.0);
+                        double mPh = std::fmod((m.playhead.load(std::memory_order_relaxed) - m.beatOffsetSample.load(std::memory_order_relaxed)) / mBeat, 1.0);
                         if (mPh < 0.0) mPh += 1.0;
-                        double dPh = std::fmod((d.playhead.load(std::memory_order_relaxed) - d.audio->beatOffsetSample) / dBeat, 1.0);
+                        double dPh = std::fmod((d.playhead.load(std::memory_order_relaxed) - d.beatOffsetSample.load(std::memory_order_relaxed)) / dBeat, 1.0);
                         if (dPh < 0.0) dPh += 1.0;
                         double dp = mPh - dPh;
                         if (dp > 0.5) dp -= 1.0;
@@ -1510,7 +1511,7 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
     if (bpm > 20.0)
     {
         const double beatSamples = (60.0 / bpm) * sr;
-        double phMod = std::fmod(ph - d.audio->beatOffsetSample, beatSamples);
+        double phMod = std::fmod(ph - d.beatOffsetSample.load(std::memory_order_relaxed), beatSamples);
         if (phMod < 0.0) phMod += beatSamples;
         // Convert source-sample beat offset/period into real-time playback seconds
         outBeatOffsetSec = phMod / (sr * ratio);
@@ -1526,7 +1527,7 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
             if (mLock.isLocked() && m.audio != nullptr && mBpm > 20.0)
             {
                 const double mBeat = (60.0 / mBpm) * m.audio->sampleRate;
-                double mPh = std::fmod((m.playhead.load(std::memory_order_relaxed) - m.audio->beatOffsetSample) / mBeat, 1.0);
+                double mPh = std::fmod((m.playhead.load(std::memory_order_relaxed) - m.beatOffsetSample.load(std::memory_order_relaxed)) / mBeat, 1.0);
                 if (mPh < 0.0) mPh += 1.0;
                 const double dPh = phMod / beatSamples;
                 double dp = dPh - mPh;
