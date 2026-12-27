@@ -351,7 +351,8 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
     for (int lag = minLag; lag <= maxLag; ++lag)
     {
         double comb = rawCorr[static_cast<size_t>(lag)];
-        if (lag * 2 <= maxLag) comb += 0.50 * rawCorr[static_cast<size_t>(lag * 2)];
+        if (lag * 2 <= maxLag) comb += 0.45 * rawCorr[static_cast<size_t>(lag * 2)];
+        if (lag * 4 <= maxLag) comb += 0.25 * rawCorr[static_cast<size_t>(lag * 4)];
         const double candBpm = 60.0 * envRate / static_cast<double>(lag);
         const double weight = (candBpm >= 95.0 && candBpm <= 155.0) ? 1.12 : 1.0;
         const double sc = comb * weight;
@@ -401,7 +402,8 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
         return 0.0;
 
     const double beatBins = (60.0 / bpm) * envRate;
-    const int numPhases = juce::jlimit(16, 256, static_cast<int>(std::round(beatBins)));
+    const int numPhases = juce::jlimit(32, 256, static_cast<int>(std::round(beatBins)));
+    std::vector<double> phaseScores(static_cast<size_t>(numPhases), 0.0);
     double bestEnergy = -1.0;
     int bestPhase = 0;
 
@@ -420,15 +422,29 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
                       + 0.5f * onset[static_cast<size_t>(juce::jmin(envLen - 1, idx + 1))];
             }
         }
+        phaseScores[static_cast<size_t>(ph)] = eSum;
         if (eSum > bestEnergy)
         {
             bestEnergy = eSum;
             bestPhase = ph;
         }
     }
+
+    // Circular parabolic interpolation around bestPhase for sub-millisecond kick alignment
+    double exactPhase = static_cast<double>(bestPhase);
+    if (numPhases >= 4 && bestEnergy > 1.0e-8)
+    {
+        const double y0 = phaseScores[static_cast<size_t>((bestPhase + numPhases - 1) % numPhases)];
+        const double y1 = phaseScores[static_cast<size_t>(bestPhase)];
+        const double y2 = phaseScores[static_cast<size_t>((bestPhase + 1) % numPhases)];
+        const double denom = (y0 - 2.0 * y1 + y2);
+        if (std::abs(denom) > 1.0e-12)
+            exactPhase += juce::jlimit(-0.5, 0.5, 0.5 * (y0 - y2) / denom);
+    }
+
     const double beatSamples = (60.0 / bpm) * sr;
     const double rawOffset = static_cast<double>(startSample)
-                           + (static_cast<double>(bestPhase) / static_cast<double>(numPhases)) * beatSamples;
+                           + (exactPhase / static_cast<double>(numPhases)) * beatSamples;
     // Wrap modulo beatSamples back to the start of the track
     double wrapped = std::fmod(rawOffset, beatSamples);
     if (wrapped < 0.0) wrapped += beatSamples;
@@ -1135,8 +1151,13 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
                     double dp = masterStartPhase - dPh;
                     if (dp > 0.5) dp -= 1.0;
                     if (dp < -0.5) dp += 1.0;
-                    if (std::abs(dp) > 0.004)
-                        phaseBend = juce::jlimit(-0.035f, 0.035f, static_cast<float>(dp * 0.30));
+                    // Smooth dead-zone prevents pitch jitter near lock while pulling tightly (<0.5 ms)
+                    constexpr double kDeadZone = 0.001;
+                    if (std::abs(dp) > kDeadZone)
+                    {
+                        const double effErr = (dp > 0.0) ? (dp - kDeadZone) : (dp + kDeadZone);
+                        phaseBend = juce::jlimit(-0.030f, 0.030f, static_cast<float>(effErr * 0.22));
+                    }
                 }
             }
         }

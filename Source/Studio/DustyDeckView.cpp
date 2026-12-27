@@ -81,6 +81,138 @@ struct DustyDeckView::DeckLookAndFeel final : public juce::LookAndFeel_V4
 
         juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
     }
+
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, const float rotaryStartAngle, const float rotaryEndAngle,
+                          juce::Slider& slider) override
+    {
+        const auto kind = slider.getProperties()["fksKnobKind"].toString();
+        if (kind.isEmpty())
+        {
+            juce::LookAndFeel_V4::drawRotarySlider(g, x, y, width, height, sliderPos, rotaryStartAngle, rotaryEndAngle, slider);
+            return;
+        }
+
+        const float boundsSize = static_cast<float>(juce::jmin(width, height));
+        const float cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
+        const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+        const float radius = juce::jmax(8.0f, boundsSize * 0.5f - 3.0f);
+        const float midAngle = (rotaryStartAngle + rotaryEndAngle) * 0.5f;
+        const float toAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+        const auto fillCol = slider.findColour(juce::Slider::rotarySliderFillColourId);
+        const auto outlineCol = slider.findColour(juce::Slider::rotarySliderOutlineColourId);
+        const auto thumbCol = slider.findColour(juce::Slider::thumbColourId);
+
+        if (kind == "filter")
+        {
+            // Group 1 (FLT): Bipolar cyan-ring filter dial sweeping from 12 o'clock
+            const float arcR = radius - 1.5f;
+            juce::Path bgArc;
+            bgArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
+            g.setColour(juce::Colour(0xff232a34));
+            g.strokePath(bgArc, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            const float a0 = juce::jmin(midAngle, toAngle);
+            const float a1 = juce::jmax(midAngle, toAngle);
+            if (a1 - a0 > 0.02f)
+            {
+                juce::Path valArc;
+                valArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, a0, a1, true);
+                g.setColour(fillCol);
+                g.strokePath(valArc, juce::PathStrokeType(3.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // Center 12 o'clock detent tick
+            const float tIn = arcR - 4.0f;
+            const float tOut = arcR + 2.5f;
+            g.setColour(fillCol.withAlpha(0.75f));
+            g.drawLine(cx, cy - tIn, cx, cy - tOut, 1.4f);
+
+            // Recessed flat dial cap with clean ring border
+            const float capR = radius * 0.68f;
+            g.setColour(juce::Colour(0xff141920));
+            g.fillEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
+            g.setColour(fillCol.withAlpha(0.55f));
+            g.drawEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.2f);
+
+            // Crisp pointer bar
+            const float sinA = std::sin(toAngle);
+            const float cosA = -std::cos(toAngle);
+            g.setColour(thumbCol);
+            g.drawLine(cx + sinA * (capR * 0.28f), cy + cosA * (capR * 0.28f),
+                       cx + sinA * (capR * 0.90f), cy + cosA * (capR * 0.90f), 2.2f);
+            return;
+        }
+
+        if (kind == "gain")
+        {
+            // Group 2 (GAIN): Knurled amber trim knob with perimeter tick ring and glowing dot
+            const float tickIn = radius - 3.0f;
+            const float tickOut = radius + 0.5f;
+            constexpr int kTicks = 11;
+            for (int t = 0; t < kTicks; ++t)
+            {
+                const float frac = static_cast<float>(t) / static_cast<float>(kTicks - 1);
+                const float ang = rotaryStartAngle + frac * (rotaryEndAngle - rotaryStartAngle);
+                const bool lit = (frac <= sliderPos + 0.005f);
+                g.setColour(lit ? fillCol : outlineCol.withAlpha(0.45f));
+                g.drawLine(cx + std::sin(ang) * tickIn, cy - std::cos(ang) * tickIn,
+                           cx + std::sin(ang) * tickOut, cy - std::cos(ang) * tickOut,
+                           (t == 7) ? 2.0f : 1.3f);
+            }
+
+            // Heavy metallic trim body
+            const float capR = radius * 0.72f;
+            g.setColour(juce::Colour(0xff26211c));
+            g.fillEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
+            g.setColour(fillCol.withAlpha(0.70f));
+            g.drawEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.5f);
+
+            // Inner bevel ring
+            const float innerR = capR * 0.68f;
+            g.setColour(juce::Colours::black.withAlpha(0.45f));
+            g.drawEllipse(cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f, 1.0f);
+
+            // Indicator dot near cap rim
+            const float dotR = capR * 0.64f;
+            const float dx = cx + std::sin(toAngle) * dotR;
+            const float dy = cy - std::cos(toAngle) * dotR;
+            g.setColour(thumbCol);
+            g.fillEllipse(dx - 2.6f, dy - 2.6f, 5.2f, 5.2f);
+            return;
+        }
+
+        // Group 3 (EQ: HI / MID / LOW): Classic center-detent mixer EQ knob with theme arc
+        const float arcR = radius - 1.2f;
+        juce::Path track;
+        track.addCentredArc(cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
+        g.setColour(outlineCol.withAlpha(0.45f));
+        g.strokePath(track, juce::PathStrokeType(2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        const float a0 = juce::jmin(midAngle, toAngle);
+        const float a1 = juce::jmax(midAngle, toAngle);
+        if (a1 - a0 > 0.02f)
+        {
+            juce::Path valArc;
+            valArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, a0, a1, true);
+            g.setColour(fillCol);
+            g.strokePath(valArc, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // Cylindrical matte EQ cap with subtle silver rim
+        const float capR = radius * 0.66f;
+        g.setColour(juce::Colour(0xff1e2228));
+        g.fillEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
+        g.setColour(juce::Colour(0xff6b7585).withAlpha(0.75f));
+        g.drawEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.0f);
+
+        // Clean indicator notch from edge inward
+        const float sinA = std::sin(toAngle);
+        const float cosA = -std::cos(toAngle);
+        g.setColour(thumbCol);
+        g.drawLine(cx + sinA * (capR * 0.15f), cy + cosA * (capR * 0.15f),
+                   cx + sinA * (capR * 0.94f), cy + cosA * (capR * 0.94f), 2.0f);
+    }
 };
 
 namespace
@@ -768,9 +900,70 @@ struct DustyDeckView::DeckCard : public juce::Component
     juce::TextButton bpmHalfBtn { "/2" };
     juce::TextButton bpmDblBtn  { "x2" };
     juce::TextButton gridBtn    { "GRID" };
-    juce::TextButton hpBtn      { "HP" };
-    juce::TextButton masterBtn  { "MST" };
-    juce::TextButton loadBtn   { "LOAD" };
+    struct IconHeaderBtn final : public juce::TextButton
+    {
+        enum Kind { Hp, Master, Load };
+        Kind kind;
+        explicit IconHeaderBtn(Kind k, const juce::String& name) : juce::TextButton(name), kind(k) {}
+
+        void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            auto bg = findColour(juce::TextButton::buttonColourId);
+            if (down) bg = bg.darker(0.15f);
+            else if (highlighted) bg = bg.brighter(0.12f);
+            const auto fg = findColour(juce::TextButton::textColourOffId);
+
+            g.setColour(bg);
+            g.fillRoundedRectangle(b, 4.0f);
+            g.setColour(fg.withAlpha(0.24f));
+            g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
+
+            const float cx = b.getCentreX();
+            const float cy = b.getCentreY();
+            g.setColour(fg);
+
+            if (kind == Hp)
+            {
+                // Headphones headband arc + L/R earcups
+                juce::Path band;
+                band.addCentredArc(cx, cy + 0.5f, 6.2f, 6.2f, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+                g.strokePath(band, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.fillRoundedRectangle(cx - 7.8f, cy - 0.5f, 3.4f, 6.8f, 1.4f);
+                g.fillRoundedRectangle(cx + 4.4f, cy - 0.5f, 3.4f, 6.8f, 1.4f);
+            }
+            else if (kind == Master)
+            {
+                // 3-point Master Crown symbol
+                juce::Path crown;
+                crown.startNewSubPath(cx - 7.2f, cy + 4.0f);
+                crown.lineTo(cx - 7.2f, cy - 3.5f);
+                crown.lineTo(cx - 3.2f, cy + 0.2f);
+                crown.lineTo(cx, cy - 5.5f);
+                crown.lineTo(cx + 3.2f, cy + 0.2f);
+                crown.lineTo(cx + 7.2f, cy - 3.5f);
+                crown.lineTo(cx + 7.2f, cy + 4.0f);
+                crown.closeSubPath();
+                g.fillPath(crown);
+                g.fillRoundedRectangle(cx - 7.2f, cy + 5.0f, 14.4f, 1.8f, 0.8f);
+            }
+            else
+            {
+                // Folder + upward load arrow symbol
+                g.fillRoundedRectangle(cx - 7.2f, cy - 2.2f, 14.4f, 8.2f, 1.5f);
+                g.fillRoundedRectangle(cx - 7.2f, cy - 4.8f, 6.0f, 3.4f, 1.0f);
+                g.setColour(bg);
+                g.fillRect(cx - 1.1f, cy - 0.2f, 2.2f, 4.6f);
+                juce::Path arrow;
+                arrow.addTriangle(cx, cy - 2.0f, cx - 3.6f, cy + 1.4f, cx + 3.6f, cy + 1.4f);
+                g.fillPath(arrow);
+            }
+        }
+    };
+
+    IconHeaderBtn hpBtn     { IconHeaderBtn::Hp,     "HP"   };
+    IconHeaderBtn masterBtn { IconHeaderBtn::Master, "MST"  };
+    IconHeaderBtn loadBtn   { IconHeaderBtn::Load,   "LOAD" };
     juce::TextButton ejectBtn  { "X" };
 
     std::unique_ptr<WaveformDropZone> waveform;
@@ -1038,25 +1231,25 @@ struct DustyDeckView::DeckCard : public juce::Component
         auto area = getLocalBounds().reduced(8, 8);
         area.removeFromTop(2);
 
-        // Header row
-        auto hdr = area.removeFromTop(22);
+        // Header row (enlarged symbol buttons for HP / MST / LOAD)
+        auto hdr = area.removeFromTop(26);
         badgeLabel.setBounds(hdr.removeFromLeft(24));
         hdr.removeFromLeft(4);
-        ejectBtn.setBounds(hdr.removeFromRight(22));
+        ejectBtn.setBounds(hdr.removeFromRight(24));
         hdr.removeFromRight(3);
-        loadBtn.setBounds(hdr.removeFromRight(42));
+        loadBtn.setBounds(hdr.removeFromRight(34));
         hdr.removeFromRight(3);
-        masterBtn.setBounds(hdr.removeFromRight(36));
+        masterBtn.setBounds(hdr.removeFromRight(32));
         hdr.removeFromRight(3);
-        hpBtn.setBounds(hdr.removeFromRight(30));
+        hpBtn.setBounds(hdr.removeFromRight(32));
         hdr.removeFromRight(6);
-        gridBtn.setBounds(hdr.removeFromRight(34));
+        gridBtn.setBounds(hdr.removeFromRight(40));
         hdr.removeFromRight(2);
-        bpmDblBtn.setBounds(hdr.removeFromRight(22));
+        bpmDblBtn.setBounds(hdr.removeFromRight(26));
         hdr.removeFromRight(2);
-        bpmHalfBtn.setBounds(hdr.removeFromRight(22));
+        bpmHalfBtn.setBounds(hdr.removeFromRight(26));
         hdr.removeFromRight(4);
-        bpmLabel.setBounds(hdr.removeFromRight(66));
+        bpmLabel.setBounds(hdr.removeFromRight(64));
         hdr.removeFromRight(4);
         trackLabel.setBounds(hdr);
 
@@ -1489,14 +1682,22 @@ void DustyDeckView::applyTheme()
         dc.repaint();
 
         auto& ms = *mixerStrips[static_cast<size_t>(i)];
+        const auto fltAccent = juce::Colour(0xff29b6f6);   // Distinct cyan for FLT group (orange marks)
+        const auto gainAccent = juce::Colour(0xffff9f1c);  // Distinct amber for GAIN group (red marks)
+        ms.fltSlider.getProperties().set("fksKnobKind", "filter");
+        ms.gainSlider.getProperties().set("fksKnobKind", "gain");
+        ms.hiSlider.getProperties().set("fksKnobKind", "eq");
+        ms.midSlider.getProperties().set("fksKnobKind", "eq");
+        ms.loSlider.getProperties().set("fksKnobKind", "eq");
+
         ms.title.setColour(juce::Label::textColourId, dAcc);
-        ms.fltLbl.setColour(juce::Label::textColourId, dimCol);
-        styleRotary(ms.fltSlider, dAcc, raisedCol, textCol);
-        ms.gainLbl.setColour(juce::Label::textColourId, dimCol);
+        ms.fltLbl.setColour(juce::Label::textColourId, fltAccent.withAlpha(0.85f));
+        styleRotary(ms.fltSlider, fltAccent, raisedCol, textCol);
+        ms.gainLbl.setColour(juce::Label::textColourId, gainAccent.withAlpha(0.85f));
         ms.hiLbl.setColour(juce::Label::textColourId, dimCol);
         ms.midLbl.setColour(juce::Label::textColourId, dimCol);
         ms.loLbl.setColour(juce::Label::textColourId, dimCol);
-        styleRotary(ms.gainSlider, dAcc, raisedCol, textCol);
+        styleRotary(ms.gainSlider, gainAccent, raisedCol, textCol);
         styleRotary(ms.hiSlider, dAcc, raisedCol, textCol);
         styleRotary(ms.midSlider, dAcc, raisedCol, textCol);
         styleRotary(ms.loSlider, dAcc, raisedCol, textCol);
