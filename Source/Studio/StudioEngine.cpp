@@ -768,6 +768,22 @@ void StudioEngine::loadSettings()
         headphoneDeviceOutChannel.store(juce::jmax(0, xml->getIntAttribute("headphoneDeviceOutChannel", 0)), std::memory_order_relaxed);
         headphoneDeviceType = xml->getStringAttribute("headphoneDeviceType");
         headphoneDeviceName = xml->getStringAttribute("headphoneDeviceName");
+        setDjControllerInput(xml->getStringAttribute("djControllerId"));
+        if (auto* mapEl = xml->getChildByName("djMidiMap"))
+        {
+            const juce::ScopedLock sl(djMidiLock);
+            djMidiMappings.clear();
+            for (auto* item : mapEl->getChildWithTagNameIterator("map"))
+            {
+                DjMidiMapping m;
+                m.targetId = item->getStringAttribute("target");
+                m.channel = juce::jlimit(1, 16, item->getIntAttribute("ch", 1));
+                m.type = item->getIntAttribute("type", 1);
+                m.number = item->getIntAttribute("num", -1);
+                if (m.targetId.isNotEmpty() && m.number >= 0 && m.number <= 127)
+                    djMidiMappings.push_back(m);
+            }
+        }
         vst3Directories.clear();
         for (auto* dirXml : xml->getChildWithTagNameIterator("VST3DIR"))
         {
@@ -794,6 +810,19 @@ bool StudioEngine::saveAudioSettingsAsDefault()
     root.setAttribute("headphoneDeviceOutChannel", headphoneDeviceOutChannel.load(std::memory_order_relaxed));
     root.setAttribute("headphoneDeviceType", headphoneDeviceType);
     root.setAttribute("headphoneDeviceName", headphoneDeviceName);
+    root.setAttribute("djControllerId", djControllerId);
+    {
+        auto* mapEl = root.createNewChildElement("djMidiMap");
+        const juce::ScopedLock sl(djMidiLock);
+        for (const auto& m : djMidiMappings)
+        {
+            auto* item = mapEl->createNewChildElement("map");
+            item->setAttribute("target", m.targetId);
+            item->setAttribute("ch", m.channel);
+            item->setAttribute("type", m.type);
+            item->setAttribute("num", m.number);
+        }
+    }
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -820,6 +849,19 @@ void StudioEngine::saveSettings() const
     root.setAttribute("headphoneDeviceOutChannel", headphoneDeviceOutChannel.load(std::memory_order_relaxed));
     root.setAttribute("headphoneDeviceType", headphoneDeviceType);
     root.setAttribute("headphoneDeviceName", headphoneDeviceName);
+    root.setAttribute("djControllerId", djControllerId);
+    {
+        auto* mapEl = root.createNewChildElement("djMidiMap");
+        const juce::ScopedLock sl(djMidiLock);
+        for (const auto& m : djMidiMappings)
+        {
+            auto* item = mapEl->createNewChildElement("map");
+            item->setAttribute("target", m.targetId);
+            item->setAttribute("ch", m.channel);
+            item->setAttribute("type", m.type);
+            item->setAttribute("num", m.number);
+        }
+    }
     for (const auto& dir : vst3Directories)
         root.createNewChildElement("VST3DIR")->setAttribute("path", dir);
 
@@ -2099,6 +2141,224 @@ void StudioEngine::setClockOutput(const juce::String& deviceIdentifier)
         clockOutId = deviceIdentifier;
         clockOut->startBackgroundThread();
     }
+}
+
+struct StudioEngine::DjControllerBridge final : public juce::MidiInputCallback
+{
+    StudioEngine& owner;
+    std::unique_ptr<juce::MidiInput> input;
+
+    explicit DjControllerBridge(StudioEngine& o) : owner(o) {}
+    ~DjControllerBridge() override { close(); }
+
+    void close()
+    {
+        if (input != nullptr)
+            input->stop();
+        input.reset();
+    }
+
+    bool open(const juce::String& deviceId)
+    {
+        close();
+        if (deviceId.isEmpty())
+            return false;
+        input = juce::MidiInput::openDevice(deviceId, this);
+        if (input == nullptr)
+            return false;
+        input->start();
+        return true;
+    }
+
+    void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& msg) override
+    {
+        int type = -1;
+        int number = -1;
+        float value = 0.0f;
+        bool triggered = false;
+        if (msg.isController())
+        {
+            type = 1;
+            number = msg.getControllerNumber();
+            value = static_cast<float>(msg.getControllerValue()) / 127.0f;
+            triggered = (msg.getControllerValue() >= 64);
+        }
+        else if (msg.isNoteOn())
+        {
+            type = 0;
+            number = msg.getNoteNumber();
+            value = static_cast<float>(msg.getVelocity()) / 127.0f;
+            triggered = (msg.getVelocity() > 0);
+        }
+        else
+        {
+            return;
+        }
+
+        const int ch = msg.getChannel();
+        const juce::String eventDesc = "Ch " + juce::String(ch) + (type == 1 ? " CC " : " Note ") + juce::String(number);
+
+        juce::String learnedTarget;
+        std::vector<juce::String> matchedTargets;
+        {
+            const juce::ScopedLock sl(owner.djMidiLock);
+            owner.djMidiLastEvent = eventDesc;
+            if (owner.djMidiLearnTarget.isNotEmpty() && (type == 1 || triggered))
+            {
+                learnedTarget = owner.djMidiLearnTarget;
+                owner.djMidiLearnTarget.clear();
+                bool updated = false;
+                for (auto& m : owner.djMidiMappings)
+                {
+                    if (m.targetId == learnedTarget)
+                    {
+                        m.channel = ch;
+                        m.type = type;
+                        m.number = number;
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated)
+                    owner.djMidiMappings.push_back({ learnedTarget, ch, type, number });
+            }
+            else
+            {
+                for (const auto& m : owner.djMidiMappings)
+                {
+                    if (m.channel == ch && m.type == type && m.number == number)
+                        matchedTargets.push_back(m.targetId);
+                }
+            }
+        }
+
+        if (learnedTarget.isNotEmpty())
+        {
+            juce::MessageManager::callAsync([&o = owner] { o.saveSettings(); });
+            return;
+        }
+        for (const auto& tid : matchedTargets)
+            owner.applyDjMidiMapping(tid, value, triggered);
+    }
+};
+
+void StudioEngine::applyDjMidiMapping(const juce::String& targetId, float normValue, bool triggered)
+{
+    auto& dj = dustyDeck;
+    if (targetId == "crossfader")   { dj.setCrossfader(normValue * 2.0f - 1.0f); return; }
+    if (targetId == "hp_level")     { dj.setHeadphoneGain(normValue * 1.5f); return; }
+    if (targetId == "master_gain")  { dj.setMasterGain(normValue * 1.5f); return; }
+
+    int deck = -1;
+    juce::String param;
+    if (targetId.startsWith("deck_a_"))      { deck = 0; param = targetId.substring(7); }
+    else if (targetId.startsWith("deck_b_")) { deck = 1; param = targetId.substring(7); }
+    else if (targetId.startsWith("deck_c_")) { deck = 2; param = targetId.substring(7); }
+    else if (targetId.startsWith("deck_d_")) { deck = 3; param = targetId.substring(7); }
+    if (deck < 0)
+        return;
+
+    if (param == "play" && triggered)   { dj.togglePlay(deck); }
+    else if (param == "cue" && triggered)  { dj.setMainCue(deck); }
+    else if (param == "sync" && triggered) { dj.syncDeckToMaster(deck, getTempo()); }
+    else if (param == "master" && triggered) { dj.toggleMasterDeck(deck); }
+    else if (param == "hp" && triggered)   { dj.setPfl(deck, !dj.isPfl(deck)); }
+    else if (param == "fader")   { dj.setFader(deck, normValue); }
+    else if (param == "gain")    { dj.setGain(deck, normValue * 1.5f); }
+    else if (param == "eq_hi")   { dj.setEqHigh(deck, normValue); }
+    else if (param == "eq_mid")  { dj.setEqMid(deck, normValue); }
+    else if (param == "eq_low")  { dj.setEqLow(deck, normValue); }
+    else if (param == "filter")  { dj.setFilter(deck, normValue * 2.0f - 1.0f); }
+    else if (param == "tempo")   { dj.setTempoRatio(deck, 0.50f + normValue * 1.00f); }
+    else if (param == "dly")     { dj.setDelayMix(deck, normValue); }
+    else if (param == "rev")     { dj.setReverbMix(deck, normValue); }
+    else if (param == "grit")    { dj.setGritMix(deck, normValue); }
+    else if (param == "flanger") { dj.setFlangerMix(deck, normValue); }
+    else if (param == "stutter") { dj.setStutterMix(deck, normValue); }
+    else if (param == "browse_up" && triggered)   { dj.postBrowseDelta(deck, -1); }
+    else if (param == "browse_down" && triggered) { dj.postBrowseDelta(deck, 1); }
+    else if (param == "browse_scroll")            { dj.postBrowseScrollNorm(deck, normValue); }
+    else if (param == "browse_load" && triggered) { dj.postBrowseLoad(deck); }
+}
+
+void StudioEngine::setDjControllerInput(const juce::String& deviceIdentifier)
+{
+    if (djControllerBridge == nullptr)
+        djControllerBridge = std::make_unique<DjControllerBridge>(*this);
+    djControllerId = deviceIdentifier;
+    if (deviceIdentifier.isEmpty())
+    {
+        djControllerBridge->close();
+        djControllerStatus = "Not connected";
+    }
+    else if (djControllerBridge->open(deviceIdentifier))
+    {
+        djControllerStatus = "Connected";
+        for (const auto& info : juce::MidiInput::getAvailableDevices())
+            if (info.identifier == deviceIdentifier)
+                djControllerStatus = "Connected: " + info.name;
+    }
+    else
+    {
+        djControllerStatus = "Device unavailable";
+    }
+    saveSettings();
+}
+
+void StudioEngine::beginDjMidiLearn(const juce::String& targetId)
+{
+    const juce::ScopedLock sl(djMidiLock);
+    djMidiLearnTarget = targetId;
+}
+
+void StudioEngine::cancelDjMidiLearn()
+{
+    const juce::ScopedLock sl(djMidiLock);
+    djMidiLearnTarget.clear();
+}
+
+bool StudioEngine::isDjMidiLearning() const
+{
+    const juce::ScopedLock sl(djMidiLock);
+    return djMidiLearnTarget.isNotEmpty();
+}
+
+juce::String StudioEngine::getDjMidiLearnTarget() const
+{
+    const juce::ScopedLock sl(djMidiLock);
+    return djMidiLearnTarget;
+}
+
+void StudioEngine::clearDjMidiMapping(const juce::String& targetId)
+{
+    {
+        const juce::ScopedLock sl(djMidiLock);
+        djMidiMappings.erase(std::remove_if(djMidiMappings.begin(), djMidiMappings.end(),
+                                            [&](const DjMidiMapping& m) { return m.targetId == targetId; }),
+                             djMidiMappings.end());
+    }
+    saveSettings();
+}
+
+void StudioEngine::clearAllDjMidiMappings()
+{
+    {
+        const juce::ScopedLock sl(djMidiLock);
+        djMidiMappings.clear();
+    }
+    saveSettings();
+}
+
+std::vector<StudioEngine::DjMidiMapping> StudioEngine::getDjMidiMappings() const
+{
+    const juce::ScopedLock sl(djMidiLock);
+    return djMidiMappings;
+}
+
+juce::String StudioEngine::getDjMidiLastEvent() const
+{
+    const juce::ScopedLock sl(djMidiLock);
+    return djMidiLastEvent;
 }
 
 void StudioEngine::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message)

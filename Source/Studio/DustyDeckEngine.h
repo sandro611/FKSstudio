@@ -201,6 +201,40 @@ public:
                         std::array<DustyDeckBandPeak, 128>* outBands = nullptr) const;
     bool isSyncLocked(int deck) const;
 
+    // External DJ controller hooks for per-deck mini track browsers
+    void postBrowseDelta(int deck, int delta)
+    {
+        if (deck >= 0 && deck < kNumDecks)
+            decks[static_cast<size_t>(deck)].browseDelta.fetch_add(delta, std::memory_order_relaxed);
+    }
+    void postBrowseScrollNorm(int deck, float norm)
+    {
+        if (deck >= 0 && deck < kNumDecks)
+            decks[static_cast<size_t>(deck)].browseScrollNorm.store(juce::jlimit(0.0f, 1.0f, norm), std::memory_order_relaxed);
+    }
+    void postBrowseLoad(int deck)
+    {
+        if (deck >= 0 && deck < kNumDecks)
+            decks[static_cast<size_t>(deck)].browseLoadReq.store(true, std::memory_order_relaxed);
+    }
+    int consumeBrowseDelta(int deck)
+    {
+        return (deck >= 0 && deck < kNumDecks)
+            ? decks[static_cast<size_t>(deck)].browseDelta.exchange(0, std::memory_order_relaxed)
+            : 0;
+    }
+    float consumeBrowseScrollNorm(int deck)
+    {
+        return (deck >= 0 && deck < kNumDecks)
+            ? decks[static_cast<size_t>(deck)].browseScrollNorm.exchange(-1.0f, std::memory_order_relaxed)
+            : -1.0f;
+    }
+    bool consumeBrowseLoad(int deck)
+    {
+        return (deck >= 0 && deck < kNumDecks)
+            && decks[static_cast<size_t>(deck)].browseLoadReq.exchange(false, std::memory_order_relaxed);
+    }
+
     // Master headphone cue output level (0..1.5)
     void setHeadphoneGain(float gain);
     float getHeadphoneGain() const { return headphoneGain.load(std::memory_order_relaxed); }
@@ -216,6 +250,8 @@ public:
     double getRecordingSeconds() const;
     juce::String getLastRecordingPath() const;
     void consumeMasterPeaks(float& outL, float& outR);
+    void consumeHeadphonePeaks(float& outL, float& outR);
+    void consumeHeadphonePeaks(float& outL, float& outR);
     double getMasterBpm(double fallbackHostBpm) const;
 
 private:
@@ -264,6 +300,9 @@ private:
         std::atomic<int> gritMode { 1 };     // default MID
         std::atomic<int> flangerRate { 1 };  // default M
         std::atomic<int> stutterRate { 1 };  // default 1/8 beat
+        std::atomic<int> browseDelta { 0 };
+        std::atomic<float> browseScrollNorm { -1.0f };
+        std::atomic<bool> browseLoadReq { false };
 
         std::atomic<float> peakL { 0.0f };
         std::atomic<float> peakR { 0.0f };
@@ -314,6 +353,10 @@ private:
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
+    std::atomic<float> hpPeakL { 0.0f };
+    std::atomic<float> hpPeakR { 0.0f };
+    std::atomic<float> hpPeakL { 0.0f };
+    std::atomic<float> hpPeakR { 0.0f };
     std::atomic<float> headphoneGain { 1.0f };
 
     // Live stereo image scope ring buffer

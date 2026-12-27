@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <thread>
 
 namespace studio
 {
@@ -645,10 +647,23 @@ public:
         addAndMakeVisible(knob);
     }
 
+    void setLevel(float peakL, float peakR)
+    {
+        const float nextL = juce::jmax(peakL, smoothedL * 0.80f);
+        const float nextR = juce::jmax(peakR, smoothedR * 0.80f);
+        if (std::abs(nextL - smoothedL) > 0.005f || std::abs(nextR - smoothedR) > 0.005f)
+        {
+            smoothedL = nextL;
+            smoothedR = nextR;
+            repaint();
+        }
+    }
+
     void setTheme(juce::Colour bg, juce::Colour line, juce::Colour dim, juce::Colour acc)
     {
         bgCol = bg;
         lineCol = line;
+        accCol = acc;
         lbl.setColour(juce::Label::textColourId, dim);
         knob.setColour(juce::Slider::rotarySliderFillColourId, acc);
         repaint();
@@ -661,11 +676,33 @@ public:
         g.fillRoundedRectangle(b, 5.0f);
         g.setColour(lineCol);
         g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+
+        // Live horizontal stereo LED meter bar along bottom edge (under HP LVL)
+        const auto bar = b.reduced(6.0f, 3.0f).removeFromBottom(8.0f);
+        const int segs = 12;
+        const float gap = 1.5f;
+        const float sw = (bar.getWidth() - gap * static_cast<float>(segs - 1)) / static_cast<float>(segs);
+        const float lvL = juce::jlimit(0.0f, 1.0f, smoothedL);
+        const float lvR = juce::jlimit(0.0f, 1.0f, smoothedR);
+        const float rowH = 3.2f;
+        for (int s = 0; s < segs; ++s)
+        {
+            const float sx = bar.getX() + static_cast<float>(s) * (sw + gap);
+            const float thr = static_cast<float>(s + 1) / static_cast<float>(segs);
+            const auto segCol = (s >= 10) ? juce::Colour(0xffe63946)
+                              : (s >= 8)  ? juce::Colour(0xffffb703)
+                                          : accCol;
+            g.setColour(lvL >= thr ? segCol : juce::Colour(0xff232830));
+            g.fillRoundedRectangle(sx, bar.getY(), sw, rowH, 0.8f);
+            g.setColour(lvR >= thr ? segCol : juce::Colour(0xff232830));
+            g.fillRoundedRectangle(sx, bar.getY() + rowH + 1.4f, sw, rowH, 0.8f);
+        }
     }
 
     void resized() override
     {
         auto inner = getLocalBounds().reduced(1, 1);
+        inner.removeFromBottom(12); // reserve space for horizontal L/R HP meter bar
         lbl.setBounds(inner.removeFromBottom(10));
         const int sz = juce::jmin(inner.getWidth(), inner.getHeight() + 2);
         knob.setBounds(inner.withSizeKeepingCentre(sz, sz));
@@ -675,8 +712,11 @@ private:
     DustyDeckEngine& dj;
     juce::Label lbl { {}, "HP LVL" };
     juce::Slider knob;
+    float smoothedL = 0.0f;
+    float smoothedR = 0.0f;
     juce::Colour bgCol { 0xff111317 };
     juce::Colour lineCol { 0xff2b3340 };
+    juce::Colour accCol { 0xff66dd55 };
 };
 
 //==============================================================================
@@ -1110,6 +1150,370 @@ struct DustyDeckView::DeckCard : public juce::Component
     std::array<juce::TextButton, 5> autoLoopBtns;
     const double autoLoopVals[5] = { 0.5, 1.0, 2.0, 4.0, 8.0 };
 
+    struct MiniIconBtn final : public juce::TextButton
+    {
+        enum Icon { Dir, Up, Refresh, Analyze, Prev, Next, Load };
+        Icon icon;
+        explicit MiniIconBtn(Icon i, const juce::String& name) : juce::TextButton(name), icon(i) {}
+
+        void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            auto bg = findColour(juce::TextButton::buttonColourId);
+            if (down) bg = bg.darker(0.18f);
+            else if (highlighted) bg = bg.brighter(0.14f);
+            const auto fg = findColour(juce::TextButton::textColourOffId);
+            g.setColour(bg);
+            g.fillRoundedRectangle(b, 3.0f);
+            g.setColour(fg.withAlpha(0.20f));
+            g.drawRoundedRectangle(b.reduced(0.5f), 3.0f, 0.8f);
+
+            const float cx = b.getCentreX();
+            const float cy = b.getCentreY();
+            g.setColour(fg);
+            if (icon == Dir)
+            {
+                g.fillRoundedRectangle(cx - 5.0f, cy - 1.5f, 10.0f, 5.5f, 1.0f);
+                g.fillRoundedRectangle(cx - 5.0f, cy - 3.6f, 4.4f, 2.5f, 0.8f);
+            }
+            else if (icon == Up)
+            {
+                juce::Path p;
+                p.addTriangle(cx, cy - 4.0f, cx - 4.2f, cy + 1.0f, cx + 4.2f, cy + 1.0f);
+                g.fillPath(p);
+                g.fillRect(cx - 1.2f, cy + 0.5f, 2.4f, 3.6f);
+            }
+            else if (icon == Refresh)
+            {
+                juce::Path arc;
+                arc.addCentredArc(cx, cy, 3.8f, 3.8f, 0.0f, 0.5f, juce::MathConstants<float>::twoPi - 0.5f, true);
+                g.strokePath(arc, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path head;
+                head.addTriangle(cx + 4.4f, cy - 1.4f, cx + 1.4f, cy - 3.8f, cx + 2.6f, cy + 0.2f);
+                g.fillPath(head);
+            }
+            else if (icon == Analyze)
+            {
+                // Pulse / BPM analysis bars
+                g.fillRect(cx - 4.6f, cy + 0.5f, 1.8f, 3.5f);
+                g.fillRect(cx - 1.9f, cy - 3.8f, 1.8f, 7.8f);
+                g.fillRect(cx + 0.8f, cy - 1.5f, 1.8f, 5.5f);
+                g.fillRect(cx + 3.5f, cy - 4.2f, 1.8f, 8.2f);
+            }
+            else if (icon == Prev)
+            {
+                juce::Path p;
+                p.addTriangle(cx, cy - 3.0f, cx - 4.0f, cy + 2.5f, cx + 4.0f, cy + 2.5f);
+                g.fillPath(p);
+            }
+            else if (icon == Next)
+            {
+                juce::Path p;
+                p.addTriangle(cx, cy + 3.0f, cx - 4.0f, cy - 2.5f, cx + 4.0f, cy - 2.5f);
+                g.fillPath(p);
+            }
+            else // Load
+            {
+                juce::Path p;
+                p.addTriangle(cx + 4.2f, cy, cx - 1.2f, cy - 3.8f, cx - 1.2f, cy + 3.8f);
+                g.fillPath(p);
+                g.fillRect(cx - 4.6f, cy - 1.1f, 3.8f, 2.2f);
+            }
+        }
+    };
+
+    struct DeckTrackBrowser final : public juce::Component,
+                                    private juce::ListBoxModel
+    {
+        struct SharedCache
+        {
+            juce::CriticalSection lock;
+            std::map<juce::String, double> bpmByPath;
+        };
+        static SharedCache& getCache()
+        {
+            static SharedCache cache;
+            return cache;
+        }
+
+        DustyDeckView& owner;
+        int deckIndex = 0;
+        juce::File currentDir;
+        juce::Array<juce::File> entries;
+        juce::ListBox list { "deckBrowser", this };
+        MiniIconBtn dirBtn     { MiniIconBtn::Dir,     "DIR" };
+        MiniIconBtn upBtn      { MiniIconBtn::Up,      "UP" };
+        MiniIconBtn refreshBtn { MiniIconBtn::Refresh, "REF" };
+        MiniIconBtn analyzeBtn { MiniIconBtn::Analyze, "ANL" };
+        MiniIconBtn prevBtn    { MiniIconBtn::Prev,    "PRV" };
+        MiniIconBtn nextBtn    { MiniIconBtn::Next,    "NXT" };
+        MiniIconBtn loadBtn    { MiniIconBtn::Load,    "LD" };
+        juce::Label pathLbl;
+        std::unique_ptr<juce::FileChooser> chooser;
+        std::atomic<bool> analyzing { false };
+        std::atomic<int> analyzedDone { 0 };
+        std::atomic<int> analyzedTotal { 0 };
+        juce::Colour bgCol { 0xff111318 }, raisedCol { 0xff1e222a }, lineCol { 0xff303642 };
+        juce::Colour textCol { 0xffe6e9ef }, dimCol { 0xff8a94a6 }, accCol { 0xff66dd55 };
+
+        DeckTrackBrowser(DustyDeckView& o, int idx) : owner(o), deckIndex(idx)
+        {
+            const auto saved = owner.engine.getSampleBrowseDirectory();
+            if (saved.isNotEmpty() && juce::File(saved).isDirectory())
+                currentDir = juce::File(saved);
+            else
+                currentDir = juce::File::getSpecialLocation(juce::File::userMusicDirectory);
+
+            list.setRowHeight(17);
+            list.setOutlineThickness(0);
+            addAndMakeVisible(list);
+
+            pathLbl.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::plain)));
+            pathLbl.setJustificationType(juce::Justification::centredLeft);
+            addAndMakeVisible(pathLbl);
+
+            dirBtn.setTooltip("Choose folder for this deck browser");
+            dirBtn.onClick = [this]
+            {
+                chooser = std::make_unique<juce::FileChooser>("Select Track Folder", currentDir);
+                juce::Component::SafePointer<DeckTrackBrowser> safe(this);
+                chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                     [safe](const juce::FileChooser& fc)
+                {
+                    if (safe == nullptr) return;
+                    const auto f = fc.getResult();
+                    if (f.isDirectory()) { safe->currentDir = f; safe->rescan(); }
+                });
+            };
+            upBtn.setTooltip("Parent folder");
+            upBtn.onClick = [this] { currentDir = currentDir.getParentDirectory(); rescan(); };
+            refreshBtn.setTooltip("Refresh folder");
+            refreshBtn.onClick = [this] { rescan(); };
+            analyzeBtn.setTooltip("Analyze BPM for every audio track in this folder");
+            analyzeBtn.onClick = [this] { startAnalyzeAll(); };
+            prevBtn.setTooltip("Previous track (MIDI: Browser Up)");
+            prevBtn.onClick = [this] { moveSelection(-1); };
+            nextBtn.setTooltip("Next track (MIDI: Browser Down)");
+            nextBtn.onClick = [this] { moveSelection(1); };
+            loadBtn.setTooltip("Load selected track onto this deck (MIDI: Browser Load)");
+            loadBtn.onClick = [this] { loadSelected(); };
+
+            for (auto* b : { &dirBtn, &upBtn, &refreshBtn, &analyzeBtn, &prevBtn, &nextBtn, &loadBtn })
+                addAndMakeVisible(*b);
+
+            rescan();
+        }
+
+        void applyTheme(juce::Colour bg, juce::Colour raised, juce::Colour line,
+                        juce::Colour txt, juce::Colour dim, juce::Colour acc)
+        {
+            bgCol = bg; raisedCol = raised; lineCol = line;
+            textCol = txt; dimCol = dim; accCol = acc;
+            list.setColour(juce::ListBox::backgroundColourId, bgCol);
+            list.setColour(juce::ListBox::outlineColourId, lineCol);
+            pathLbl.setColour(juce::Label::textColourId, dimCol);
+            for (auto* b : { &dirBtn, &upBtn, &refreshBtn, &analyzeBtn, &prevBtn, &nextBtn, &loadBtn })
+            {
+                b->setColour(juce::TextButton::buttonColourId, raisedCol);
+                b->setColour(juce::TextButton::textColourOffId, (b == &analyzeBtn || b == &loadBtn) ? accCol : textCol);
+            }
+            list.repaint();
+            repaint();
+        }
+
+        void rescan()
+        {
+            entries.clear();
+            if (currentDir.isDirectory())
+            {
+                juce::Array<juce::File> dirs;
+                currentDir.findChildFiles(dirs, juce::File::findDirectories, false);
+                dirs.sort();
+                entries.addArray(dirs);
+
+                juce::Array<juce::File> files;
+                currentDir.findChildFiles(files, juce::File::findFiles, false);
+                files.sort();
+                for (const auto& f : files)
+                    if (isDjAudioFile(f.getFullPathName()))
+                        entries.add(f);
+            }
+            pathLbl.setText(currentDir.getFileName(), juce::dontSendNotification);
+            list.updateContent();
+            if (!entries.isEmpty())
+                list.selectRow(0, false, true);
+        }
+
+        void moveSelection(int delta)
+        {
+            const int n = entries.size();
+            if (n <= 0) return;
+            int row = list.getSelectedRow();
+            if (row < 0) row = 0;
+            row = juce::jlimit(0, n - 1, row + delta);
+            list.selectRow(row, false, true);
+            list.scrollToEnsureRowIsOnscreen(row);
+        }
+
+        void scrollNormalized(float norm)
+        {
+            const int n = entries.size();
+            if (n <= 0) return;
+            const int row = juce::jlimit(0, n - 1, static_cast<int>(std::round(norm * static_cast<float>(n - 1))));
+            list.selectRow(row, false, true);
+            list.scrollToEnsureRowIsOnscreen(row);
+        }
+
+        void loadSelected()
+        {
+            const int row = list.getSelectedRow();
+            if (row < 0 || row >= entries.size()) return;
+            const auto f = entries[row];
+            if (f.isDirectory())
+            {
+                currentDir = f;
+                rescan();
+            }
+            else if (isDjAudioFile(f.getFullPathName()))
+            {
+                owner.loadTrackForDeck(deckIndex, f);
+            }
+        }
+
+        void startAnalyzeAll()
+        {
+            if (analyzing.load(std::memory_order_relaxed)) return;
+            juce::Array<juce::File> todo;
+            for (const auto& f : entries)
+                if (!f.isDirectory() && isDjAudioFile(f.getFullPathName()))
+                    todo.add(f);
+            if (todo.isEmpty()) return;
+
+            analyzing.store(true, std::memory_order_relaxed);
+            analyzedDone.store(0, std::memory_order_relaxed);
+            analyzedTotal.store(todo.size(), std::memory_order_relaxed);
+
+            juce::Component::SafePointer<DeckTrackBrowser> safe(this);
+            std::thread([safe, todo]() mutable
+            {
+                int done = 0;
+                for (const auto& f : todo)
+                {
+                    if (safe == nullptr) return;
+                    const auto key = f.getFullPathName();
+                    bool cached = false;
+                    {
+                        const juce::ScopedLock sl(getCache().lock);
+                        cached = (getCache().bpmByPath.find(key) != getCache().bpmByPath.end());
+                    }
+                    if (!cached)
+                    {
+                        const double bpm = DustyDeckEngine::analyzeFileBpm(f);
+                        if (bpm > 20.0)
+                        {
+                            const juce::ScopedLock sl(getCache().lock);
+                            getCache().bpmByPath[key] = bpm;
+                        }
+                    }
+                    ++done;
+                    if (safe != nullptr)
+                    {
+                        safe->analyzedDone.store(done, std::memory_order_relaxed);
+                        juce::MessageManager::callAsync([safe, done, total = todo.size()]
+                        {
+                            if (safe == nullptr) return;
+                            safe->pathLbl.setText("BPM " + juce::String(done) + "/" + juce::String(total), juce::dontSendNotification);
+                            safe->list.repaint();
+                        });
+                    }
+                }
+                juce::MessageManager::callAsync([safe]
+                {
+                    if (safe == nullptr) return;
+                    safe->analyzing.store(false, std::memory_order_relaxed);
+                    safe->pathLbl.setText(safe->currentDir.getFileName(), juce::dontSendNotification);
+                    safe->list.repaint();
+                });
+            }).detach();
+        }
+
+        int getNumRows() override { return entries.size(); }
+
+        void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override
+        {
+            if (row < 0 || row >= entries.size()) return;
+            const auto& f = entries[row];
+            if (selected)
+            {
+                g.setColour(accCol.withAlpha(0.24f));
+                g.fillRect(0, 0, w, h);
+                g.setColour(accCol);
+                g.fillRect(0, 0, 2, h);
+            }
+            const bool isDir = f.isDirectory();
+            juce::String name = isDir ? ("[DIR] " + f.getFileName()) : f.getFileNameWithoutExtension();
+            g.setColour(isDir ? dimCol : (selected ? textCol : textCol.withAlpha(0.86f)));
+            g.setFont(juce::Font(juce::FontOptions(9.5f, isDir ? juce::Font::bold : juce::Font::plain)));
+
+            int rightReserve = 6;
+            if (!isDir)
+            {
+                double bpm = 0.0;
+                {
+                    const juce::ScopedLock sl(getCache().lock);
+                    const auto it = getCache().bpmByPath.find(f.getFullPathName());
+                    if (it != getCache().bpmByPath.end()) bpm = it->second;
+                }
+                if (bpm > 20.0)
+                {
+                    g.setColour(accCol.withAlpha(0.95f));
+                    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+                    g.drawText(juce::String(bpm, 1), w - 42, 0, 38, h, juce::Justification::centredRight, false);
+                    rightReserve = 46;
+                }
+            }
+            g.setColour(isDir ? dimCol : (selected ? textCol : textCol.withAlpha(0.88f)));
+            g.setFont(juce::Font(juce::FontOptions(9.5f, isDir ? juce::Font::bold : juce::Font::plain)));
+            g.drawText(name, 5, 0, juce::jmax(20, w - rightReserve - 5), h, juce::Justification::centredLeft, true);
+        }
+
+        void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override
+        {
+            if (row < 0 || row >= entries.size()) return;
+            list.selectRow(row, false, true);
+            loadSelected();
+        }
+
+        void returnKeyPressed(int) override { loadSelected(); }
+
+        void paint(juce::Graphics& g) override
+        {
+            const auto b = getLocalBounds().toFloat();
+            g.setColour(bgCol);
+            g.fillRoundedRectangle(b, 4.0f);
+            g.setColour(lineCol);
+            g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 0.9f);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced(2, 2);
+            auto bar = r.removeFromTop(18);
+            const int bw = 20;
+            dirBtn.setBounds(bar.removeFromLeft(bw)); bar.removeFromLeft(2);
+            upBtn.setBounds(bar.removeFromLeft(bw)); bar.removeFromLeft(2);
+            refreshBtn.setBounds(bar.removeFromLeft(bw)); bar.removeFromLeft(2);
+            analyzeBtn.setBounds(bar.removeFromLeft(22)); bar.removeFromLeft(4);
+            loadBtn.setBounds(bar.removeFromRight(bw)); bar.removeFromRight(2);
+            nextBtn.setBounds(bar.removeFromRight(bw)); bar.removeFromRight(2);
+            prevBtn.setBounds(bar.removeFromRight(bw)); bar.removeFromRight(4);
+            pathLbl.setBounds(bar);
+            r.removeFromTop(2);
+            list.setBounds(r);
+        }
+    };
+
+    std::unique_ptr<DeckTrackBrowser> trackBrowser;
     juce::Label fxLabel { {}, "FX" };
     juce::Slider dlySlider, revSlider, gritSlider, flgSlider, stutSlider;
     juce::Label dlyLbl { {}, "DLY" }, revLbl { {}, "REV" }, gritLbl { {}, "GRIT" }, flgLbl { {}, "FLG" }, stutLbl { {}, "STUT" };
@@ -1282,6 +1686,9 @@ struct DustyDeckView::DeckCard : public juce::Component
         setupFx(flgSlider, flgLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setFlangerMix(idx, v); });
         setupFx(stutSlider, stutLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setStutterMix(idx, v); });
 
+        trackBrowser = std::make_unique<DeckTrackBrowser>(owner, idx);
+        addAndMakeVisible(*trackBrowser);
+
         auto setupCycleBtn = [this](juce::TextButton& b, const juce::String& tip, std::function<void()> fn)
         {
             b.setTooltip(tip);
@@ -1433,7 +1840,7 @@ struct DustyDeckView::DeckCard : public juce::Component
         auto loopRow = controls.removeFromTop(24);
         loopInBtn.setBounds(loopRow.removeFromLeft(30));
         loopRow.removeFromLeft(3);
-        loopOutBtn.setBounds(loopRow.removeFromLeft(32));
+        loopOutBtn.setBounds(loopRow.removeFromLeft(38));
         loopRow.removeFromLeft(3);
         loopToggle.setBounds(loopRow.removeFromLeft(42));
         loopRow.removeFromLeft(6);
@@ -1446,7 +1853,11 @@ struct DustyDeckView::DeckCard : public juce::Component
         }
 
         // 5-slot FX rack anchored at bottom (DLY / REV / GRIT / FLG / STUT) with parameter controls
-        auto fxRow = controls.removeFromBottom(juce::jlimit(68, 86, controls.getHeight()));
+        auto fxRow = controls.removeFromBottom(juce::jlimit(62, 78, controls.getHeight() / 2));
+        controls.removeFromTop(5);
+        controls.removeFromBottom(4);
+        if (trackBrowser != nullptr)
+            trackBrowser->setBounds(controls);
         fxLabel.setBounds(fxRow.removeFromLeft(20));
         const int fxW = juce::jmax(42, fxRow.getWidth() / 5);
         auto placeFx = [](juce::Rectangle<int> cell, juce::Slider& s, juce::Label& l, juce::TextButton& ctl)
@@ -1667,7 +2078,9 @@ DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
     hpLevelCard = std::make_unique<HpLevelCard>(engine.getDustyDeck());
     addAndMakeVisible(*hpLevelCard);
 
-    recordBtn.setTooltip("Record DustyDeck stereo mix directly to output folder (.wav)");
+    recordBtn.setTooltip("1st press: Arm REC (blinks until PLAY). Starts recording WAV to Preferences Output Directory. Press again to stop.");
+    recordBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff52161b));
+    recordBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffff6b6b));
     recordBtn.onClick = [this]
     {
         auto& dj = engine.getDustyDeck();
@@ -1675,21 +2088,31 @@ DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
         {
             juce::String saved;
             dj.stopRecording(saved);
+            recArmed = false;
             recordBtn.setButtonText("REC");
             if (saved.isNotEmpty())
                 recordBtn.setTooltip("Saved: " + saved);
         }
+        else if (recArmed)
+        {
+            recArmed = false;
+            recordBtn.setTooltip("REC disarmed. Press to arm recording on next PLAY.");
+        }
         else
         {
-            const auto outDir = engine.getResolvedOutputDirectory();
-            juce::String outPath, err;
-            if (!dj.startRecording(outDir, outPath, err))
-                recordBtn.setTooltip("Record failed: " + err);
-            else
-                recordBtn.setTooltip("Recording to: " + outPath);
+            recArmed = true;
+            recPrevAnyPlaying = dj.isPlaying(0) || dj.isPlaying(1) || dj.isPlaying(2) || dj.isPlaying(3);
+            recBlinkTick = 0;
+            recordBtn.setTooltip("REC ARMED: waiting for PLAY to start recording to Output Directory...");
         }
     };
     addAndMakeVisible(recordBtn);
+
+    recLcdLabel.setText("00:00:00", juce::dontSendNotification);
+    recLcdLabel.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 11.5f, juce::Font::bold)));
+    recLcdLabel.setJustificationType(juce::Justification::centred);
+    recLcdLabel.setTooltip("Recording duration (HH:MM:SS)");
+    addAndMakeVisible(recLcdLabel);
 
     // Default crossfader assign: A & C -> A, B & D -> B
     engine.getDustyDeck().setCrossfaderAssign(0, 0);
@@ -1805,6 +2228,8 @@ void DustyDeckView::applyTheme()
         }
         dc.tempoSlider.setColour(juce::Slider::trackColourId, dAcc);
         dc.tempoSlider.setColour(juce::Slider::thumbColourId, dAcc);
+        if (dc.trackBrowser != nullptr)
+            dc.trackBrowser->applyTheme(bgCol, raisedCol, lineCol, textCol, dimCol, dAcc);
         dc.repaint();
 
         auto& ms = *mixerStrips[static_cast<size_t>(i)];
@@ -1938,6 +2363,17 @@ void DustyDeckView::timerCallback()
             b.setColour(juce::TextButton::textColourOffId, isSet ? bgCol : textCol);
         }
 
+        if (dc.trackBrowser != nullptr)
+        {
+            const int bDelta = dj.consumeBrowseDelta(i);
+            if (bDelta != 0)
+                dc.trackBrowser->moveSelection(bDelta);
+            const float bScroll = dj.consumeBrowseScrollNorm(i);
+            if (bScroll >= 0.0f)
+                dc.trackBrowser->scrollNormalized(bScroll);
+            if (dj.consumeBrowseLoad(i))
+                dc.trackBrowser->loadSelected();
+        }
         if (std::abs(dc.tempoSlider.getValue() - static_cast<double>(st.tempoRatio)) > 0.002 && !dc.tempoSlider.isMouseButtonDown())
             dc.tempoSlider.setValue(static_cast<double>(st.tempoRatio), juce::dontSendNotification);
 
@@ -1983,21 +2419,61 @@ void DustyDeckView::timerCallback()
         stereoScopeCard->setData(sl, sr, corr, bgCol, accentCol, lineCol, dimCol);
     }
 
+    if (hpLevelCard != nullptr)
+    {
+        float hpL = 0.0f, hpR = 0.0f;
+        dj.consumeHeadphonePeaks(hpL, hpR);
+        hpLevelCard->setLevel(hpL, hpR);
+    }
+
+    const bool anyPlaying = dj.isPlaying(0) || dj.isPlaying(1) || dj.isPlaying(2) || dj.isPlaying(3);
+    if (recArmed && !dj.isRecording() && anyPlaying && !recPrevAnyPlaying)
+    {
+        const auto outDir = engine.getResolvedOutputDirectory();
+        juce::String outPath, err;
+        recArmed = false;
+        if (dj.startRecording(outDir, outPath, err))
+            recordBtn.setTooltip("Recording to: " + outPath);
+        else
+            recordBtn.setTooltip("Record failed: " + err);
+    }
+    recPrevAnyPlaying = anyPlaying;
+
     const bool recOn = dj.isRecording();
+    const auto lcdBg = bgCol.darker(0.35f);
+    recLcdLabel.setColour(juce::Label::backgroundColourId, lcdBg);
+    recLcdLabel.setColour(juce::Label::outlineColourId, recOn ? juce::Colour(0xffe02828) : accentCol.withAlpha(0.55f));
+    recLcdLabel.setColour(juce::Label::textColourId, recOn ? accentCol.brighter(0.25f) : (recArmed ? accentCol : accentCol.withAlpha(0.55f)));
+
     if (recOn)
     {
-        const int secs = static_cast<int>(dj.getRecordingSeconds());
-        const juce::String ts = juce::String(secs / 60) + ":" + juce::String(secs % 60).paddedLeft('0', 2);
-        recordBtn.setButtonText("REC " + ts);
-        const bool blink = ((secs % 2) == 0);
-        recordBtn.setColour(juce::TextButton::buttonColourId, blink ? juce::Colour(0xffd93838) : juce::Colour(0xff9e2626));
+        const int totalSecs = static_cast<int>(dj.getRecordingSeconds());
+        const int hh = totalSecs / 3600;
+        const int mm = (totalSecs % 3600) / 60;
+        const int ss = totalSecs % 60;
+        const juce::String ts = juce::String(hh).paddedLeft('0', 2) + ":"
+                              + juce::String(mm).paddedLeft('0', 2) + ":"
+                              + juce::String(ss).paddedLeft('0', 2);
+        recordBtn.setButtonText("REC");
+        recordBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffe02828));
         recordBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+        recLcdLabel.setText(ts, juce::dontSendNotification);
+    }
+    else if (recArmed)
+    {
+        ++recBlinkTick;
+        const bool blinkBright = ((recBlinkTick / 6) % 2) == 0;
+        recordBtn.setButtonText("REC");
+        recordBtn.setColour(juce::TextButton::buttonColourId, blinkBright ? juce::Colour(0xffe02828) : juce::Colour(0xff52161b));
+        recordBtn.setColour(juce::TextButton::textColourOffId, blinkBright ? juce::Colours::white : juce::Colour(0xffff6b6b));
+        recLcdLabel.setText("00:00:00", juce::dontSendNotification);
     }
     else
     {
         recordBtn.setButtonText("REC");
-        recordBtn.setColour(juce::TextButton::buttonColourId, raisedCol);
-        recordBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffe05a5a));
+        recordBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff52161b));
+        recordBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffff6b6b));
+        recLcdLabel.setText("00:00:00", juce::dontSendNotification);
     }
 }
 
@@ -2103,6 +2579,8 @@ void DustyDeckView::resized()
     if (hpLevelCard != nullptr)
         hpLevelCard->setBounds(topCards.removeFromLeft(cardW));
     topCards.removeFromLeft(cardGap);
-    recordBtn.setBounds(topCards);
+    const auto recCol = topCards;
+    recordBtn.setBounds(recCol.withHeight(32));
+    recLcdLabel.setBounds(recCol.withTrimmedTop(35).withHeight(19));
 }
 } // namespace studio

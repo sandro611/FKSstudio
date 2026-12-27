@@ -493,25 +493,43 @@ private:
     juce::Label gpuNote;
 };
 
-class MidiPrefsTab final : public juce::Component
+class MidiPrefsTab final : public juce::Component,
+                           private juce::Timer
 {
 public:
     explicit MidiPrefsTab(studio::StudioEngine& engineToUse) : engine(engineToUse)
     {
-        clockInLabel.setText("MIDI CLOCK IN", juce::dontSendNotification);
-        clockInLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        clockInLabel.setColour(juce::Label::textColourId, textColour);
-        addAndMakeVisible(clockInLabel);
+        auto styleHeading = [this](juce::Label& l, const juce::String& text)
+        {
+            l.setText(text, juce::dontSendNotification);
+            l.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+            l.setColour(juce::Label::textColourId, textColour);
+            addAndMakeVisible(l);
+        };
+        auto styleBox = [this](juce::ComboBox& cb)
+        {
+            cb.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            cb.setColour(juce::ComboBox::textColourId, textColour);
+            cb.setColour(juce::ComboBox::outlineColourId, lineColour);
+            cb.setColour(juce::ComboBox::arrowColourId, accent);
+            addAndMakeVisible(cb);
+        };
+        auto styleBtn = [this](juce::TextButton& b)
+        {
+            b.setColour(juce::TextButton::buttonColourId, panelRaised);
+            b.setColour(juce::TextButton::textColourOffId, textColour);
+            addAndMakeVisible(b);
+        };
 
-        clockOutLabel.setText("MIDI CLOCK OUT", juce::dontSendNotification);
-        clockOutLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        clockOutLabel.setColour(juce::Label::textColourId, textColour);
-        addAndMakeVisible(clockOutLabel);
+        styleHeading(clockInLabel, "MIDI CLOCK IN");
+        styleHeading(clockOutLabel, "MIDI CLOCK OUT");
+        styleHeading(djCtrlLabel, "EXTERNAL DJ CONTROLLER");
+        styleHeading(djMapLabel, "DJ CONTROLLER MAPPING (MIDI LEARN)");
 
-        hintLabel.setText("Select a MIDI Clock In device to slave tempo and transport to external hardware/software. "
-                          "Select a MIDI Clock Out device to send 24 PPQN clock, Start, Continue, and Stop.",
+        hintLabel.setText("Select a MIDI Clock In/Out device for 24 PPQN sync. "
+                          "Below, connect an external DJ controller and click LEARN, then move any knob, fader, or button.",
                           juce::dontSendNotification);
-        hintLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
+        hintLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
         hintLabel.setColour(juce::Label::textColourId, dimText);
         addAndMakeVisible(hintLabel);
 
@@ -530,7 +548,7 @@ public:
             const int id = clockInBox.getSelectedId();
             engine.setClockInput(id >= 2 ? inputs[id - 2].identifier : juce::String());
         };
-        addAndMakeVisible(clockInBox);
+        styleBox(clockInBox);
 
         clockOutBox.addItem("None", 1);
         const auto outputs = juce::MidiOutput::getAvailableDevices();
@@ -547,8 +565,81 @@ public:
             const int id = clockOutBox.getSelectedId();
             engine.setClockOutput(id >= 2 ? outputs[id - 2].identifier : juce::String());
         };
-        addAndMakeVisible(clockOutBox);
+        styleBox(clockOutBox);
+
+        djCtrlBox.onChange = [this]
+        {
+            const int id = djCtrlBox.getSelectedId();
+            if (id <= 1)
+                engine.setDjControllerInput({});
+            else if (id - 2 < djInputs.size())
+                engine.setDjControllerInput(djInputs[id - 2].identifier);
+            djStatusLabel.setText(engine.getDjControllerStatus(), juce::dontSendNotification);
+        };
+        styleBox(djCtrlBox);
+
+        djStatusLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
+        djStatusLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(djStatusLabel);
+
+        djRefreshBtn.setTooltip("Rescan connected MIDI DJ controllers");
+        djRefreshBtn.onClick = [this] { refreshDjInputs(); };
+        styleBtn(djRefreshBtn);
+
+        populateTargets();
+        styleBox(djTargetBox);
+
+        djLearnBtn.setTooltip("Click to wait for the next MIDI CC or Note on your DJ controller");
+        djLearnBtn.onClick = [this]
+        {
+            if (engine.isDjMidiLearning())
+            {
+                engine.cancelDjMidiLearn();
+            }
+            else
+            {
+                const int idx = djTargetBox.getSelectedId() - 1;
+                if (idx >= 0 && idx < static_cast<int>(targets.size()))
+                    engine.beginDjMidiLearn(targets[static_cast<size_t>(idx)].first);
+            }
+            refreshMapDisplay();
+        };
+        styleBtn(djLearnBtn);
+
+        djClearBtn.setTooltip("Remove MIDI mapping for the selected control");
+        djClearBtn.onClick = [this]
+        {
+            const int idx = djTargetBox.getSelectedId() - 1;
+            if (idx >= 0 && idx < static_cast<int>(targets.size()))
+                engine.clearDjMidiMapping(targets[static_cast<size_t>(idx)].first);
+            refreshMapDisplay();
+        };
+        styleBtn(djClearBtn);
+
+        djResetBtn.setTooltip("Clear all saved DJ controller MIDI mappings");
+        djResetBtn.onClick = [this]
+        {
+            engine.clearAllDjMidiMappings();
+            refreshMapDisplay();
+        };
+        styleBtn(djResetBtn);
+
+        mapDisplay.setMultiLine(true);
+        mapDisplay.setReadOnly(true);
+        mapDisplay.setScrollbarsShown(true);
+        mapDisplay.setCaretVisible(false);
+        mapDisplay.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 10.5f, juce::Font::plain)));
+        mapDisplay.setColour(juce::TextEditor::backgroundColourId, background);
+        mapDisplay.setColour(juce::TextEditor::textColourId, textColour);
+        mapDisplay.setColour(juce::TextEditor::outlineColourId, lineColour);
+        addAndMakeVisible(mapDisplay);
+
+        refreshDjInputs();
+        refreshMapDisplay();
+        startTimerHz(8);
     }
+
+    ~MidiPrefsTab() override { stopTimer(); }
 
     void paint(juce::Graphics& g) override { g.fillAll(panel); }
 
@@ -556,18 +647,143 @@ public:
     {
         auto area = getLocalBounds().reduced(18);
         clockInLabel.setBounds(area.removeFromTop(18));
-        clockInBox.setBounds(area.removeFromTop(28));
-        area.removeFromTop(16);
+        clockInBox.setBounds(area.removeFromTop(26));
+        area.removeFromTop(10);
         clockOutLabel.setBounds(area.removeFromTop(18));
-        clockOutBox.setBounds(area.removeFromTop(28));
-        area.removeFromTop(18);
-        hintLabel.setBounds(area.removeFromTop(48));
+        clockOutBox.setBounds(area.removeFromTop(26));
+        area.removeFromTop(10);
+        hintLabel.setBounds(area.removeFromTop(32));
+        area.removeFromTop(10);
+
+        djCtrlLabel.setBounds(area.removeFromTop(18));
+        auto ctrlRow = area.removeFromTop(26);
+        djCtrlBox.setBounds(ctrlRow.removeFromLeft(280));
+        ctrlRow.removeFromLeft(6);
+        djRefreshBtn.setBounds(ctrlRow.removeFromLeft(74));
+        ctrlRow.removeFromLeft(8);
+        djStatusLabel.setBounds(ctrlRow);
+        area.removeFromTop(12);
+
+        djMapLabel.setBounds(area.removeFromTop(18));
+        auto mapRow = area.removeFromTop(26);
+        djTargetBox.setBounds(mapRow.removeFromLeft(220));
+        mapRow.removeFromLeft(6);
+        djLearnBtn.setBounds(mapRow.removeFromLeft(86));
+        mapRow.removeFromLeft(6);
+        djClearBtn.setBounds(mapRow.removeFromLeft(66));
+        mapRow.removeFromLeft(6);
+        djResetBtn.setBounds(mapRow.removeFromLeft(84));
+        area.removeFromTop(8);
+        mapDisplay.setBounds(area);
     }
 
 private:
+    void timerCallback() override
+    {
+        refreshMapDisplay();
+    }
+
+    void populateTargets()
+    {
+        targets.clear();
+        targets.push_back({ "crossfader", "Mixer: Crossfader" });
+        targets.push_back({ "hp_level", "Mixer: Headphone Level" });
+        targets.push_back({ "master_gain", "Mixer: Master Gain" });
+        const char* ids[4] = { "deck_a_", "deck_b_", "deck_c_", "deck_d_" };
+        const char* names[4] = { "Deck A", "Deck B", "Deck C", "Deck D" };
+        for (int d = 0; d < 4; ++d)
+        {
+            const juce::String p = ids[d];
+            const juce::String n = names[d];
+            targets.push_back({ p + "play",    n + ": Play / Pause" });
+            targets.push_back({ p + "cue",     n + ": Cue" });
+            targets.push_back({ p + "sync",    n + ": Sync" });
+            targets.push_back({ p + "master",  n + ": Master Toggle" });
+            targets.push_back({ p + "hp",      n + ": Headphone Cue" });
+            targets.push_back({ p + "fader",   n + ": Channel Fader" });
+            targets.push_back({ p + "gain",    n + ": Gain / Trim" });
+            targets.push_back({ p + "filter",  n + ": Filter (LP/HP)" });
+            targets.push_back({ p + "eq_hi",   n + ": EQ High" });
+            targets.push_back({ p + "eq_mid",  n + ": EQ Mid" });
+            targets.push_back({ p + "eq_low",  n + ": EQ Low" });
+            targets.push_back({ p + "tempo",   n + ": Tempo Fader" });
+            targets.push_back({ p + "dly",     n + ": FX Delay" });
+            targets.push_back({ p + "rev",     n + ": FX Reverb" });
+            targets.push_back({ p + "grit",    n + ": FX Grit" });
+            targets.push_back({ p + "flanger", n + ": FX Flanger" });
+            targets.push_back({ p + "stutter",       n + ": FX Stutter" });
+            targets.push_back({ p + "browse_up",     n + ": Browser Up" });
+            targets.push_back({ p + "browse_down",   n + ": Browser Down" });
+            targets.push_back({ p + "browse_scroll", n + ": Browser Scroll (Knob/CC)" });
+            targets.push_back({ p + "browse_load",   n + ": Browser Load Selected" });
+        }
+        djTargetBox.clear(juce::dontSendNotification);
+        for (size_t i = 0; i < targets.size(); ++i)
+            djTargetBox.addItem(targets[i].second, static_cast<int>(i) + 1);
+        djTargetBox.setSelectedId(1, juce::dontSendNotification);
+    }
+
+    void refreshDjInputs()
+    {
+        djInputs = juce::MidiInput::getAvailableDevices();
+        djCtrlBox.clear(juce::dontSendNotification);
+        djCtrlBox.addItem("None (Disabled)", 1);
+        int sel = 1;
+        for (int i = 0; i < djInputs.size(); ++i)
+        {
+            djCtrlBox.addItem(djInputs[i].name, i + 2);
+            if (djInputs[i].identifier == engine.getDjControllerInputId())
+                sel = i + 2;
+        }
+        djCtrlBox.setSelectedId(sel, juce::dontSendNotification);
+        djStatusLabel.setText(engine.getDjControllerStatus(), juce::dontSendNotification);
+    }
+
+    void refreshMapDisplay()
+    {
+        const bool learning = engine.isDjMidiLearning();
+        djLearnBtn.setButtonText(learning ? "LISTENING..." : "LEARN");
+        djLearnBtn.setColour(juce::TextButton::buttonColourId, learning ? juce::Colour(0xffff9f1c) : panelRaised);
+        djLearnBtn.setColour(juce::TextButton::textColourOffId, learning ? juce::Colours::black : textColour);
+
+        const auto mappings = engine.getDjMidiMappings();
+        const auto lastEvt = engine.getDjMidiLastEvent();
+        juce::String out;
+        if (learning)
+            out << "Waiting for MIDI input for: " << engine.getDjMidiLearnTarget() << "\n";
+        if (lastEvt.isNotEmpty())
+            out << "Last MIDI event: " << lastEvt << "\n\n";
+        if (mappings.empty())
+        {
+            out << "No controller mappings saved yet.\nSelect a control above, click LEARN, and move a knob/fader/button on your controller.";
+        }
+        else
+        {
+            for (const auto& m : mappings)
+            {
+                juce::String label = m.targetId;
+                for (const auto& t : targets)
+                    if (t.first == m.targetId) { label = t.second; break; }
+                out << label << "  ->  Ch " << m.channel
+                    << (m.type == 1 ? " CC " : " Note ") << m.number << "\n";
+            }
+        }
+        if (mapDisplay.getText() != out)
+            mapDisplay.setText(out, false);
+    }
+
     studio::StudioEngine& engine;
     juce::Label clockInLabel, clockOutLabel, hintLabel;
     juce::ComboBox clockInBox, clockOutBox;
+    juce::Label djCtrlLabel, djStatusLabel, djMapLabel;
+    juce::ComboBox djCtrlBox, djTargetBox;
+    juce::TextButton djRefreshBtn { "REFRESH" };
+    juce::TextButton djLearnBtn { "LEARN" };
+    juce::TextButton djClearBtn { "CLEAR" };
+    juce::TextButton djResetBtn { "RESET ALL" };
+    juce::TextEditor mapDisplay;
+    juce::Array<juce::MidiDeviceInfo> djInputs;
+    std::vector<std::pair<juce::String, juce::String>> targets;
 };
 
 class SorterPrefsTab final : public juce::Component
@@ -1402,10 +1618,51 @@ public:
         };
 
         metronomeBtn.setToggleState(engine.isMetronomeEnabled(), juce::dontSendNotification);
-        metronomeBtn.setTooltip("Metronome");
+        metronomeBtn.setTooltip("Metronome (click to toggle and choose beat / time signature)");
         metronomeBtn.onClick = [this]
         {
-            engine.setMetronomeEnabled(metronomeBtn.getToggleState());
+            // Keep visual toggle synced to engine until user chooses from menu
+            metronomeBtn.setToggleState(engine.isMetronomeEnabled(), juce::dontSendNotification);
+            juce::PopupMenu menu;
+            const bool isOn = engine.isMetronomeEnabled();
+            menu.addItem(1, isOn ? "Metronome: ON (Click to Mute)" : "Metronome: OFF (Click to Enable)", true, isOn);
+            menu.addSeparator();
+            menu.addSectionHeader("Click Beat");
+            const int curDiv = engine.getMetronomeDiv();
+            menu.addItem(10, "1/1", true, curDiv == 0);
+            menu.addItem(11, "1/4", true, curDiv == 1);
+            menu.addItem(12, "1/8", true, curDiv == 2);
+            menu.addItem(13, "1/16", true, curDiv == 4);
+            menu.addSeparator();
+            menu.addSectionHeader("Time Signature");
+            const int curSig = engine.getTimeSignatureIndex();
+            for (size_t i = 0; i < commonTimeSignatures.size(); ++i)
+                menu.addItem(100 + static_cast<int>(i), commonTimeSignatures[i].label, true, static_cast<int>(i) == curSig);
+
+            juce::Component::SafePointer<StudioMainComponent> safe(this);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&metronomeBtn),
+                               [safe](int result)
+            {
+                if (safe == nullptr || result <= 0)
+                    return;
+                if (result == 1)
+                {
+                    const bool next = !safe->engine.isMetronomeEnabled();
+                    safe->engine.setMetronomeEnabled(next);
+                    safe->metronomeBtn.setToggleState(next, juce::dontSendNotification);
+                }
+                else if (result >= 10 && result <= 13)
+                {
+                    static constexpr int divMap[4] = { 0, 1, 2, 4 };
+                    safe->engine.setMetronomeDiv(divMap[result - 10]);
+                }
+                else if (result >= 100 && result < 100 + static_cast<int>(commonTimeSignatures.size()))
+                {
+                    safe->engine.setTimeSignatureIndex(result - 100);
+                    safe->arranger.lanesChanged();
+                    safe->pianoRoll.repaint();
+                }
+            });
         };
 
         metronomeDivBox.addItem("1/1", 1);
@@ -1503,6 +1760,68 @@ public:
             refreshAllThemeColours();
         };
 
+        if (currentColourTheme >= 0 && currentColourTheme < static_cast<int>(colourThemes.size()))
+            themeMenuBtn.setButtonText(juce::String(colourThemes[static_cast<size_t>(currentColourTheme)].name) + " v");
+        else
+            themeMenuBtn.setButtonText("Theme v");
+        themeMenuBtn.setTooltip("Choose theme colour and background brightness");
+        themeMenuBtn.onClick = [this]
+        {
+            juce::PopupMenu menu;
+            menu.addSectionHeader("Theme Colour");
+            for (size_t i = 0; i < colourThemes.size(); ++i)
+                menu.addItem(static_cast<int>(i) + 1, colourThemes[i].name, true, static_cast<int>(i) == currentColourTheme);
+            menu.addSeparator();
+            menu.addSectionHeader("Background Brightness");
+
+            struct BrightRow final : public juce::PopupMenu::CustomComponent
+            {
+                juce::Slider slider;
+                std::function<void(double)> onChanged;
+                explicit BrightRow(double initialVal, std::function<void(double)> cb)
+                    : juce::PopupMenu::CustomComponent(false), onChanged(std::move(cb))
+                {
+                    slider.setSliderStyle(juce::Slider::LinearHorizontal);
+                    slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 18);
+                    slider.setRange(-50.0, 50.0, 1.0);
+                    slider.setTextValueSuffix("%");
+                    slider.setDoubleClickReturnValue(true, 0.0);
+                    slider.setValue(initialVal, juce::dontSendNotification);
+                    slider.onValueChange = [this]
+                    {
+                        if (onChanged)
+                            onChanged(slider.getValue());
+                    };
+                    addAndMakeVisible(slider);
+                }
+                void getIdealSize(int& w, int& h) override { w = 186; h = 28; }
+                void resized() override { slider.setBounds(getLocalBounds().reduced(8, 3)); }
+            };
+
+            juce::Component::SafePointer<StudioMainComponent> safe(this);
+            menu.addCustomItem(999, std::make_unique<BrightRow>(
+                static_cast<double>(juce::roundToInt(getCurrentBgBrightness() * 100.0f)),
+                [safe](double v)
+                {
+                    if (safe == nullptr)
+                        return;
+                    safe->bgSlider.setValue(v, juce::dontSendNotification);
+                    safe->setCurrentBgBrightness(static_cast<float>(v) / 100.0f);
+                    safe->refreshAllThemeColours();
+                }));
+
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&themeMenuBtn),
+                               [safe](int result)
+            {
+                if (safe == nullptr || result <= 0 || result > static_cast<int>(colourThemes.size()))
+                    return;
+                safe->themeBox.setSelectedId(result, juce::dontSendNotification);
+                safe->applyColourTheme(result - 1);
+                safe->themeMenuBtn.setButtonText(juce::String(colourThemes[static_cast<size_t>(result - 1)].name) + " v");
+                safe->refreshAllThemeColours();
+            });
+        };
+
         modeBtn.setToggleState(lightMode, juce::dontSendNotification);
         modeBtn.setTooltip("Dark / Light mode");
         modeBtn.onClick = [this]
@@ -1545,9 +1864,13 @@ public:
         applyStudioScale(1);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &samplesBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &metronomeDivBox, &timeSigBox, &posLabel, &timeLabel,
-                 &tempoSlider, &cpuMeter, &ramMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &bgSlider, &themeBox })
+                 &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &samplesBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &posLabel, &timeLabel,
+                 &tempoSlider, &cpuMeter, &ramMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &themeMenuBtn })
             addAndMakeVisible(*c);
+        metronomeDivBox.setVisible(false);
+        timeSigBox.setVisible(false);
+        themeBox.setVisible(false);
+        bgSlider.setVisible(false);
 
         sequencesView.onPianoRollToggled = [this](bool)
         {
@@ -1701,20 +2024,18 @@ public:
         loopBtn.setBounds(top.removeFromLeft(36));
         top.removeFromLeft(4);
         metronomeBtn.setBounds(top.removeFromLeft(38));
-        top.removeFromLeft(3);
-        metronomeDivBox.setBounds(top.removeFromLeft(56));
-        top.removeFromLeft(4);
-        timeSigBox.setBounds(top.removeFromLeft(60));
+        metronomeDivBox.setBounds({});
+        timeSigBox.setBounds({});
         top.removeFromLeft(6);
         posLabel.setBounds(top.removeFromLeft(68));
         top.removeFromLeft(4);
-        timeLabel.setBounds(top.removeFromLeft(196));
+        timeLabel.setBounds(top.removeFromLeft(184));
         top.removeFromLeft(6);
-        tempoSlider.setBounds(top.removeFromLeft(152));
+        tempoSlider.setBounds(top.removeFromLeft(144));
 
-        themeBox.setBounds(top.removeFromRight(94));
-        top.removeFromRight(4);
-        bgSlider.setBounds(top.removeFromRight(58));
+        themeMenuBtn.setBounds(top.removeFromRight(98));
+        themeBox.setBounds({});
+        bgSlider.setBounds({});
         top.removeFromRight(4);
         modeBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(3);
@@ -2236,6 +2557,8 @@ private:
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         plasticGenView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         dustyDeckView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        themeMenuBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        themeMenuBtn.setColour(juce::TextButton::textColourOffId, textColour);
         for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox, &timeSigBox })
         {
             box->setColour(juce::ComboBox::backgroundColourId, panelRaised);
@@ -2342,6 +2665,7 @@ private:
     SymbolButton modeBtn     { "MODE", SymbolButton::Symbol::themeMode, true };
     juce::Slider bgSlider;
     juce::ComboBox themeBox;
+    juce::TextButton themeMenuBtn { "Theme v" };
 
     int currentLane = 0;
     bool showingTracker = false;

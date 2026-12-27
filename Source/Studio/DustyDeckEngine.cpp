@@ -1177,6 +1177,8 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
     float* hpR = hasHpOut ? headphoneOut->getWritePointer(1) : nullptr;
     float maxMasterL = 0.0f;
     float maxMasterR = 0.0f;
+    float maxHpL = 0.0f;
+    float maxHpR = 0.0f;
 
     // Snapshot master deck beat phase once before any deck advances this block
     // so phase-lock error is identical regardless of deck index order (A..D).
@@ -1570,6 +1572,8 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
                 const float hr = r * d.smoothHpGain;
                 hpL[i] += hl;
                 hpR[i] += hr;
+                maxHpL = juce::jmax(maxHpL, std::abs(hpL[i]));
+                maxHpR = juce::jmax(maxHpR, std::abs(hpR[i]));
                 meterL = juce::jmax(meterL, std::abs(hl));
                 meterR = juce::jmax(meterR, std::abs(hr));
             }
@@ -1627,6 +1631,8 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
     }
     updatePeakAtomic(masterPeakL, maxMasterL);
     updatePeakAtomic(masterPeakR, numOutCh > 1 ? maxMasterR : maxMasterL);
+    updatePeakAtomic(hpPeakL, maxHpL);
+    updatePeakAtomic(hpPeakR, maxHpR);
 
     // Update stereo image scope & running L/R correlation
     if (numSamples > 0)
@@ -1938,5 +1944,11 @@ void DustyDeckEngine::consumeMasterPeaks(float& outL, float& outR)
 {
     outL = masterPeakL.exchange(0.0f, std::memory_order_relaxed);
     outR = masterPeakR.exchange(0.0f, std::memory_order_relaxed);
+}
+
+void DustyDeckEngine::consumeHeadphonePeaks(float& outL, float& outR)
+{
+    outL = hpPeakL.exchange(0.0f, std::memory_order_relaxed);
+    outR = hpPeakR.exchange(0.0f, std::memory_order_relaxed);
 }
 } // namespace studio

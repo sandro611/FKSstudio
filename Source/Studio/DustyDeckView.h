@@ -65,6 +65,10 @@ private:
     std::unique_ptr<StereoScopeCard> stereoScopeCard;
     std::unique_ptr<HpLevelCard> hpLevelCard;
     juce::TextButton recordBtn { "REC" };
+    juce::Label recLcdLabel;
+    bool recArmed = false;
+    bool recPrevAnyPlaying = false;
+    int recBlinkTick = 0;
     std::array<float, DustyDeckEngine::kNumDecks> smoothedDeckPeaks {};
     float smoothedMasterPeak = 0.0f;
 

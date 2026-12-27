@@ -476,6 +476,26 @@ public:
     juce::String getClockInputId() const { return clockInId; }
     juce::String getClockOutputId() const { return clockOutId; }
 
+    // External DJ controller connection and MIDI Learn mapping
+    struct DjMidiMapping
+    {
+        juce::String targetId;
+        int channel = 1; // 1..16
+        int type = 1;    // 0 = Note, 1 = CC
+        int number = -1; // 0..127
+    };
+    void setDjControllerInput(const juce::String& deviceIdentifier);
+    juce::String getDjControllerInputId() const { return djControllerId; }
+    juce::String getDjControllerStatus() const { return djControllerStatus; }
+    void beginDjMidiLearn(const juce::String& targetId);
+    void cancelDjMidiLearn();
+    bool isDjMidiLearning() const;
+    juce::String getDjMidiLearnTarget() const;
+    void clearDjMidiMapping(const juce::String& targetId);
+    void clearAllDjMidiMappings();
+    std::vector<DjMidiMapping> getDjMidiMappings() const;
+    juce::String getDjMidiLastEvent() const;
+
     //  ---- Automation lanes & record-only mode ------------------------------------------------
     void setAutoRecordOnly(bool shouldRecordOnly) { autoRecordOnly.store(shouldRecordOnly); }
     bool isAutoRecordOnly() const { return autoRecordOnly.load(); }
@@ -631,6 +651,15 @@ private:
     juce::String headphoneDeviceStatus { "Same as Master" };
     struct HeadphoneOutputBridge;
     std::unique_ptr<HeadphoneOutputBridge> headphoneBridge;
+    struct DjControllerBridge;
+    std::unique_ptr<DjControllerBridge> djControllerBridge;
+    juce::String djControllerId;
+    juce::String djControllerStatus { "Not connected" };
+    mutable juce::CriticalSection djMidiLock;
+    std::vector<DjMidiMapping> djMidiMappings;
+    juce::String djMidiLearnTarget;
+    juce::String djMidiLastEvent;
+    void applyDjMidiMapping(const juce::String& targetId, float normValue, bool triggered);
     juce::AudioBuffer<float> headphoneScratch { 2, 2048 };
     juce::String outputDirectory;
 
