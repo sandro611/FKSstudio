@@ -638,7 +638,7 @@ public:
         addAndMakeVisible(lbl);
 
         splitBtn.setButtonText("SPL");
-        splitBtn.setTooltip("Split Cue (single headphone): Off -> Cue L/Master R -> Master L/Cue R");
+        splitBtn.setTooltip("Single-headphone Cue Blend: Off -> Master Both + Cue L -> Master Both + Cue R");
         splitBtn.onClick = [this]
         {
             const int cur = engine.getHeadphoneOutMode();
@@ -668,13 +668,13 @@ public:
         lastSplitMode = mode;
         if (mode == 3)
         {
-            splitBtn.setButtonText("C:L");
+            splitBtn.setButtonText("+L");
             splitBtn.setColour(juce::TextButton::buttonColourId, accCol);
             splitBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff0d1014));
         }
         else if (mode == 4)
         {
-            splitBtn.setButtonText("C:R");
+            splitBtn.setButtonText("+R");
             splitBtn.setColour(juce::TextButton::buttonColourId, accCol);
             splitBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff0d1014));
         }
@@ -896,37 +896,78 @@ public:
             g.drawVerticalLine(static_cast<int>(lx1), inner.getY(), inner.getBottom());
         }
 
-        // 3-band RGB overview waveform (LOW: red-orange, MID: green, HIGH: cyan-blue)
+        // 3-band RGB filled area overview waveform (LOW: red-orange, MID: green, HIGH: cyan-blue)
         const size_t n = status.overviewPeaks.size();
         const bool hasBands = (status.overviewBands.size() == n);
-        const float barW = inner.getWidth() / static_cast<float>(n);
-        const float rw = juce::jmax(1.0f, barW - 0.6f);
         const float playX = inner.getX() + static_cast<float>(status.positionNorm) * inner.getWidth();
-        const auto lowCol = juce::Colour(0xffff4b2b);
-        const auto midCol = juce::Colour(0xff66dd55);
+        const float xStep = (n > 1) ? (inner.getWidth() / static_cast<float>(n - 1)) : inner.getWidth();
+        const auto lowCol  = juce::Colour(0xffff4b2b);
+        const auto midCol  = juce::Colour(0xff66dd55);
         const auto highCol = juce::Colour(0xff38bdf8);
-        for (size_t i = 0; i < n; ++i)
+
+        auto buildAreaPath = [&](auto sampleFn) -> juce::Path
         {
-            const float x = inner.getX() + static_cast<float>(i) * barW;
-            const float alpha = (x <= playX) ? 0.96f : 0.40f;
+            juce::Path path;
+            if (n == 0)
+                return path;
+            path.startNewSubPath(inner.getX(), midY - sampleFn(0) * halfH);
+            for (size_t i = 1; i < n; ++i)
+                path.lineTo(inner.getX() + static_cast<float>(i) * xStep, midY - sampleFn(i) * halfH);
+            for (size_t i = n; i-- > 0;)
+                path.lineTo(inner.getX() + static_cast<float>(i) * xStep, midY + sampleFn(i) * halfH);
+            path.closeSubPath();
+            return path;
+        };
+
+        auto renderAreaPass = [&](float alphaScale)
+        {
             if (hasBands)
             {
-                const auto& bp = status.overviewBands[i];
-                const float hL = juce::jlimit(0.02f, 1.0f, bp.low) * halfH;
-                const float hM = juce::jlimit(0.02f, 1.0f, bp.mid) * halfH;
-                const float hH = juce::jlimit(0.02f, 1.0f, bp.high) * halfH;
-                g.setColour(lowCol.withAlpha(alpha));          g.fillRect(x, midY - hL, rw, hL * 2.0f);
-                g.setColour(midCol.withAlpha(alpha * 0.90f));  g.fillRect(x, midY - hM, rw, hM * 2.0f);
-                g.setColour(highCol.withAlpha(alpha * 0.82f)); g.fillRect(x, midY - hH, rw, hH * 2.0f);
+                const auto pLow  = buildAreaPath([&](size_t i) { return juce::jlimit(0.015f, 1.0f, status.overviewBands[i].low); });
+                const auto pMid  = buildAreaPath([&](size_t i) { return juce::jlimit(0.012f, 1.0f, status.overviewBands[i].mid); });
+                const auto pHigh = buildAreaPath([&](size_t i) { return juce::jlimit(0.008f, 1.0f, status.overviewBands[i].high); });
+
+                g.setColour(lowCol.withAlpha(0.78f * alphaScale));
+                g.fillPath(pLow);
+                g.setColour(lowCol.brighter(0.20f).withAlpha(0.38f * alphaScale));
+                g.strokePath(pLow, juce::PathStrokeType(0.8f));
+
+                g.setColour(midCol.withAlpha(0.74f * alphaScale));
+                g.fillPath(pMid);
+                g.setColour(midCol.brighter(0.25f).withAlpha(0.40f * alphaScale));
+                g.strokePath(pMid, juce::PathStrokeType(0.7f));
+
+                g.setColour(highCol.withAlpha(0.78f * alphaScale));
+                g.fillPath(pHigh);
+                g.setColour(highCol.brighter(0.35f).withAlpha(0.55f * alphaScale));
+                g.strokePath(pHigh, juce::PathStrokeType(0.75f));
             }
             else
             {
-                const float p = juce::jlimit(0.04f, 1.0f, status.overviewPeaks[i]);
-                const float h = p * halfH;
-                g.setColour(x <= playX ? acc : acc.withAlpha(0.38f));
-                g.fillRect(x, midY - h, rw, h * 2.0f);
+                const auto pMono = buildAreaPath([&](size_t i) { return juce::jlimit(0.03f, 1.0f, status.overviewPeaks[i]); });
+                g.setColour(acc.withAlpha(0.82f * alphaScale));
+                g.fillPath(pMono);
+                g.setColour(acc.brighter(0.25f).withAlpha(0.50f * alphaScale));
+                g.strokePath(pMono, juce::PathStrokeType(0.8f));
             }
+        };
+
+        // Played region (bright) on left of playhead, unplayed (dimmed) on right
+        {
+            juce::Graphics::ScopedSaveState ssPlayed(g);
+            g.reduceClipRegion(juce::Rectangle<float>(inner.getX(), inner.getY(),
+                                                      juce::jmax(0.0f, playX - inner.getX()), inner.getHeight()).toNearestInt());
+            renderAreaPass(1.0f);
         }
+        {
+            juce::Graphics::ScopedSaveState ssUnplayed(g);
+            g.reduceClipRegion(juce::Rectangle<float>(playX, inner.getY(),
+                                                      juce::jmax(0.0f, inner.getRight() - playX), inner.getHeight()).toNearestInt());
+            renderAreaPass(0.42f);
+        }
+        // Subtle center axis line
+        g.setColour(juce::Colours::white.withAlpha(0.10f));
+        g.drawHorizontalLine(static_cast<int>(midY), inner.getX(), inner.getRight());
 
         // Structural 8/16-bar phrase boundaries (Foote SSM novelty peaks)
         if (!status.phraseNorms.empty())
@@ -1041,6 +1082,173 @@ private:
 };
 
 //==============================================================================
+//==============================================================================
+// Compact per-deck Beat Repeat slip-roll module (HOLD momentary or LATCH toggle)
+class BeatRepeatModule final : public juce::Component
+{
+public:
+    BeatRepeatModule(DustyDeckEngine& djEngine, int deckIdx)
+        : dj(djEngine), deck(deckIdx)
+    {
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+
+    void setTheme(juce::Colour raised, juce::Colour line, juce::Colour txt, juce::Colour dim, juce::Colour acc)
+    {
+        raisedCol = raised;
+        lineCol = line;
+        textCol = txt;
+        dimCol = dim;
+        accCol = acc;
+        repaint();
+    }
+
+    void syncFromEngine()
+    {
+        const bool act = dj.isBeatRepeatActive(deck);
+        const int dv = dj.getBeatRepeatDiv(deck);
+        const bool lt = dj.isBeatRepeatLatch(deck);
+        if (act != lastActive || dv != lastDiv || lt != lastLatch)
+        {
+            lastActive = act;
+            lastDiv = dv;
+            lastLatch = lt;
+            repaint();
+        }
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(raisedCol.darker(0.32f));
+        g.fillRoundedRectangle(b, 4.0f);
+        g.setColour(lineCol);
+        g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
+
+        auto area = getLocalBounds().reduced(3, 2);
+        auto hdr = area.removeFromTop(14);
+        g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+        g.setColour(lastActive ? accCol : dimCol);
+        g.drawText("BEAT REPEAT", hdr.withTrimmedRight(38), juce::Justification::centredLeft, false);
+
+        latchBounds = hdr.removeFromRight(36).toFloat();
+        g.setColour(lastLatch ? accCol : raisedCol);
+        g.fillRoundedRectangle(latchBounds, 3.0f);
+        g.setColour(lastLatch ? juce::Colour(0xff0d1014) : textCol);
+        g.setFont(juce::Font(juce::FontOptions(7.5f, juce::Font::bold)));
+        g.drawText(lastLatch ? "LATCH" : "HOLD", latchBounds.toNearestInt(), juce::Justification::centred, false);
+
+        area.removeFromTop(2);
+        static const char* kLabels[6] = { "1", "1/2", "1/4", "1/8", "1/16", "1/32" };
+        const int cols = 3, rows = 2;
+        const int gap = 2;
+        const int cw = juce::jmax(10, (area.getWidth() - gap * (cols - 1)) / cols);
+        const int ch = juce::jmax(10, (area.getHeight() - gap * (rows - 1)) / rows);
+
+        for (int i = 0; i < 6; ++i)
+        {
+            const int r = i / cols;
+            const int c = i % cols;
+            padBounds[static_cast<size_t>(i)] = juce::Rectangle<float>(
+                static_cast<float>(area.getX() + c * (cw + gap)),
+                static_cast<float>(area.getY() + r * (ch + gap)),
+                static_cast<float>(cw),
+                static_cast<float>(ch));
+            const auto& pb = padBounds[static_cast<size_t>(i)];
+            const bool isLit = (lastActive && lastDiv == i);
+            const bool isSel = (lastDiv == i);
+            g.setColour(isLit ? accCol : (isSel ? raisedCol.brighter(0.14f) : raisedCol));
+            g.fillRoundedRectangle(pb, 3.0f);
+            g.setColour(isLit ? accCol.brighter(0.3f) : (isSel ? accCol.withAlpha(0.65f) : lineCol));
+            g.drawRoundedRectangle(pb.reduced(0.5f), 3.0f, 1.0f);
+            g.setColour(isLit ? juce::Colour(0xff0d1014) : textCol);
+            g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+            g.drawText(kLabels[i], pb.toNearestInt(), juce::Justification::centred, false);
+        }
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const auto pos = e.position;
+        if (latchBounds.contains(pos))
+        {
+            const bool next = !dj.isBeatRepeatLatch(deck);
+            dj.setBeatRepeatLatch(deck, next);
+            if (!next)
+                dj.setBeatRepeatActive(deck, false);
+            syncFromEngine();
+            return;
+        }
+        const int hit = padAt(pos);
+        if (hit < 0)
+            return;
+        if (dj.isBeatRepeatLatch(deck))
+        {
+            if (dj.isBeatRepeatActive(deck) && dj.getBeatRepeatDiv(deck) == hit)
+                dj.setBeatRepeatActive(deck, false);
+            else
+            {
+                dj.setBeatRepeatDiv(deck, hit);
+                dj.setBeatRepeatActive(deck, true);
+            }
+        }
+        else
+        {
+            dj.setBeatRepeatDiv(deck, hit);
+            dj.setBeatRepeatActive(deck, true);
+            holdingPad = hit;
+        }
+        syncFromEngine();
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (holdingPad < 0 || dj.isBeatRepeatLatch(deck))
+            return;
+        const int hit = padAt(e.position);
+        if (hit >= 0 && hit != holdingPad)
+        {
+            holdingPad = hit;
+            dj.setBeatRepeatDiv(deck, hit);
+            dj.setBeatRepeatActive(deck, true);
+            syncFromEngine();
+        }
+    }
+
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (holdingPad >= 0 && !dj.isBeatRepeatLatch(deck))
+        {
+            holdingPad = -1;
+            dj.setBeatRepeatActive(deck, false);
+            syncFromEngine();
+        }
+    }
+
+private:
+    int padAt(juce::Point<float> p) const
+    {
+        for (int i = 0; i < 6; ++i)
+            if (padBounds[static_cast<size_t>(i)].contains(p))
+                return i;
+        return -1;
+    }
+
+    DustyDeckEngine& dj;
+    int deck = 0;
+    int holdingPad = -1;
+    bool lastActive = false;
+    int lastDiv = 2;
+    bool lastLatch = false;
+    juce::Rectangle<float> latchBounds;
+    std::array<juce::Rectangle<float>, 6> padBounds {};
+    juce::Colour raisedCol { 0xff1c212b };
+    juce::Colour lineCol { 0xff2b3340 };
+    juce::Colour textCol { 0xffe6edf3 };
+    juce::Colour dimCol { 0xff8a94a6 };
+    juce::Colour accCol { 0xff66dd55 };
+};
+
 struct DustyDeckView::DeckCard : public juce::Component
 {
     int index = 0;
@@ -1564,13 +1772,12 @@ struct DustyDeckView::DeckCard : public juce::Component
 
     std::unique_ptr<DeckTrackBrowser> trackBrowser;
     juce::Label fxLabel { {}, "FX" };
-    juce::Slider dlySlider, revSlider, gritSlider, flgSlider, stutSlider;
-    juce::Label dlyLbl { {}, "DLY" }, revLbl { {}, "REV" }, gritLbl { {}, "GRIT" }, flgLbl { {}, "FLG" }, stutLbl { {}, "STUT" };
+    juce::Slider dlySlider, revSlider, gritSlider;
+    juce::Label dlyLbl { {}, "DLY" }, revLbl { {}, "REV" }, gritLbl { {}, "GRIT" };
     juce::TextButton dlyDivBtn  { "3/4" };
     juce::TextButton revSizeBtn { "M" };
     juce::TextButton gritModeBtn { "MID" };
-    juce::TextButton flgRateBtn { "M" };
-    juce::TextButton stutDivBtn { "1/8" };
+    std::unique_ptr<BeatRepeatModule> beatRepeatMod;
 
     DeckCard(DustyDeckView& o, int idx) : index(idx), owner(o)
     {
@@ -1732,8 +1939,9 @@ struct DustyDeckView::DeckCard : public juce::Component
         setupFx(dlySlider, dlyLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setDelayMix(idx, v); });
         setupFx(revSlider, revLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setReverbMix(idx, v); });
         setupFx(gritSlider, gritLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setGritMix(idx, v); });
-        setupFx(flgSlider, flgLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setFlangerMix(idx, v); });
-        setupFx(stutSlider, stutLbl, 0.0, 1.0, 0.0, [&dj, idx](float v) { dj.setStutterMix(idx, v); });
+
+        beatRepeatMod = std::make_unique<BeatRepeatModule>(dj, idx);
+        addAndMakeVisible(*beatRepeatMod);
 
         trackBrowser = std::make_unique<DeckTrackBrowser>(owner, idx);
         addAndMakeVisible(*trackBrowser);
@@ -1765,20 +1973,7 @@ struct DustyDeckView::DeckCard : public juce::Component
             dj.setGritMode(idx, next);
             gritModeBtn.setButtonText(labels[next]);
         });
-        setupCycleBtn(flgRateBtn, "Flanger LFO speed (S / M / F)", [this, &dj, idx]
-        {
-            static const char* labels[3] = { "S", "M", "F" };
-            const int next = (dj.getFlangerRate(idx) + 1) % 3;
-            dj.setFlangerRate(idx, next);
-            flgRateBtn.setButtonText(labels[next]);
-        });
-        setupCycleBtn(stutDivBtn, "Stutter beat division (1/4, 1/8, 1/16, 1/32)", [this, &dj, idx]
-        {
-            static const char* labels[4] = { "1/4", "1/8", "1/16", "1/32" };
-            const int next = (dj.getStutterRate(idx) + 1) % 4;
-            dj.setStutterRate(idx, next);
-            stutDivBtn.setButtonText(labels[next]);
-        });
+
     }
 
     void paint(juce::Graphics& g) override
@@ -1901,7 +2096,7 @@ struct DustyDeckView::DeckCard : public juce::Component
                 loopRow.removeFromLeft(3);
         }
 
-        // 5-slot FX rack anchored at bottom (DLY / REV / GRIT / FLG / STUT) with parameter controls
+        // 3 FX knobs (DLY / REV / GRIT) + Beat Repeat module occupying the right 2/5 slots
         auto fxRow = controls.removeFromBottom(juce::jlimit(62, 78, controls.getHeight() / 2));
         controls.removeFromTop(5);
         controls.removeFromBottom(4);
@@ -1920,8 +2115,8 @@ struct DustyDeckView::DeckCard : public juce::Component
         placeFx(fxRow.removeFromLeft(fxW), dlySlider, dlyLbl, dlyDivBtn);
         placeFx(fxRow.removeFromLeft(fxW), revSlider, revLbl, revSizeBtn);
         placeFx(fxRow.removeFromLeft(fxW), gritSlider, gritLbl, gritModeBtn);
-        placeFx(fxRow.removeFromLeft(fxW), flgSlider, flgLbl, flgRateBtn);
-        placeFx(fxRow, stutSlider, stutLbl, stutDivBtn);
+        if (beatRepeatMod != nullptr)
+            beatRepeatMod->setBounds(fxRow.reduced(2, 2));
     }
 };
 
@@ -2263,20 +2458,24 @@ void DustyDeckView::applyTheme()
         dc.revLbl.setColour(juce::Label::textColourId, dimCol);
         dc.gritLbl.setColour(juce::Label::textColourId, dimCol);
         const auto fxCyan = juce::Colour(0xff29b6f6);
-        for (juce::Slider* fs : { &dc.dlySlider, &dc.revSlider, &dc.gritSlider, &dc.flgSlider, &dc.stutSlider })
+        for (juce::Slider* fs : { &dc.dlySlider, &dc.revSlider, &dc.gritSlider })
         {
             fs->getProperties().set("fksKnobKind", "fx");
             styleRotary(*fs, fxCyan, raisedCol, textCol);
         }
-        for (juce::Label* fl : { &dc.dlyLbl, &dc.revLbl, &dc.gritLbl, &dc.flgLbl, &dc.stutLbl })
+        for (juce::Label* fl : { &dc.dlyLbl, &dc.revLbl, &dc.gritLbl })
             fl->setColour(juce::Label::textColourId, fxCyan.withAlpha(0.85f));
-        for (juce::TextButton* fb : { &dc.dlyDivBtn, &dc.revSizeBtn, &dc.gritModeBtn, &dc.flgRateBtn, &dc.stutDivBtn })
+        for (juce::TextButton* fb : { &dc.dlyDivBtn, &dc.revSizeBtn, &dc.gritModeBtn })
         {
             fb->setColour(juce::TextButton::buttonColourId, raisedCol);
             fb->setColour(juce::TextButton::textColourOffId, textCol);
         }
+        if (dc.beatRepeatMod != nullptr)
+            dc.beatRepeatMod->setTheme(raisedCol, lineCol, textCol, dimCol, dAcc);
         dc.tempoSlider.setColour(juce::Slider::trackColourId, dAcc);
         dc.tempoSlider.setColour(juce::Slider::thumbColourId, dAcc);
+        if (dc.beatRepeatMod != nullptr)
+            dc.beatRepeatMod->syncFromEngine();
         if (dc.trackBrowser != nullptr)
             dc.trackBrowser->applyTheme(bgCol, raisedCol, lineCol, textCol, dimCol, dAcc);
         dc.repaint();

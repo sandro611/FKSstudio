@@ -2273,8 +2273,8 @@ void StudioEngine::applyDjMidiMapping(const juce::String& targetId, float normVa
     else if (param == "dly")     { dj.setDelayMix(deck, normValue); }
     else if (param == "rev")     { dj.setReverbMix(deck, normValue); }
     else if (param == "grit")    { dj.setGritMix(deck, normValue); }
-    else if (param == "flanger") { dj.setFlangerMix(deck, normValue); }
-    else if (param == "stutter") { dj.setStutterMix(deck, normValue); }
+    else if (param == "beat_repeat")     { dj.setBeatRepeatActive(deck, normValue > 0.5f); }
+    else if (param == "beat_repeat_div") { dj.setBeatRepeatDiv(deck, juce::jlimit(0, 5, static_cast<int>(std::round(normValue * 5.0f)))); }
     else if (param == "browse_up" && triggered)   { dj.postBrowseDelta(deck, -1); }
     else if (param == "browse_down" && triggered) { dj.postBrowseDelta(deck, 1); }
     else if (param == "browse_scroll")            { dj.postBrowseScrollNorm(deck, normValue); }
@@ -2682,7 +2682,7 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
         updatePeak(masterPeakR, mPeakL);
     }
 
-    // Single-headphone Split Cue: route mono Master to one ear and mono Cue (HP) to the other.
+    // Single-headphone Cue Blend: keep full stereo Master in BOTH ears and add mono Cue (HP) to Left or Right ear.
     // Applied after recording, master FX, and master meters so WAV recording and meters remain pure stereo Master.
     if (splitCueReady && numOut >= 2)
     {
@@ -2691,10 +2691,11 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
         const bool cueOnLeft = (hpMode == 3);
         for (int s = 0; s < numSamples; ++s)
         {
-            const float masterMono = 0.5f * (out[0][s] + out[1][s]);
             const float cueMono = 0.5f * (cueL[s] + cueR[s]);
-            out[0][s] = cueOnLeft ? cueMono : masterMono;
-            out[1][s] = cueOnLeft ? masterMono : cueMono;
+            if (cueOnLeft)
+                out[0][s] = juce::jlimit(-1.0f, 1.0f, out[0][s] + cueMono);
+            else
+                out[1][s] = juce::jlimit(-1.0f, 1.0f, out[1][s] + cueMono);
         }
     }
 

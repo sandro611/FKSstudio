@@ -644,7 +644,7 @@ private:
     juce::StringArray vst3Directories;
     juce::String sampleBrowseDirectory;
     std::atomic<int> headphoneOutChannel { -1 }; // -1 = Off, 2 = Out 3-4, 4 = Out 5-6, etc.
-    std::atomic<int> headphoneOutMode { 0 };     // 0 = Stereo, 1 = Left Only, 2 = Right Only, 3 = Split (Cue L / Master R), 4 = Split (Master L / Cue R)
+    std::atomic<int> headphoneOutMode { 0 };     // 0 = Stereo, 1 = Left Only, 2 = Right Only, 3 = Cue +L (Master Both), 4 = Cue +R (Master Both)
     std::atomic<int> headphoneDeviceOutChannel { 0 }; // 0 = Out 1-2, 2 = Out 3-4, etc. on separate HP interface
     juce::String headphoneDeviceType;
     juce::String headphoneDeviceName;

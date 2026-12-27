@@ -294,10 +294,10 @@ public:
         hpModeBox.addItem("Stereo (L+R)", 1);
         hpModeBox.addItem("Left Only", 2);
         hpModeBox.addItem("Right Only", 3);
-        hpModeBox.addItem("Split Cue (Cue L / Master R)", 4);
-        hpModeBox.addItem("Split Cue (Master L / Cue R)", 5);
+        hpModeBox.addItem("Master Both + Cue Left", 4);
+        hpModeBox.addItem("Master Both + Cue Right", 5);
         hpModeBox.setSelectedId(engine.getHeadphoneOutMode() + 1, juce::dontSendNotification);
-        hpModeBox.setTooltip("Route headphone cue: Stereo, Left/Right Only, or Single-Headphone Split Cue (Master in one ear, Cue in the other)");
+        hpModeBox.setTooltip("Route headphone cue: Stereo, Left/Right Only, or Single-Headphone Blend (full stereo Master in both ears + Cue added to Left or Right)");
         hpModeBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
         hpModeBox.setColour(juce::ComboBox::textColourId, textColour);
         hpModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
@@ -712,8 +712,8 @@ private:
             targets.push_back({ p + "dly",     n + ": FX Delay" });
             targets.push_back({ p + "rev",     n + ": FX Reverb" });
             targets.push_back({ p + "grit",    n + ": FX Grit" });
-            targets.push_back({ p + "flanger", n + ": FX Flanger" });
-            targets.push_back({ p + "stutter",       n + ": FX Stutter" });
+            targets.push_back({ p + "beat_repeat",     n + ": Beat Repeat Active" });
+            targets.push_back({ p + "beat_repeat_div", n + ": Beat Repeat Division" });
             targets.push_back({ p + "browse_up",     n + ": Browser Up" });
             targets.push_back({ p + "browse_down",   n + ": Browser Down" });
             targets.push_back({ p + "browse_scroll", n + ": Browser Scroll (Knob/CC)" });

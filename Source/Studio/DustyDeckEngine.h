@@ -170,11 +170,6 @@ public:
     float getReverbMix(int deck) const;
     void setGritMix(int deck, float mix);
     float getGritMix(int deck) const;
-    void setFlangerMix(int deck, float mix);
-    float getFlangerMix(int deck) const;
-    void setStutterMix(int deck, float mix);
-    float getStutterMix(int deck) const;
-
     // Per-deck FX parameter selectors
     void setDelayDiv(int deck, int idx);   // 0=1/4, 1=3/8, 2=1/2, 3=3/4, 4=1
     int getDelayDiv(int deck) const;
@@ -182,10 +177,14 @@ public:
     int getReverbSize(int deck) const;
     void setGritMode(int deck, int idx);   // 0=LO, 1=MID, 2=HI
     int getGritMode(int deck) const;
-    void setFlangerRate(int deck, int idx); // 0=S, 1=M, 2=F
-    int getFlangerRate(int deck) const;
-    void setStutterRate(int deck, int idx); // 0=1/4, 1=1/8, 2=1/16, 3=1/32
-    int getStutterRate(int deck) const;
+
+    // Per-deck Beat Repeat module (slip-roll loop synced to deck BPM)
+    void setBeatRepeatActive(int deck, bool active);
+    bool isBeatRepeatActive(int deck) const;
+    void setBeatRepeatDiv(int deck, int idx); // 0=1, 1=1/2, 2=1/4, 3=1/8, 4=1/16, 5=1/32
+    int getBeatRepeatDiv(int deck) const;
+    void setBeatRepeatLatch(int deck, bool latch);
+    bool isBeatRepeatLatch(int deck) const;
 
     // Master mixer
     void setCrossfader(float pos); // -1 A .. +1 B
@@ -292,13 +291,12 @@ private:
         std::atomic<float> delayMix { 0.0f };
         std::atomic<float> reverbMix { 0.0f };
         std::atomic<float> gritMix { 0.0f };
-        std::atomic<float> flangerMix { 0.0f };
-        std::atomic<float> stutterMix { 0.0f };
         std::atomic<int> delayDiv { 3 };     // default 3/4 beat
         std::atomic<int> reverbSize { 1 };   // default M
         std::atomic<int> gritMode { 1 };     // default MID
-        std::atomic<int> flangerRate { 1 };  // default M
-        std::atomic<int> stutterRate { 1 };  // default 1/8 beat
+        std::atomic<bool> beatRepeatActive { false };
+        std::atomic<int> beatRepeatDiv { 2 }; // default 1/4 beat
+        std::atomic<bool> beatRepeatLatch { false };
         std::atomic<int> browseDelta { 0 };
         std::atomic<float> browseScrollNorm { -1.0f };
         std::atomic<bool> browseLoadReq { false };
@@ -324,17 +322,15 @@ private:
         size_t combPos1 = 0, combPos2 = 0;
         float revLpL = 0.0f, revLpR = 0.0f;
 
-        // Stereo flanger delay buffer (~20 ms max)
-        std::vector<float> flangeL, flangeR;
-        size_t flangeWrite = 0;
-        double flangePhase = 0.0;
-
-        // Tempo-synced stutter capture/repeat buffer (up to 1 second)
-        std::vector<float> stutterL, stutterR;
-        size_t stutterWrite = 0;
-        size_t stutterRead = 0;
-        size_t stutterLen = 0;
-        bool stutterActive = false;
+        // Tempo-synced Beat Repeat circular capture buffer (up to 2 seconds)
+        std::vector<float> beatRepeatL, beatRepeatR;
+        size_t beatRepeatWrite = 0;
+        size_t beatRepeatRead = 0;
+        size_t beatRepeatLen = 0;
+        size_t beatRepeatStart = 0;
+        size_t beatRepeatEnd = 0;
+        bool beatRepeatWasActive = false;
+        float beatRepeatMix = 0.0f;
 
         DeckState();
         ~DeckState();
