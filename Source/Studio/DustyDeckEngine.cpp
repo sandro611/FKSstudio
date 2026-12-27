@@ -166,6 +166,8 @@ void DustyDeckEngine::prepare(double sampleRate, int)
     const size_t maxDelay = static_cast<size_t>(hostSampleRate * 2.0) + 64;
     const size_t c1 = static_cast<size_t>(hostSampleRate * 0.031) + 16;
     const size_t c2 = static_cast<size_t>(hostSampleRate * 0.043) + 16;
+    const size_t maxFlange = static_cast<size_t>(hostSampleRate * 0.025) + 32;
+    const size_t maxStutter = static_cast<size_t>(hostSampleRate * 1.0) + 64;
 
     for (auto& d : decks)
     {
@@ -181,6 +183,18 @@ void DustyDeckEngine::prepare(double sampleRate, int)
         d.combPos2 = 0;
         d.revLpL = 0.0f;
         d.revLpR = 0.0f;
+
+        d.flangeL.assign(maxFlange, 0.0f);
+        d.flangeR.assign(maxFlange, 0.0f);
+        d.flangeWrite = 0;
+        d.flangePhase = 0.0;
+
+        d.stutterL.assign(maxStutter, 0.0f);
+        d.stutterR.assign(maxStutter, 0.0f);
+        d.stutterWrite = 0;
+        d.stutterRead = 0;
+        d.stutterLen = 0;
+        d.stutterActive = false;
 
         for (size_t c = 0; c < 2; ++c)
         {
@@ -1066,6 +1080,27 @@ float DustyDeckEngine::getReverbMix(int deck) const { return (deck >= 0 && deck 
 void DustyDeckEngine::setGritMix(int deck, float m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].gritMix.store(juce::jlimit(0.0f, 1.0f, m), std::memory_order_relaxed); }
 float DustyDeckEngine::getGritMix(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].gritMix.load(std::memory_order_relaxed) : 0.0f; }
 
+void DustyDeckEngine::setFlangerMix(int deck, float m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].flangerMix.store(juce::jlimit(0.0f, 1.0f, m), std::memory_order_relaxed); }
+float DustyDeckEngine::getFlangerMix(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].flangerMix.load(std::memory_order_relaxed) : 0.0f; }
+
+void DustyDeckEngine::setStutterMix(int deck, float m) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].stutterMix.store(juce::jlimit(0.0f, 1.0f, m), std::memory_order_relaxed); }
+float DustyDeckEngine::getStutterMix(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].stutterMix.load(std::memory_order_relaxed) : 0.0f; }
+
+void DustyDeckEngine::setDelayDiv(int deck, int idx) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].delayDiv.store(juce::jlimit(0, 4, idx), std::memory_order_relaxed); }
+int DustyDeckEngine::getDelayDiv(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].delayDiv.load(std::memory_order_relaxed) : 3; }
+
+void DustyDeckEngine::setReverbSize(int deck, int idx) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].reverbSize.store(juce::jlimit(0, 2, idx), std::memory_order_relaxed); }
+int DustyDeckEngine::getReverbSize(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].reverbSize.load(std::memory_order_relaxed) : 1; }
+
+void DustyDeckEngine::setGritMode(int deck, int idx) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].gritMode.store(juce::jlimit(0, 2, idx), std::memory_order_relaxed); }
+int DustyDeckEngine::getGritMode(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].gritMode.load(std::memory_order_relaxed) : 1; }
+
+void DustyDeckEngine::setFlangerRate(int deck, int idx) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].flangerRate.store(juce::jlimit(0, 2, idx), std::memory_order_relaxed); }
+int DustyDeckEngine::getFlangerRate(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].flangerRate.load(std::memory_order_relaxed) : 1; }
+
+void DustyDeckEngine::setStutterRate(int deck, int idx) { if (deck >= 0 && deck < kNumDecks) decks[static_cast<size_t>(deck)].stutterRate.store(juce::jlimit(0, 3, idx), std::memory_order_relaxed); }
+int DustyDeckEngine::getStutterRate(int deck) const { return (deck >= 0 && deck < kNumDecks) ? decks[static_cast<size_t>(deck)].stutterRate.load(std::memory_order_relaxed) : 1; }
+
 void DustyDeckEngine::setCrossfader(float pos) { crossfader.store(juce::jlimit(-1.0f, 1.0f, pos), std::memory_order_relaxed); }
 void DustyDeckEngine::setMasterGain(float g) { masterGain.store(juce::jlimit(0.0f, 1.5f, g), std::memory_order_relaxed); }
 
@@ -1213,11 +1248,29 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
         const float dlyMix = d.delayMix.load(std::memory_order_relaxed);
         const float revMix = d.reverbMix.load(std::memory_order_relaxed);
         const float grit = d.gritMix.load(std::memory_order_relaxed);
+        const float flgMix = d.flangerMix.load(std::memory_order_relaxed);
+        const float stutMix = d.stutterMix.load(std::memory_order_relaxed);
+        const int dlyDiv = juce::jlimit(0, 4, d.delayDiv.load(std::memory_order_relaxed));
+        const int revSz = juce::jlimit(0, 2, d.reverbSize.load(std::memory_order_relaxed));
+        const int gritM = juce::jlimit(0, 2, d.gritMode.load(std::memory_order_relaxed));
+        const int flgRateIdx = juce::jlimit(0, 2, d.flangerRate.load(std::memory_order_relaxed));
+        const int stutRateIdx = juce::jlimit(0, 3, d.stutterRate.load(std::memory_order_relaxed));
+        static constexpr double kDelayBeats[5] = { 0.25, 0.375, 0.5, 0.75, 1.0 };
+        static constexpr float kRevFeedback[3] = { 0.56f, 0.74f, 0.87f };
+        static constexpr double kFlangeHz[3] = { 0.18, 0.55, 1.45 };
+        static constexpr double kStutterBeats[4] = { 0.25, 0.125, 0.0625, 0.03125 };
+        const float revFb = kRevFeedback[revSz];
+        const double flangeInc = (kFlangeHz[flgRateIdx] * 2.0 * kPi) / juce::jmax(8000.0, hostSampleRate);
         const float effBpm = static_cast<float>(juce::jmax(40.0, d.detectedBpm.load(std::memory_order_relaxed) * d.tempoRatio.load(std::memory_order_relaxed)));
         const size_t delayLen = d.delayL.size();
         const size_t delaySamples = delayLen > 128
-            ? static_cast<size_t>(juce::jlimit(64.0, static_cast<double>(delayLen - 32), (60.0 / effBpm) * 0.75 * hostSampleRate))
+            ? static_cast<size_t>(juce::jlimit(64.0, static_cast<double>(delayLen - 32), (60.0 / effBpm) * kDelayBeats[dlyDiv] * hostSampleRate))
             : 1;
+        const size_t flangeLen = d.flangeL.size();
+        const size_t stutBufLen = d.stutterL.size();
+        const size_t stutPeriod = stutBufLen > 128
+            ? static_cast<size_t>(juce::jlimit(64.0, static_cast<double>(stutBufLen - 8), (60.0 / effBpm) * kStutterBeats[stutRateIdx] * hostSampleRate))
+            : 64;
 
         const bool muted = d.muted.load(std::memory_order_relaxed);
         const bool hpOnly = d.pfl.load(std::memory_order_relaxed);
@@ -1327,19 +1380,21 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
                 r = d.biFilter[1].process(r);
             }
 
-            // Dusty vinyl grit (sample-rate reduction + gentle saturation)
+            // Dusty vinyl grit (mode 0: warm tape sat, 1: crush+sat, 2: harsh lo-fi)
             if (grit > 0.01f)
             {
-                const int hold = 1 + static_cast<int>(grit * 10.0f);
+                const int holdMul = (gritM == 0) ? 4 : ((gritM == 1) ? 10 : 18);
+                const float drive = (gritM == 0) ? 1.8f : ((gritM == 1) ? 2.4f : 4.0f);
+                const int hold = 1 + static_cast<int>(grit * static_cast<float>(holdMul));
                 if (d.gritCounter++ >= hold)
                 {
                     d.gritCounter = 0;
-                    const float steps = 64.0f - grit * 50.0f;
+                    const float steps = (gritM == 0) ? (96.0f - grit * 36.0f) : ((gritM == 1) ? (64.0f - grit * 50.0f) : (32.0f - grit * 26.0f));
                     d.gritHoldL = std::round(l * steps) / steps;
                     d.gritHoldR = std::round(r * steps) / steps;
                 }
-                const float satL = std::tanh(d.gritHoldL * (1.0f + grit * 2.2f));
-                const float satR = std::tanh(d.gritHoldR * (1.0f + grit * 2.2f));
+                const float satL = std::tanh(d.gritHoldL * (1.0f + grit * drive));
+                const float satR = std::tanh(d.gritHoldR * (1.0f + grit * drive));
                 l += (satL - l) * grit;
                 r += (satR - r) * grit;
             }
@@ -1372,14 +1427,82 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
                 const float damp = 0.45f;
                 d.revLpL = d.revLpL * damp + (oL1 + oL2) * 0.5f * (1.0f - damp);
                 d.revLpR = d.revLpR * damp + (oR1 + oR2) * 0.5f * (1.0f - damp);
-                d.combL1[d.combPos1] = inMono + d.revLpL * 0.74f;
-                d.combR1[d.combPos1] = inMono + d.revLpR * 0.76f;
-                d.combL2[d.combPos2] = inMono + oL2 * 0.70f;
-                d.combR2[d.combPos2] = inMono + oR2 * 0.72f;
+                d.combL1[d.combPos1] = inMono + d.revLpL * revFb;
+                d.combR1[d.combPos1] = inMono + d.revLpR * juce::jmin(0.92f, revFb + 0.02f);
+                d.combL2[d.combPos2] = inMono + oL2 * juce::jmax(0.35f, revFb - 0.04f);
+                d.combR2[d.combPos2] = inMono + oR2 * juce::jmax(0.35f, revFb - 0.02f);
                 d.combPos1 = (d.combPos1 + 1) % c1Len;
                 d.combPos2 = (d.combPos2 + 1) % c2Len;
                 l += d.revLpL * revMix * 0.65f;
                 r += d.revLpR * revMix * 0.65f;
+            }
+
+            // Stereo modulated flanger (180-deg L/R LFO offset)
+            if (flangeLen > 32)
+            {
+                const float lfoL = 0.5f + 0.5f * static_cast<float>(std::sin(d.flangePhase));
+                const float lfoR = 0.5f + 0.5f * static_cast<float>(std::sin(d.flangePhase + kPi));
+                d.flangePhase += flangeInc;
+                if (d.flangePhase >= 2.0 * kPi) d.flangePhase -= 2.0 * kPi;
+
+                const float minDelay = static_cast<float>(hostSampleRate * 0.0008);
+                const float modSpan = static_cast<float>(hostSampleRate * 0.0065) * (0.25f + 0.75f * flgMix);
+                const float delL = juce::jlimit(1.0f, static_cast<float>(flangeLen - 4), minDelay + lfoL * modSpan);
+                const float delR = juce::jlimit(1.0f, static_cast<float>(flangeLen - 4), minDelay + lfoR * modSpan);
+
+                auto readInterp = [flangeLen](const std::vector<float>& buf, size_t wIdx, float delay) -> float
+                {
+                    float rPos = static_cast<float>(wIdx) - delay;
+                    if (rPos < 0.0f) rPos += static_cast<float>(flangeLen);
+                    const size_t i0 = static_cast<size_t>(rPos) % flangeLen;
+                    const size_t i1 = (i0 + 1) % flangeLen;
+                    const float frac = rPos - std::floor(rPos);
+                    return buf[i0] + (buf[i1] - buf[i0]) * frac;
+                };
+
+                const float flL = readInterp(d.flangeL, d.flangeWrite, delL);
+                const float flR = readInterp(d.flangeR, d.flangeWrite, delR);
+                const float flFb = 0.45f * flgMix;
+                d.flangeL[d.flangeWrite] = juce::jlimit(-2.0f, 2.0f, l + flL * flFb);
+                d.flangeR[d.flangeWrite] = juce::jlimit(-2.0f, 2.0f, r + flR * flFb);
+                d.flangeWrite = (d.flangeWrite + 1) % flangeLen;
+
+                if (flgMix > 0.005f)
+                {
+                    l += flL * flgMix * 0.68f;
+                    r += flR * flgMix * 0.68f;
+                }
+            }
+
+            // Tempo-synced stutter / beat-repeat buffer
+            if (stutBufLen > 128)
+            {
+                if (stutMix > 0.02f)
+                {
+                    if (!d.stutterActive || d.stutterLen != stutPeriod)
+                    {
+                        d.stutterActive = true;
+                        d.stutterLen = stutPeriod;
+                        d.stutterRead = (d.stutterWrite + stutBufLen - stutPeriod) % stutBufLen;
+                    }
+                    const float sOutL = d.stutterL[d.stutterRead];
+                    const float sOutR = d.stutterR[d.stutterRead];
+                    d.stutterRead = (d.stutterRead + 1) % stutBufLen;
+                    const size_t startIdx = (d.stutterWrite + stutBufLen - d.stutterLen) % stutBufLen;
+                    const size_t endIdx = d.stutterWrite;
+                    if (d.stutterRead == endIdx)
+                        d.stutterRead = startIdx;
+                    // Blend dry into stutter repeat cleanly
+                    l += (sOutL - l) * stutMix;
+                    r += (sOutR - r) * stutMix;
+                }
+                else
+                {
+                    d.stutterActive = false;
+                    d.stutterL[d.stutterWrite] = l;
+                    d.stutterR[d.stutterWrite] = r;
+                    d.stutterWrite = (d.stutterWrite + 1) % stutBufLen;
+                }
             }
 
             d.smoothGain += (targetGain - d.smoothGain) * 0.01f;

@@ -161,6 +161,22 @@ public:
     float getReverbMix(int deck) const;
     void setGritMix(int deck, float mix);
     float getGritMix(int deck) const;
+    void setFlangerMix(int deck, float mix);
+    float getFlangerMix(int deck) const;
+    void setStutterMix(int deck, float mix);
+    float getStutterMix(int deck) const;
+
+    // Per-deck FX parameter selectors
+    void setDelayDiv(int deck, int idx);   // 0=1/4, 1=3/8, 2=1/2, 3=3/4, 4=1
+    int getDelayDiv(int deck) const;
+    void setReverbSize(int deck, int idx); // 0=S, 1=M, 2=L
+    int getReverbSize(int deck) const;
+    void setGritMode(int deck, int idx);   // 0=LO, 1=MID, 2=HI
+    int getGritMode(int deck) const;
+    void setFlangerRate(int deck, int idx); // 0=S, 1=M, 2=F
+    int getFlangerRate(int deck) const;
+    void setStutterRate(int deck, int idx); // 0=1/4, 1=1/8, 2=1/16, 3=1/32
+    int getStutterRate(int deck) const;
 
     // Master mixer
     void setCrossfader(float pos); // -1 A .. +1 B
@@ -231,6 +247,13 @@ private:
         std::atomic<float> delayMix { 0.0f };
         std::atomic<float> reverbMix { 0.0f };
         std::atomic<float> gritMix { 0.0f };
+        std::atomic<float> flangerMix { 0.0f };
+        std::atomic<float> stutterMix { 0.0f };
+        std::atomic<int> delayDiv { 3 };     // default 3/4 beat
+        std::atomic<int> reverbSize { 1 };   // default M
+        std::atomic<int> gritMode { 1 };     // default MID
+        std::atomic<int> flangerRate { 1 };  // default M
+        std::atomic<int> stutterRate { 1 };  // default 1/8 beat
 
         std::atomic<float> peakL { 0.0f };
         std::atomic<float> peakR { 0.0f };
@@ -252,6 +275,18 @@ private:
         std::vector<float> combL1, combR1, combL2, combR2;
         size_t combPos1 = 0, combPos2 = 0;
         float revLpL = 0.0f, revLpR = 0.0f;
+
+        // Stereo flanger delay buffer (~20 ms max)
+        std::vector<float> flangeL, flangeR;
+        size_t flangeWrite = 0;
+        double flangePhase = 0.0;
+
+        // Tempo-synced stutter capture/repeat buffer (up to 1 second)
+        std::vector<float> stutterL, stutterR;
+        size_t stutterWrite = 0;
+        size_t stutterRead = 0;
+        size_t stutterLen = 0;
+        bool stutterActive = false;
 
         DeckState();
         ~DeckState();
