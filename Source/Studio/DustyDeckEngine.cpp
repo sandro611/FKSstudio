@@ -802,6 +802,44 @@ void DustyDeckEngine::setNudge(int deck, float bend)
     decks[static_cast<size_t>(deck)].nudge.store(juce::jlimit(-1.0f, 1.0f, bend), std::memory_order_relaxed);
 }
 
+void DustyDeckEngine::scaleBpm(int deck, double factor)
+{
+    if (deck < 0 || deck >= kNumDecks || factor <= 0.0)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    const double cur = d.detectedBpm.load(std::memory_order_relaxed);
+    const double next = juce::jlimit(40.0, 260.0, cur * factor);
+    d.detectedBpm.store(next, std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType lock(d.dataLock);
+    if (d.audio != nullptr)
+    {
+        // Keep beat offset wrapped inside the new beat length
+        const double beatLen = (60.0 / next) * d.audio->sampleRate;
+        double off = std::fmod(d.audio->beatOffsetSample, beatLen);
+        if (off < 0.0) off += beatLen;
+        d.audio->beatOffsetSample = off;
+    }
+}
+
+void DustyDeckEngine::setBeatGridToPlayhead(int deck)
+{
+    if (deck < 0 || deck >= kNumDecks)
+        return;
+    auto& d = decks[static_cast<size_t>(deck)];
+    const double ph = d.playhead.load(std::memory_order_relaxed);
+    const double bpm = d.detectedBpm.load(std::memory_order_relaxed);
+    if (bpm <= 20.0)
+        return;
+    const juce::SpinLock::ScopedLockType lock(d.dataLock);
+    if (d.audio != nullptr)
+    {
+        const double beatLen = (60.0 / bpm) * d.audio->sampleRate;
+        double off = std::fmod(ph, beatLen);
+        if (off < 0.0) off += beatLen;
+        d.audio->beatOffsetSample = off;
+    }
+}
+
 void DustyDeckEngine::setManualBpm(int deck, double bpm)
 {
     if (deck < 0 || deck >= kNumDecks)
@@ -1442,7 +1480,8 @@ DustyDeckStatus DustyDeckEngine::getDeckStatus(int deck)
 }
 
 bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded,
-                                     double& outBeatOffsetSec, double& outBeatPeriodSec, double windowSeconds) const
+                                     double& outBeatOffsetSec, double& outBeatPeriodSec, float& outPhaseError,
+                                     double windowSeconds) const
 {
     if (deck < 0 || deck >= kNumDecks)
     {
@@ -1466,6 +1505,7 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
     outLoaded = true;
     const double sr = juce::jmax(1.0, d.audio->sampleRate);
     const double ratio = juce::jmax(0.25, static_cast<double>(d.tempoRatio.load(std::memory_order_relaxed)));
+    outPhaseError = 0.0f;
     const double bpm = d.detectedBpm.load(std::memory_order_relaxed);
     if (bpm > 20.0)
     {
@@ -1475,6 +1515,26 @@ bool DustyDeckEngine::copyLiveWindow(int deck, std::array<float, 128>& outPeaks,
         // Convert source-sample beat offset/period into real-time playback seconds
         outBeatOffsetSec = phMod / (sr * ratio);
         outBeatPeriodSec = beatSamples / (sr * ratio);
+
+        // Compute live phase error (-0.5..+0.5) relative to active master deck
+        const int md = masterDeck.load(std::memory_order_relaxed);
+        if (md >= 0 && md < kNumDecks && deck != md)
+        {
+            const auto& m = decks[static_cast<size_t>(md)];
+            const double mBpm = m.detectedBpm.load(std::memory_order_relaxed);
+            const juce::SpinLock::ScopedTryLockType mLock(const_cast<juce::SpinLock&>(m.dataLock));
+            if (mLock.isLocked() && m.audio != nullptr && mBpm > 20.0)
+            {
+                const double mBeat = (60.0 / mBpm) * m.audio->sampleRate;
+                double mPh = std::fmod((m.playhead.load(std::memory_order_relaxed) - m.audio->beatOffsetSample) / mBeat, 1.0);
+                if (mPh < 0.0) mPh += 1.0;
+                const double dPh = phMod / beatSamples;
+                double dp = dPh - mPh;
+                if (dp > 0.5) dp -= 1.0;
+                if (dp < -0.5) dp += 1.0;
+                outPhaseError = static_cast<float>(dp);
+            }
+        }
     }
     else
     {

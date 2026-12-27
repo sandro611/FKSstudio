@@ -108,6 +108,8 @@ public:
     float getTempoRatio(int deck) const;
     void setNudge(int deck, float bend); // -1, 0, +1
     void setManualBpm(int deck, double bpm);
+    void scaleBpm(int deck, double factor);       // e.g. 0.5 or 2.0 for half/double-time fix
+    void setBeatGridToPlayhead(int deck);         // anchors beat grid downbeat to current playhead
 
     // Lightweight sample-browser audition & BPM analyzer (shares Studio audio device)
     bool startPreview(const juce::File& file, double& outBpm, juce::String& errorOut);
@@ -163,7 +165,8 @@ public:
     DustyDeckStatus getDeckStatus(int deck);
     // Returns false if dataLock is contended or deck is empty; preserves caller buffer otherwise.
     bool copyLiveWindow(int deck, std::array<float, 128>& outPeaks, bool& outLoaded,
-                        double& outBeatOffsetSec, double& outBeatPeriodSec, double windowSeconds = 3.0) const;
+                        double& outBeatOffsetSec, double& outBeatPeriodSec, float& outPhaseError,
+                        double windowSeconds = 3.0) const;
     bool isSyncLocked(int deck) const;
 
     // Master headphone cue output level (0..1.5)

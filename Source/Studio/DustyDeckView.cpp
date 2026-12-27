@@ -198,7 +198,7 @@ public:
     static constexpr size_t kBins = 128;
 
     void setDeckData(int deck, const std::array<float, kBins>& data, bool isLoaded, juce::Colour acc,
-                     double beatOffsetSec, double beatPeriodSec)
+                     double beatOffsetSec, double beatPeriodSec, float phaseErr)
     {
         if (deck < 0 || deck >= DustyDeckEngine::kNumDecks)
             return;
@@ -208,6 +208,7 @@ public:
         deckCols[idx] = acc;
         beatOffsetSecs[idx] = beatOffsetSec;
         beatPeriodSecs[idx] = beatPeriodSec;
+        phaseErrors[idx] = phaseErr;
     }
 
     void setTheme(juce::Colour bg, juce::Colour line, juce::Colour dim)
@@ -284,6 +285,24 @@ public:
             g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
             g.drawText(juce::String(deckLetter(i)), static_cast<int>(inner.getX()), static_cast<int>(ly),
                        13, static_cast<int>(laneH), juce::Justification::centred, false);
+
+            // Live early/late phase-error indicator on right edge of lane
+            if (loaded[idx])
+            {
+                const float pmW = 36.0f;
+                const float pmX = inner.getRight() - pmW - 3.0f;
+                const float pmY = ly + laneH - 4.0f;
+                const float pmCx = pmX + pmW * 0.5f;
+                g.setColour(bgCol.withAlpha(0.8f));
+                g.fillRect(pmX, pmY, pmW, 3.0f);
+                const float pe = juce::jlimit(-0.5f, 0.5f, phaseErrors[idx]);
+                const float dx = pe * pmW;
+                const bool locked = std::abs(pe) < 0.04f;
+                g.setColour(locked ? juce::Colour(0xff4cd964) : juce::Colour(0xffe09f3e));
+                g.fillRect(dx >= 0.0f ? pmCx : (pmCx + dx), pmY, juce::jmax(2.0f, std::abs(dx)), 3.0f);
+                g.setColour(juce::Colours::white.withAlpha(0.7f));
+                g.drawVerticalLine(static_cast<int>(pmCx), pmY - 1.0f, pmY + 4.0f);
+            }
         }
 
         // Center live playhead marker spanning all 4 lanes
@@ -297,6 +316,7 @@ private:
     std::array<juce::Colour, DustyDeckEngine::kNumDecks> deckCols {};
     std::array<double, DustyDeckEngine::kNumDecks> beatOffsetSecs {};
     std::array<double, DustyDeckEngine::kNumDecks> beatPeriodSecs {};
+    std::array<float, DustyDeckEngine::kNumDecks> phaseErrors {};
     juce::Colour bgCol { 0xff111317 };
     juce::Colour lineCol { 0xff2b3340 };
     juce::Colour dimCol { 0xff8b94a5 };
@@ -732,8 +752,11 @@ struct DustyDeckView::DeckCard : public juce::Component
     juce::Label badgeLabel;
     juce::Label trackLabel;
     juce::Label bpmLabel;
-    juce::TextButton hpBtn     { "HP" };
-    juce::TextButton masterBtn { "MST" };
+    juce::TextButton bpmHalfBtn { "/2" };
+    juce::TextButton bpmDblBtn  { "x2" };
+    juce::TextButton gridBtn    { "GRID" };
+    juce::TextButton hpBtn      { "HP" };
+    juce::TextButton masterBtn  { "MST" };
     juce::TextButton loadBtn   { "LOAD" };
     juce::TextButton ejectBtn  { "X" };
 
@@ -842,6 +865,18 @@ struct DustyDeckView::DeckCard : public juce::Component
         addAndMakeVisible(bpmLabel);
 
         hpBtn.setTooltip("Headphone-only send (routes exclusively to selected Headphone channel, not Master)");
+        bpmHalfBtn.setTooltip("Halve detected BPM (fix double-time detection)");
+        bpmHalfBtn.onClick = [this] { owner.engine.getDustyDeck().scaleBpm(index, 0.5); };
+        addAndMakeVisible(bpmHalfBtn);
+
+        bpmDblBtn.setTooltip("Double detected BPM (fix half-time detection)");
+        bpmDblBtn.onClick = [this] { owner.engine.getDustyDeck().scaleBpm(index, 2.0); };
+        addAndMakeVisible(bpmDblBtn);
+
+        gridBtn.setTooltip("Set beat-grid downbeat right at the current playhead");
+        gridBtn.onClick = [this] { owner.engine.getDustyDeck().setBeatGridToPlayhead(index); };
+        addAndMakeVisible(gridBtn);
+
         hpBtn.setClickingTogglesState(true);
         hpBtn.onClick = [this] { owner.engine.getDustyDeck().setPfl(index, hpBtn.getToggleState()); };
         addAndMakeVisible(hpBtn);
@@ -1002,7 +1037,13 @@ struct DustyDeckView::DeckCard : public juce::Component
         hdr.removeFromRight(3);
         hpBtn.setBounds(hdr.removeFromRight(30));
         hdr.removeFromRight(6);
-        bpmLabel.setBounds(hdr.removeFromRight(72));
+        gridBtn.setBounds(hdr.removeFromRight(34));
+        hdr.removeFromRight(2);
+        bpmDblBtn.setBounds(hdr.removeFromRight(22));
+        hdr.removeFromRight(2);
+        bpmHalfBtn.setBounds(hdr.removeFromRight(22));
+        hdr.removeFromRight(4);
+        bpmLabel.setBounds(hdr.removeFromRight(66));
         hdr.removeFromRight(4);
         trackLabel.setBounds(hdr);
 
@@ -1559,8 +1600,9 @@ void DustyDeckView::timerCallback()
         std::array<float, LiveWaveformStrip::kBins> liveBins {};
         bool isLoaded = false;
         double beatOff = 0.0, beatPer = 0.0;
-        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, beatOff, beatPer, 3.0))
-            liveWaveforms->setDeckData(i, liveBins, isLoaded, dAcc, beatOff, beatPer);
+        float phaseErr = 0.0f;
+        if (liveWaveforms != nullptr && dj.copyLiveWindow(i, liveBins, isLoaded, beatOff, beatPer, phaseErr, 3.0))
+            liveWaveforms->setDeckData(i, liveBins, isLoaded, dAcc, beatOff, beatPer, phaseErr);
 
         const float pk = juce::jmax(st.peakL, st.peakR);
         smoothedDeckPeaks[static_cast<size_t>(i)] = juce::jmax(pk, smoothedDeckPeaks[static_cast<size_t>(i)] * 0.80f);
