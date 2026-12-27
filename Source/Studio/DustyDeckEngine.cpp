@@ -1,5 +1,6 @@
 #include "DustyDeckEngine.h"
 #include "../TrackerEngine.h"
+#include "StemSeparatorDSP.h"
 
 #include <algorithm>
 #include <cmath>
@@ -245,61 +246,114 @@ std::vector<float> DustyDeckEngine::buildOverview(const juce::AudioBuffer<float>
     return peaks;
 }
 
+namespace
+{
+// Uses the built-in StemSeparatorDSP (LR4 24 dB/oct + transient isolation)
+// to extract a clean kick-drum onset envelope at ~200 Hz.
+std::vector<float> buildKickOnsetEnvelope(const juce::AudioBuffer<float>& buf, double sr, int startSample, int numSamples, double& outEnvRate)
+{
+    const int hop = juce::jmax(1, static_cast<int>(sr / 200.0));
+    outEnvRate = sr / static_cast<double>(hop);
+    const int envLen = numSamples / hop;
+    if (envLen < 100)
+        return {};
+
+    stems::StemSeparatorDSP sep;
+    sep.prepare(sr);
+    stems::LR4Filter kickLp;
+    kickLp.setLowPass(sr, 140.0);
+
+    std::vector<float> kickEnv(static_cast<size_t>(envLen), 0.0f);
+    std::vector<float> drumEnv(static_cast<size_t>(envLen), 0.0f);
+    std::array<float, stems::kNumStems> sL {}, sR {};
+
+    const int nTotal = buf.getNumSamples();
+    const int ch = buf.getNumChannels();
+    const float* lPtr = buf.getReadPointer(0);
+    const float* rPtr = (ch > 1) ? buf.getReadPointer(1) : lPtr;
+
+    double kickTotal = 0.0;
+    double drumTotal = 0.0;
+
+    for (int e = 0; e < envLen; ++e)
+    {
+        const int p = startSample + e * hop;
+        const int cnt = juce::jmin(hop, nTotal - p);
+        float kSum = 0.0f;
+        float dSum = 0.0f;
+        for (int i = 0; i < cnt; ++i)
+        {
+            sep.splitFrame(lPtr[p + i], rPtr[p + i], 0.85f, sL, sR);
+            const float dMono = 0.5f * (sL[stems::StemDrums] + sR[stems::StemDrums]);
+            const float kMono = kickLp.process(dMono);
+            kSum += kMono * kMono;
+            dSum += dMono * dMono;
+        }
+        const float inv = 1.0f / static_cast<float>(juce::jmax(1, cnt));
+        const float kr = std::sqrt(kSum * inv);
+        const float dr = std::sqrt(dSum * inv);
+        kickEnv[static_cast<size_t>(e)] = kr;
+        drumEnv[static_cast<size_t>(e)] = dr;
+        kickTotal += static_cast<double>(kr);
+        drumTotal += static_cast<double>(dr);
+    }
+
+    // Prefer isolated kick-band envelope; fall back to full drum stem if track has minimal sub kick
+    const bool useKick = (kickTotal > drumTotal * 0.12 && kickTotal > 1.0e-4);
+    const auto& srcEnv = useKick ? kickEnv : drumEnv;
+
+    // Positive first-difference onset strength (sharpens kick attack, ignores sustain)
+    std::vector<float> onset(static_cast<size_t>(envLen), 0.0f);
+    for (int e = 1; e < envLen; ++e)
+    {
+        const float diff = srcEnv[static_cast<size_t>(e)] - srcEnv[static_cast<size_t>(e - 1)];
+        onset[static_cast<size_t>(e)] = (diff > 0.0f) ? diff : 0.0f;
+    }
+    return onset;
+}
+} // namespace
+
 double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double sr)
 {
     const int n = buf.getNumSamples();
     if (n < static_cast<int>(sr * 2.0) || sr < 8000.0)
         return 120.0;
 
-    // Analyze up to 24 seconds from the middle for a reliable beat envelope.
-    const int maxLen = juce::jmin(n, static_cast<int>(sr * 24.0));
+    // Analyze up to 32 seconds from the body of the track via StemSeparatorDSP kick isolation
+    const int maxLen = juce::jmin(n, static_cast<int>(sr * 32.0));
     const int start = (n > maxLen * 2) ? (n / 3) : 0;
-    const int hop = juce::jmax(1, static_cast<int>(sr / 200.0)); // ~200 Hz envelope for high-precision lag
-    const int envLen = maxLen / hop;
+    double envRate = 200.0;
+    const auto onset = buildKickOnsetEnvelope(buf, sr, start, maxLen, envRate);
+    const int envLen = static_cast<int>(onset.size());
     if (envLen < 400)
         return 120.0;
 
-    std::vector<float> env(static_cast<size_t>(envLen), 0.0f);
-    const int ch = buf.getNumChannels();
-    for (int e = 0; e < envLen; ++e)
-    {
-        const int p = start + e * hop;
-        float sum = 0.0f;
-        const int cnt = juce::jmin(hop, n - p);
-        for (int i = 0; i < cnt; ++i)
-        {
-            float s = buf.getSample(0, p + i);
-            if (ch > 1)
-                s = 0.5f * (s + buf.getSample(1, p + i));
-            sum += s * s;
-        }
-        env[static_cast<size_t>(e)] = std::sqrt(sum / static_cast<float>(juce::jmax(1, cnt)));
-    }
-
-    // Positive first-difference onset strength curve.
-    std::vector<float> onset(static_cast<size_t>(envLen), 0.0f);
-    for (int e = 1; e < envLen; ++e)
-        onset[static_cast<size_t>(e)] = juce::jmax(0.0f, env[static_cast<size_t>(e)] - env[static_cast<size_t>(e - 1)]);
-
-    const double envRate = sr / static_cast<double>(hop);
     const int minLag = juce::jmax(2, static_cast<int>(envRate * 60.0 / 180.0));
-    const int maxLag = juce::jmin(envLen / 2, static_cast<int>(envRate * 60.0 / 70.0));
+    const int maxLag = juce::jmin(envLen / 4, static_cast<int>(envRate * 60.0 / 70.0));
     if (maxLag <= minLag)
         return 120.0;
 
-    std::vector<double> scores(static_cast<size_t>(maxLag + 1), 0.0);
-    double bestScore = -1.0;
-    int bestLag = minLag;
+    // Kick-period autocorrelation reinforced with 2x/3x/4x bar-multiple energy
+    std::vector<double> rawCorr(static_cast<size_t>(maxLag + 1), 0.0);
     for (int lag = minLag; lag <= maxLag; ++lag)
     {
         double corr = 0.0;
         const int limit = envLen - lag;
         for (int i = 0; i < limit; ++i)
             corr += static_cast<double>(onset[static_cast<size_t>(i)]) * onset[static_cast<size_t>(i + lag)];
-        // Prefer common DJ tempo range (95 - 155 BPM)
+        rawCorr[static_cast<size_t>(lag)] = corr / static_cast<double>(juce::jmax(1, limit));
+    }
+
+    std::vector<double> scores(static_cast<size_t>(maxLag + 1), 0.0);
+    double bestScore = -1.0;
+    int bestLag = minLag;
+    for (int lag = minLag; lag <= maxLag; ++lag)
+    {
+        double comb = rawCorr[static_cast<size_t>(lag)];
+        if (lag * 2 <= maxLag) comb += 0.50 * rawCorr[static_cast<size_t>(lag * 2)];
         const double candBpm = 60.0 * envRate / static_cast<double>(lag);
         const double weight = (candBpm >= 95.0 && candBpm <= 155.0) ? 1.12 : 1.0;
-        const double sc = corr * weight;
+        const double sc = comb * weight;
         scores[static_cast<size_t>(lag)] = sc;
         if (sc > bestScore)
         {
@@ -308,7 +362,7 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
         }
     }
 
-    if (bestScore <= 1.0e-6 || bestLag <= 0)
+    if (bestScore <= 1.0e-8 || bestLag <= 0)
         return 120.0;
 
     // Parabolic sub-sample interpolation around bestLag for < 0.05 BPM precision
@@ -320,10 +374,7 @@ double DustyDeckEngine::estimateBpm(const juce::AudioBuffer<float>& buf, double 
         const double y2 = scores[static_cast<size_t>(bestLag + 1)];
         const double denom = (y0 - 2.0 * y1 + y2);
         if (std::abs(denom) > 1.0e-12)
-        {
-            const double delta = 0.5 * (y0 - y2) / denom;
-            exactLag += juce::jlimit(-0.5, 0.5, delta);
-        }
+            exactLag += juce::jlimit(-0.5, 0.5, 0.5 * (y0 - y2) / denom);
     }
 
     double bpm = 60.0 * envRate / juce::jmax(1.0, exactLag);
@@ -338,34 +389,18 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
     if (bpm < 40.0 || sr < 8000.0 || n < static_cast<int>(sr * 2.0))
         return 0.0;
 
-    const double beatSamples = (60.0 / bpm) * sr;
-    const int hop = juce::jmax(1, static_cast<int>(sr / 200.0));
-    const int maxLen = juce::jmin(n, static_cast<int>(sr * 24.0));
-    const int envLen = maxLen / hop;
-    if (envLen < 100)
+    const int maxLen = juce::jmin(n, static_cast<int>(sr * 32.0));
+    double envRate = 200.0;
+    const auto onset = buildKickOnsetEnvelope(buf, sr, 0, maxLen, envRate);
+    const int envLen = static_cast<int>(onset.size());
+    if (envLen < 200)
         return 0.0;
 
-    std::vector<float> env(static_cast<size_t>(envLen), 0.0f);
-    const int ch = buf.getNumChannels();
-    for (int e = 0; e < envLen; ++e)
-    {
-        const int p = e * hop;
-        float sum = 0.0f;
-        const int cnt = juce::jmin(hop, n - p);
-        for (int i = 0; i < cnt; ++i)
-        {
-            float s = buf.getSample(0, p + i);
-            if (ch > 1)
-                s = 0.5f * (s + buf.getSample(1, p + i));
-            sum += s * s;
-        }
-        env[static_cast<size_t>(e)] = std::sqrt(sum / static_cast<float>(juce::jmax(1, cnt)));
-    }
-
-    const double beatBins = beatSamples / static_cast<double>(hop);
-    const int numPhases = juce::jlimit(8, 256, static_cast<int>(std::round(beatBins)));
+    const double beatBins = (60.0 / bpm) * envRate;
+    const int numPhases = juce::jlimit(16, 256, static_cast<int>(std::round(beatBins)));
     double bestEnergy = -1.0;
     int bestPhase = 0;
+
     for (int ph = 0; ph < numPhases; ++ph)
     {
         double eSum = 0.0;
@@ -374,7 +409,12 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
         {
             const int idx = static_cast<int>(std::round(b));
             if (idx > 0 && idx < envLen)
-                eSum += juce::jmax(0.0f, env[static_cast<size_t>(idx)] - env[static_cast<size_t>(idx - 1)]);
+            {
+                // Narrow 3-bin kernel centers tightly on kick attack transient
+                eSum += onset[static_cast<size_t>(idx)]
+                      + 0.5f * onset[static_cast<size_t>(idx - 1)]
+                      + 0.5f * onset[static_cast<size_t>(juce::jmin(envLen - 1, idx + 1))];
+            }
         }
         if (eSum > bestEnergy)
         {
@@ -382,6 +422,7 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
             bestPhase = ph;
         }
     }
+    const double beatSamples = (60.0 / bpm) * sr;
     return (static_cast<double>(bestPhase) / static_cast<double>(numPhases)) * beatSamples;
 }
 
