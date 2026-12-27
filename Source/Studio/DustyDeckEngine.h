@@ -251,7 +251,6 @@ public:
     juce::String getLastRecordingPath() const;
     void consumeMasterPeaks(float& outL, float& outR);
     void consumeHeadphonePeaks(float& outL, float& outR);
-    void consumeHeadphonePeaks(float& outL, float& outR);
     double getMasterBpm(double fallbackHostBpm) const;
 
 private:
@@ -353,8 +352,6 @@ private:
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
-    std::atomic<float> hpPeakL { 0.0f };
-    std::atomic<float> hpPeakR { 0.0f };
     std::atomic<float> hpPeakL { 0.0f };
     std::atomic<float> hpPeakR { 0.0f };
     std::atomic<float> headphoneGain { 1.0f };

@@ -1806,7 +1806,7 @@ public:
                     if (safe == nullptr)
                         return;
                     safe->bgSlider.setValue(v, juce::dontSendNotification);
-                    safe->setCurrentBgBrightness(static_cast<float>(v) / 100.0f);
+                    setCurrentBgBrightness(static_cast<float>(v) / 100.0f);
                     safe->refreshAllThemeColours();
                 }));
 
@@ -1816,7 +1816,7 @@ public:
                 if (safe == nullptr || result <= 0 || result > static_cast<int>(colourThemes.size()))
                     return;
                 safe->themeBox.setSelectedId(result, juce::dontSendNotification);
-                safe->applyColourTheme(result - 1);
+                applyColourTheme(result - 1);
                 safe->themeMenuBtn.setButtonText(juce::String(colourThemes[static_cast<size_t>(result - 1)].name) + " v");
                 safe->refreshAllThemeColours();
             });
