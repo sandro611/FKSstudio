@@ -340,7 +340,6 @@ double DustyDeckEngine::estimateBeatOffset(const juce::AudioBuffer<float>& buf, 
 
     const double beatSamples = (60.0 / bpm) * sr;
     const int hop = juce::jmax(1, static_cast<int>(sr / 200.0));
-    const double envRate = sr / static_cast<double>(hop);
     const int maxLen = juce::jmin(n, static_cast<int>(sr * 24.0));
     const int envLen = maxLen / hop;
     if (envLen < 100)

@@ -1214,7 +1214,7 @@ struct DustyDeckView::MixerStrip : public juce::Component
 DustyDeckView::DustyDeckView(StudioEngine& engineToUse) : engine(engineToUse)
 {
     localLookAndFeel = std::make_unique<DeckLookAndFeel>();
-    setLookAndFeel(localLookAndFeel->get());
+    setLookAndFeel(localLookAndFeel.get());
 
     titleLabel.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
     addAndMakeVisible(titleLabel);
