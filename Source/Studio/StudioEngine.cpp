@@ -1021,7 +1021,7 @@ bool StudioEngine::loadMidiClip(int laneIndex, int startBeat, const juce::File& 
     const short timeFormat = midiFile.getTimeFormat();
     const bool usePpq = (timeFormat > 0);
     const double tpq = usePpq ? static_cast<double>(timeFormat) : 480.0;
-    const double currentBpm = juce::jmax(20.0, getBpm());
+    const double currentBpm = juce::jmax(20.0, getTempo());
     if (!usePpq)
         midiFile.convertTimestampTicksToSeconds();
 
@@ -1082,7 +1082,7 @@ bool StudioEngine::loadMidiClip(int laneIndex, int startBeat, const juce::File& 
         const int noteNum = juce::jlimit(0, 127, msg.getNoteNumber());
         if (msg.isNoteOn() && msg.getVelocity() > 0)
         {
-            active[ch][noteNum].push_back(OpenNote { evtBeat, juce::jlimit(1, 127, msg.getVelocity()), lastBend[ch], lastMod[ch] });
+            active[ch][noteNum].push_back(OpenNote { evtBeat, juce::jlimit(1, 127, static_cast<int>(msg.getVelocity())), lastBend[ch], lastMod[ch] });
         }
         else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
         {
