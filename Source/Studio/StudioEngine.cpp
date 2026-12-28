@@ -1927,7 +1927,9 @@ void StudioEngine::finalizeRecording(double stopBeat)
                 if (loadAudioClip(i, startBeatInt, wavFile))
                 {
                     const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
-                    const double rtSec = static_cast<double>(cachedRtLatencySamples.load(std::memory_order_relaxed)) / sr;
+                    const int totalRt = cachedRtLatencySamples.load(std::memory_order_relaxed)
+                                        + juce::jmax(0, masterRack.getLatencySamples());
+                    const double rtSec = static_cast<double>(totalRt) / sr;
                     const double compSec = juce::jmax(0.0, rtSec - recDelaySec);
                     if (compSec > 0.0005)
                     {
@@ -2145,6 +2147,39 @@ void StudioEngine::setClockInput(const juce::String& deviceIdentifier)
         clockIn->start();
         followingClock.store(true);
     }
+}
+
+void StudioEngine::sendAuditionNoteOn(int laneIndex, int noteNumber, int velocity)
+{
+    const juce::ScopedLock scoped(lanesLock);
+    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()) || lanes[laneIndex] == nullptr)
+        return;
+    auto& lane = *lanes[laneIndex];
+    const int n = juce::jlimit(0, 127, noteNumber);
+    const int v = juce::jlimit(1, 127, velocity);
+    const int ch = juce::jlimit(1, 16, lane.midiOutChannel.load(std::memory_order_relaxed));
+    const auto msg = juce::MidiMessage::noteOn(ch, n, static_cast<juce::uint8>(v));
+    if (lane.midiOut != nullptr)
+        lane.midiOut->sendMessageNow(msg);
+    lane.liveKeysHeld[static_cast<size_t>(n)].store(true, std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType midiScoped(lane.midiInLock);
+    lane.auditionMidiIn.addEvent(msg, 0);
+}
+
+void StudioEngine::sendAuditionNoteOff(int laneIndex, int noteNumber)
+{
+    const juce::ScopedLock scoped(lanesLock);
+    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()) || lanes[laneIndex] == nullptr)
+        return;
+    auto& lane = *lanes[laneIndex];
+    const int n = juce::jlimit(0, 127, noteNumber);
+    const int ch = juce::jlimit(1, 16, lane.midiOutChannel.load(std::memory_order_relaxed));
+    const auto msg = juce::MidiMessage::noteOff(ch, n);
+    if (lane.midiOut != nullptr)
+        lane.midiOut->sendMessageNow(msg);
+    lane.liveKeysHeld[static_cast<size_t>(n)].store(false, std::memory_order_relaxed);
+    const juce::SpinLock::ScopedLockType midiScoped(lane.midiInLock);
+    lane.auditionMidiIn.addEvent(msg, 0);
 }
 
 void StudioEngine::setClockOutput(const juce::String& deviceIdentifier)
@@ -2442,8 +2477,7 @@ void StudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     // Fall back to reported buffer size if a shared/virtual driver reports 0 latency,
     // and keep compensation scaled accurately across every sample rate (44.1k-192kHz).
     const int rawRt = (inLat + outLat > 0) ? (inLat + outLat) : (devBuf * 2);
-    const int totalRt = rawRt + juce::jmax(0, masterRack.getLatencySamples());
-    cachedRtLatencySamples.store(totalRt, std::memory_order_relaxed);
+    cachedRtLatencySamples.store(rawRt, std::memory_order_relaxed);
     masterBuffer.setSize(2, maxChunk, false, true, false);
     masterRack.prepare(sampleRate, maxChunk);
     plasticGen.prepare(sampleRate, maxChunk);
@@ -2512,20 +2546,11 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
             clockBuffer.addEvent(juce::MidiMessage::midiStop(), 0);
     }
 
-    // 24 clock ticks per quarter note while running.
-    if (isPlaying && clockOut != nullptr && !followingClock.load())
-    {
-        const auto firstTick = static_cast<long long>(std::ceil(beat * 24.0 - 1.0e-9));
-        const auto endBeat = beat + beatsPerSample * numSamples;
-        for (auto tick = firstTick; static_cast<double>(tick) < endBeat * 24.0 - 1.0e-9; ++tick)
-        {
-            const auto offset = static_cast<int>((static_cast<double>(tick) / 24.0 - beat) / beatsPerSample);
-            clockBuffer.addEvent(juce::MidiMessage::midiClock(), juce::jlimit(0, numSamples - 1, offset));
-        }
-    }
-
     if (clockOut != nullptr && !clockBuffer.isEmpty())
-        clockOut->sendBlockOfMessages(clockBuffer, juce::Time::getMillisecondCounterHiRes(), sampleRate);
+    {
+        for (const auto meta : clockBuffer)
+            clockOut->sendMessageNow(meta.getMessage());
+    }
 
     liveInputData = inData;
     liveInputChannels = numIn;
@@ -2536,6 +2561,13 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
     while (done < numSamples)
     {
         const auto count = juce::jmin(maxChunk, numSamples - done);
+        if (isPlaying && clockOut != nullptr && !followingClock.load())
+        {
+            const auto firstTick = static_cast<long long>(std::ceil(beat * 24.0 - 1.0e-9));
+            const auto endBeat = beat + beatsPerSample * count;
+            for (auto tick = firstTick; static_cast<double>(tick) < endBeat * 24.0 - 1.0e-9; ++tick)
+                clockOut->sendMessageNow(juce::MidiMessage::midiClock());
+        }
         if (isPlaying)
         {
             for (auto& lane : lanes)
@@ -3210,7 +3242,9 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             {
                 lane->outgoingMidi.clear();
                 const double srOut = sampleRate > 0.0 ? sampleRate : 44100.0;
-                const double rtCompSec = static_cast<double>(cachedRtLatencySamples.load(std::memory_order_relaxed)) / srOut
+                const int totalRt = cachedRtLatencySamples.load(std::memory_order_relaxed)
+                                    + juce::jmax(0, masterRack.getLatencySamples());
+                const double rtCompSec = static_cast<double>(totalRt) / srOut
                                          - static_cast<double>(recordingDelayMs.load(std::memory_order_relaxed)) * 0.001;
                 const double extLookaheadBeats = juce::jlimit(0.0, 2.0, rtCompSec * (bpm / 60.0));
                 if (isPlaying && extLookaheadBeats > 1.0e-5)
@@ -3290,6 +3324,12 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     }
                     lane->internalMidiIn.clear();
                 }
+                if (midiScoped.isLocked() && !lane->auditionMidiIn.isEmpty())
+                {
+                    for (const auto meta : lane->auditionMidiIn)
+                        lane->midi.addEvent(meta.getMessage(), meta.samplePosition);
+                    lane->auditionMidiIn.clear();
+                }
                 if (midiScoped.isLocked() && !lane->liveMidiIn.isEmpty())
                 {
                     const bool recActive = isPlaying && lane->recordActive.load();
@@ -3327,9 +3367,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
             }
             if (lane->midiOut != nullptr && !lane->outgoingMidi.isEmpty())
-                lane->midiOut->sendBlockOfMessages(lane->outgoingMidi,
-                    juce::Time::getMillisecondCounterHiRes(),
-                    sampleRate > 0.0 ? sampleRate : 44100.0);
+            {
+                for (const auto meta : lane->outgoingMidi)
+                    lane->midiOut->sendMessageNow(meta.getMessage());
+            }
 
             lane->playHead.info.setBpm(bpm);
             lane->playHead.info.setIsPlaying(isPlaying);
@@ -3393,9 +3434,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     }
                 }
                 if (lane->midiOut != nullptr && !lane->outgoingMidi.isEmpty())
-                    lane->midiOut->sendBlockOfMessages(lane->outgoingMidi,
-                        juce::Time::getMillisecondCounterHiRes(),
-                        sampleRate > 0.0 ? sampleRate : 44100.0);
+                {
+                    for (const auto meta : lane->outgoingMidi)
+                        lane->midiOut->sendMessageNow(meta.getMessage());
+                }
             }
             lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, count),
                                                 channels > 1 ? part.getMagnitude(1, 0, count) : 0.0f),
@@ -3539,9 +3581,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 }
 
                 if (!toSend->isEmpty() && lane->midiOut != nullptr)
-                    lane->midiOut->sendBlockOfMessages(*toSend,
-                                                        juce::Time::getMillisecondCounterHiRes(),
-                                                        sampleRate);
+                {
+                    for (const auto meta : *toSend)
+                        lane->midiOut->sendMessageNow(meta.getMessage());
+                }
 
                 // Route each tracker track independently to its own selected target lane (falling back to lane-level targetIdx).
                 for (int trk = 0; trk < FrankensteinAudioProcessor::channelCount; ++trk)

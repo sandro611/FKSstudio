@@ -285,6 +285,7 @@ public:
     juce::SpinLock midiInLock;
     juce::MidiBuffer liveMidiIn;
     juce::MidiBuffer internalMidiIn; // tracker/internal routed MIDI (always passed to lane regardless of MON/REC)
+    juce::MidiBuffer auditionMidiIn; // UI piano-roll audition notes (internal audio only; midiOut sent immediately)
     std::array<std::atomic<bool>, 128> liveKeysHeld {};
     std::atomic<bool> hasAutomatedIteration { false };
     std::atomic<int> automatedIteration { -1 };
@@ -506,6 +507,9 @@ public:
     //  Follow the clock, start, stop and song position of another device ...
     void setClockInput(const juce::String& deviceIdentifier);
     //  ... and/or send them to one.
+    void sendAuditionNoteOn(int laneIndex, int noteNumber, int velocity = 100);
+    void sendAuditionNoteOff(int laneIndex, int noteNumber);
+
     void setClockOutput(const juce::String& deviceIdentifier);
     juce::String getClockInputId() const { return clockInId; }
     juce::String getClockOutputId() const { return clockOutId; }

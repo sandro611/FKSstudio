@@ -90,7 +90,7 @@ private:
         static constexpr float pixelsPerBeat = 84.0f;
 
     private:
-        enum class DragMode { none, move, resize, marquee };
+        enum class DragMode { none, move, resize, marquee, keyAudition };
 
         int noteAtY(int y) const;
         int yForNote(int note) const;
@@ -114,7 +114,14 @@ private:
         juce::Point<int> marqueeStart;
         juce::Rectangle<float> marqueeRect;
         std::vector<MidiNote> dragMultiOriginals;
+        int lastDragAuditionNote = -1;
     };
+
+    void startAuditionNote(int note, int velocity, int durationMs = 220);
+    void stopAuditionNote();
+    int auditionNote = -1;
+    int auditionLane = -1;
+    double auditionReleaseMs = 0.0;
 
     void timerCallback() override;
     void refreshHeader();
