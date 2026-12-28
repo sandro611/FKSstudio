@@ -57,6 +57,7 @@ private:
     void openAudioChooser(int laneIdx, int slotIdx);
     void showSlotContextMenu(int laneIdx, int slotIdx);
     void showSceneContextMenu(int slotIdx);
+    void showLaneIoMenu(int laneIdx);
     void selectSlot(int laneIdx, int slotIdx);
     void createDefaultSlot(int laneIdx, int slotIdx);
     void clearSelectedSlot();
@@ -71,6 +72,7 @@ private:
     juce::Rectangle<int> getCellBounds(int laneIdx, int slotIdx) const;
     juce::Rectangle<int> getSceneHeaderBounds(int slotIdx) const;
     juce::Rectangle<int> getLaneHeaderBounds(int laneIdx) const;
+    juce::Rectangle<int> getLaneIoBounds(int laneIdx) const;
     juce::Rectangle<int> getLaneStopBounds(int laneIdx) const;
     juce::Rectangle<int> getLaneMuteBounds(int laneIdx) const;
     juce::Rectangle<int> getLaneSoloBounds(int laneIdx) const;

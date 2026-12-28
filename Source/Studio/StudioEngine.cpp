@@ -3452,8 +3452,52 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     // so returning audio aligns on the beat with internal core instruments.
                     const double extStart = startBeat + extLookaheadBeats;
                     const double extEnd = extStart + beatsPerSample * static_cast<double>(count);
+                    const int extSeqIdx = lane->activeSeqSlot.load();
+                    const auto extSeqSlot = extSeqIdx >= 0 ? lane->getSequenceSlot(extSeqIdx) : nullptr;
                     const auto extClips = lane->getClips();
-                    if (extClips != nullptr)
+                    if (extSeqSlot != nullptr && extSeqSlot->hasContent)
+                    {
+                        const double loopLen = juce::jmax(1.0, extSeqSlot->lengthBeats);
+                        const double baseCycle = std::floor(juce::jmax(0.0, extStart) / loopLen);
+                        for (int cyc = 0; cyc < 2; ++cyc)
+                        {
+                            const double cycleOffset = (baseCycle + static_cast<double>(cyc)) * loopLen;
+                            if (cycleOffset >= extEnd + 1.0e-9)
+                                break;
+                            for (const auto& mn : extSeqSlot->midiNotes)
+                            {
+                                if (mn.muted)
+                                    continue;
+                                const double noteOn = cycleOffset + mn.startBeat;
+                                const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
+                                if (noteOn >= extStart - 1.0e-9 && noteOn < extEnd - 1.0e-9 && noteOn < cycleOffset + loopLen)
+                                {
+                                    const int evtOffset = juce::jlimit(0, count - 1,
+                                        static_cast<int>(std::round((noteOn - extStart) / beatsPerSample)));
+                                    if (mn.pitchBend != 0)
+                                        lane->outgoingMidi.addEvent(juce::MidiMessage::pitchWheel(outCh,
+                                            juce::jlimit(0, 16383, 8192 + mn.pitchBend)), evtOffset);
+                                    if (mn.modulation > 0)
+                                        lane->outgoingMidi.addEvent(juce::MidiMessage::controllerEvent(outCh, 1,
+                                            juce::jlimit(0, 127, mn.modulation)), evtOffset);
+                                    lane->outgoingMidi.addEvent(juce::MidiMessage::noteOn(outCh,
+                                        juce::jlimit(0, 127, mn.note),
+                                        static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), evtOffset);
+                                }
+                                const double clampedOff = juce::jmin(noteOff, cycleOffset + loopLen);
+                                if (clampedOff >= extStart - 1.0e-9 && clampedOff < extEnd - 1.0e-9)
+                                {
+                                    const int evtOffset = juce::jlimit(0, count - 1,
+                                        static_cast<int>(std::round((clampedOff - extStart) / beatsPerSample)));
+                                    lane->outgoingMidi.addEvent(juce::MidiMessage::noteOff(outCh,
+                                        juce::jlimit(0, 127, mn.note)), evtOffset);
+                                    if (mn.pitchBend != 0)
+                                        lane->outgoingMidi.addEvent(juce::MidiMessage::pitchWheel(outCh, 8192), evtOffset);
+                                }
+                            }
+                        }
+                    }
+                    else if (extClips != nullptr)
                     {
                         for (const auto& clip : *extClips)
                         {

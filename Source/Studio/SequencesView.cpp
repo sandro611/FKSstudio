@@ -944,6 +944,12 @@ juce::Rectangle<int> SequencesView::getLaneHeaderBounds(int laneIdx) const
     return { grid.getX(), y + 2, laneHeaderWidth - 6, rowHeight - 4 };
 }
 
+juce::Rectangle<int> SequencesView::getLaneIoBounds(int laneIdx) const
+{
+    const auto h = getLaneHeaderBounds(laneIdx);
+    return { h.getRight() - 104, h.getBottom() - 24, 29, 18 };
+}
+
 juce::Rectangle<int> SequencesView::getLaneStopBounds(int laneIdx) const
 {
     const auto h = getLaneHeaderBounds(laneIdx);
@@ -1105,7 +1111,7 @@ void SequencesView::paint(juce::Graphics& g)
         const float level = juce::jlimit(0.0f, 1.0f, laneMeters[static_cast<size_t>(i)]);
         const juce::Rectangle<float> meterBg { static_cast<float>(lh.getX() + 11),
                                                static_cast<float>(lh.getBottom() - 18),
-                                               static_cast<float>(lh.getWidth() - 92), 6.0f };
+                                               static_cast<float>(lh.getWidth() - 122), 6.0f };
         g.setColour(background);
         g.fillRoundedRectangle(meterBg, 2.0f);
         if (level > 0.005f)
@@ -1114,7 +1120,16 @@ void SequencesView::paint(juce::Graphics& g)
             g.fillRoundedRectangle(meterBg.withWidth(meterBg.getWidth() * level), 2.0f);
         }
 
-        // Stop lane, M, S buttons
+        // I/O routing, Stop lane, M, S buttons
+        const auto ioR = getLaneIoBounds(i);
+        const bool ioActive = lane->midiInId.isNotEmpty() || lane->midiOutId.isNotEmpty()
+                           || lane->audioInputChannel.load() >= 0 || lane->inputMonitor.load();
+        g.setColour(ioActive ? accent.withAlpha(0.28f) : panelRaised);
+        g.fillRoundedRectangle(ioR.toFloat(), 3.0f);
+        g.setColour(ioActive ? accent : dimText);
+        g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+        g.drawText("I/O", ioR, juce::Justification::centred, false);
+
         const auto stopR = getLaneStopBounds(i);
         const bool stopQueued = (pendingSlot == -1);
         g.setColour(stopQueued ? (blinkOn ? queuedColour : panelRaised)
@@ -1711,6 +1726,11 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
             });
             return;
         }
+        if (getLaneIoBounds(i).contains(e.getPosition()))
+        {
+            showLaneIoMenu(i);
+            return;
+        }
         if (getLaneStopBounds(i).contains(e.getPosition()))
         {
             engine.stopLaneSequence(i);
@@ -1978,6 +1998,113 @@ void SequencesView::openAudioChooser(int laneIdx, int slotIdx)
             safe->selectSlot(laneIdx, slotIdx);
             safe->repaint();
         }
+    });
+}
+
+void SequencesView::showLaneIoMenu(int laneIdx)
+{
+    auto* lane = engine.getLane(laneIdx);
+    if (lane == nullptr)
+        return;
+
+    const auto inDevs = juce::MidiInput::getAvailableDevices();
+    const auto outDevs = juce::MidiOutput::getAvailableDevices();
+    const int numIn = juce::jlimit(2, 32, engine.getAvailableAudioInputChannels());
+    const int curAudioCh = lane->audioInputChannel.load();
+    const bool curAudioSt = lane->audioInputStereo.load();
+    const int curMidiInCh = lane->midiInChannel.load();
+    const int curMidiOutCh = lane->midiOutChannel.load();
+    const int curTarget = lane->midiTargetLane.load();
+    const int curRouteCh = lane->midiRouteChannel.load();
+    const bool curMon = lane->inputMonitor.load();
+
+    juce::PopupMenu menu;
+
+    juce::PopupMenu midiInMenu;
+    midiInMenu.addItem(100, "Off", true, lane->midiInId.isEmpty());
+    for (int d = 0; d < inDevs.size(); ++d)
+        midiInMenu.addItem(101 + d, inDevs[d].name, true, lane->midiInId == inDevs[d].identifier);
+    menu.addSubMenu("MIDI In", midiInMenu);
+
+    juce::PopupMenu midiInChMenu;
+    midiInChMenu.addItem(200, "ALL", true, curMidiInCh == 0);
+    for (int ch = 1; ch <= 16; ++ch)
+        midiInChMenu.addItem(200 + ch, "Ch " + juce::String(ch), true, curMidiInCh == ch);
+    menu.addSubMenu("MIDI In Channel", midiInChMenu);
+
+    juce::PopupMenu midiOutMenu;
+    midiOutMenu.addItem(300, "Off", true, lane->midiOutId.isEmpty());
+    for (int d = 0; d < outDevs.size(); ++d)
+        midiOutMenu.addItem(301 + d, outDevs[d].name, true, lane->midiOutId == outDevs[d].identifier);
+    menu.addSubMenu("MIDI Out", midiOutMenu);
+
+    juce::PopupMenu midiOutChMenu;
+    for (int ch = 1; ch <= 16; ++ch)
+        midiOutChMenu.addItem(400 + ch, "Ch " + juce::String(ch), true, curMidiOutCh == ch);
+    menu.addSubMenu("MIDI Out Channel", midiOutChMenu);
+
+    juce::PopupMenu targetMenu;
+    targetMenu.addItem(500, "None", true, curTarget < 0);
+    for (int li = 0; li < engine.getNumLanes(); ++li)
+    {
+        if (li == laneIdx)
+            continue;
+        if (auto* tl = engine.getLane(li); tl != nullptr && (tl->type == LaneType::midi || tl->type == LaneType::vst))
+            targetMenu.addItem(501 + li, tl->name, true, curTarget == li);
+    }
+    menu.addSubMenu("MIDI Target Lane", targetMenu);
+
+    juce::PopupMenu routeChMenu;
+    routeChMenu.addItem(600, "ALL", true, curRouteCh == 0);
+    for (int ch = 1; ch <= 16; ++ch)
+        routeChMenu.addItem(600 + ch, "Ch " + juce::String(ch), true, curRouteCh == ch);
+    menu.addSubMenu("MIDI Route Channel", routeChMenu);
+
+    menu.addSeparator();
+
+    juce::PopupMenu audioInMenu;
+    audioInMenu.addItem(700, "Off", true, curAudioCh < 0);
+    for (int ch = 0; ch < numIn; ++ch)
+        audioInMenu.addItem(710 + ch, "In " + juce::String(ch + 1), true, !curAudioSt && curAudioCh == ch);
+    for (int ch = 0; ch + 1 < numIn; ch += 2)
+        audioInMenu.addItem(800 + ch, "In " + juce::String(ch + 1) + "+" + juce::String(ch + 2), true, curAudioSt && curAudioCh == ch);
+    menu.addSubMenu("Audio In", audioInMenu);
+
+    menu.addItem(900, "Input Monitor", true, curMon);
+
+    menu.showMenuAsync(juce::PopupMenu::Options(), [this, laneIdx, inDevs, outDevs, curMon](int r)
+    {
+        if (r == 0 || engine.getLane(laneIdx) == nullptr)
+            return;
+        engine.pushUndoSnapshot();
+        if (r == 100)
+            engine.setLaneMidiInput(laneIdx, {});
+        else if (r >= 101 && r < 101 + inDevs.size())
+            engine.setLaneMidiInput(laneIdx, inDevs[r - 101].identifier);
+        else if (r >= 200 && r <= 216)
+            engine.setLaneMidiInputChannel(laneIdx, r - 200);
+        else if (r == 300)
+            engine.setLaneMidiOutput(laneIdx, {});
+        else if (r >= 301 && r < 301 + outDevs.size())
+            engine.setLaneMidiOutput(laneIdx, outDevs[r - 301].identifier);
+        else if (r >= 401 && r <= 416)
+            engine.setLaneMidiOutputChannel(laneIdx, r - 400);
+        else if (r == 500)
+            engine.setLaneMidiTarget(laneIdx, -1);
+        else if (r >= 501 && r < 501 + maxLanes)
+            engine.setLaneMidiTarget(laneIdx, r - 501);
+        else if (r >= 600 && r <= 616)
+            engine.setLaneMidiRouteChannel(laneIdx, r - 600);
+        else if (r == 700)
+            engine.setLaneAudioInput(laneIdx, -1, false);
+        else if (r >= 710 && r < 742)
+            engine.setLaneAudioInput(laneIdx, r - 710, false);
+        else if (r >= 800 && r < 832)
+            engine.setLaneAudioInput(laneIdx, r - 800, true);
+        else if (r == 900)
+            engine.setLaneInputMonitor(laneIdx, !curMon);
+        engine.markDirty();
+        repaint();
     });
 }
 
