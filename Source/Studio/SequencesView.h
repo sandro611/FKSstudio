@@ -31,6 +31,8 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     bool keyPressed(const juce::KeyPress& key) override;
@@ -85,6 +87,12 @@ private:
     int blinkPhase = 0;
     int dragHoverLane = -1;
     int dragHoverSlot = -1;
+    bool cellDragPending = false;
+    bool cellDragActive = false;
+    int cellDragSrcLane = -1;
+    int cellDragSrcSlot = -1;
+    juce::Point<int> cellDragStart;
+    juce::Point<int> cellDragPos;
     std::array<float, maxLanes> laneMeters {};
 
     SymbolButton addSceneBtn        { "+", SymbolButton::Symbol::plus };

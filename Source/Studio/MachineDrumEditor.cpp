@@ -88,8 +88,10 @@ class PadButton final : public juce::Component
 {
 public:
     int voiceIndex = 0;
+    int engineMode = 0;
     bool selected = false;
     bool muted = false;
+    bool soloed = false;
     float flash = 0.0f;
     std::function<void(int)> onSelectAndHit;
     std::function<void(int)> onToggleMute;
@@ -107,13 +109,15 @@ public:
             g.fillRoundedRectangle(bounds, 5.0f);
         }
 
-        g.setColour(selected ? accent : lineColour);
-        g.drawRoundedRectangle(bounds, 5.0f, selected ? 1.8f : 1.0f);
+        const auto borderCol = soloed ? accent : (selected ? accent : lineColour);
+        g.setColour(borderCol);
+        g.drawRoundedRectangle(bounds, 5.0f, (selected || soloed) ? 1.8f : 1.0f);
 
         // LED indicator dot
         const juce::Rectangle<float> led(bounds.getRight() - 14.0f, bounds.getY() + 8.0f, 7.0f, 7.0f);
         g.setColour(muted ? warnColour.withAlpha(0.75f)
-                          : (flash > 0.1f ? accent : dimText.withAlpha(0.35f)));
+                          : (soloed ? accent
+                          : (flash > 0.1f ? accent : dimText.withAlpha(0.35f))));
         g.fillEllipse(led);
 
         // Track index + note
@@ -128,11 +132,14 @@ public:
         g.drawText(MachineDrumProcessor::voiceNames[voiceIndex],
                    bounds.reduced(8.0f, 4.0f), juce::Justification::centredLeft, false);
 
-        // Machine type badge
-        g.setColour(commandColour.withAlpha(muted ? 0.4f : 0.9f));
+        // Machine type / state badge
+        const juce::String badge = muted ? "MUTED"
+                                 : (soloed ? "SOLO"
+                                 : MachineDrumProcessor::getMachineBadge(engineMode, voiceIndex));
+        g.setColour(muted ? warnColour.withAlpha(0.85f)
+                          : (soloed ? accent : commandColour.withAlpha(0.9f)));
         g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-        g.drawText(muted ? "MUTED" : MachineDrumProcessor::machineNames[voiceIndex],
-                   bounds.reduced(8.0f, 6.0f), juce::Justification::bottomLeft, false);
+        g.drawText(badge, bounds.reduced(8.0f, 6.0f), juce::Justification::bottomLeft, false);
     }
 
     void mouseDown(const juce::MouseEvent& event) override
@@ -155,19 +162,26 @@ public:
     {
         setLookAndFeel(&lnf);
 
-        presetBox.addItem("TRX Classic", 1);
-        presetBox.addItem("Industrial 12-Bit", 2);
-        presetBox.addItem("Minimal Click", 3);
-        presetBox.addItem("Acid Electro", 4);
-        presetBox.addItem("Deep Dub", 5);
+        // Engine mode selector (TR-808, TR-909, TRX Clean, MD Grit)
+        for (int m = 0; m < MachineDrumProcessor::numEngineModes; ++m)
+            modeBox.addItem(MachineDrumProcessor::engineModeNames[m], m + 1);
+        modeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+            proc.apvts, "engine_mode", modeBox);
+        modeBox.onChange = [this] { repaint(); };
+        addAndMakeVisible(modeBox);
+
+        // Kit preset selector
+        for (int pr = 0; pr < MachineDrumProcessor::numPresets; ++pr)
+            presetBox.addItem(proc.getProgramName(pr), pr + 1);
         presetBox.setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification);
         presetBox.onChange = [this]
         {
             proc.applyPreset(presetBox.getSelectedId() - 1);
+            repaint();
         };
         addAndMakeVisible(presetBox);
 
-        randBtn.setButtonText("RAND KIT");
+        randBtn.setButtonText("RAND");
         randBtn.onClick = [this] { proc.randomizeKit(); };
         addAndMakeVisible(randBtn);
 
@@ -180,10 +194,20 @@ public:
         };
         addAndMakeVisible(muteBtn);
 
+        soloBtn.setButtonText("SOLO");
+        soloBtn.setClickingTogglesState(true);
+        soloBtn.onClick = [this]
+        {
+            if (auto* param = proc.apvts.getParameter(MachineDrumProcessor::paramId(selectedVoice, "solo")))
+                param->setValueNotifyingHost(soloBtn.getToggleState() ? 1.0f : 0.0f);
+        };
+        addAndMakeVisible(soloBtn);
+
         for (int i = 0; i < MachineDrumProcessor::numVoices; ++i)
         {
             auto& pad = pads[static_cast<size_t>(i)];
             pad.voiceIndex = i;
+            pad.engineMode = proc.getEngineMode();
             pad.selected = (i == 0);
             pad.onSelectAndHit = [this](int idx)
             {
@@ -200,6 +224,27 @@ public:
             };
             lastTrigCount[static_cast<size_t>(i)] = proc.getTriggerCount(i);
             addAndMakeVisible(pad);
+
+            // Per-channel M (mute) and S (solo) buttons
+            auto& chM = chMuteBtns[static_cast<size_t>(i)];
+            chM.setButtonText("M");
+            chM.setClickingTogglesState(true);
+            chM.onClick = [this, i]
+            {
+                if (auto* param = proc.apvts.getParameter(MachineDrumProcessor::paramId(i, "mute")))
+                    param->setValueNotifyingHost(chMuteBtns[static_cast<size_t>(i)].getToggleState() ? 1.0f : 0.0f);
+            };
+            addAndMakeVisible(chM);
+
+            auto& chS = chSoloBtns[static_cast<size_t>(i)];
+            chS.setButtonText("S");
+            chS.setClickingTogglesState(true);
+            chS.onClick = [this, i]
+            {
+                if (auto* param = proc.apvts.getParameter(MachineDrumProcessor::paramId(i, "solo")))
+                    param->setValueNotifyingHost(chSoloBtns[static_cast<size_t>(i)].getToggleState() ? 1.0f : 0.0f);
+            };
+            addAndMakeVisible(chS);
         }
 
         // Voice knobs
@@ -223,13 +268,14 @@ public:
 
         bindVoiceKnobs(0);
         applyTheme();
-        setSize(680, 360);
+        setSize(680, 386);
         startTimerHz(30);
     }
 
     ~MachineDrumEditor() override
     {
         stopTimer();
+        modeAtt.reset();
         for (auto& a : vAtts) a.reset();
         for (auto& a : mAtts) a.reset();
         setLookAndFeel(nullptr);
@@ -247,82 +293,117 @@ public:
 
         g.setColour(accent);
         g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
-        g.drawText("MechDRUM", 16, 6, 160, 20, juce::Justification::centredLeft, false);
+        g.drawText("MechDRUM", 16, 6, 150, 20, juce::Justification::centredLeft, false);
 
+        const int mode = proc.getEngineMode();
         g.setColour(dimText);
         g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
-        g.drawText("6-VOICE DRUM SYNTH  |  MACHINEDRUM-INSPIRED", 16, 24, 300, 14, juce::Justification::centredLeft, false);
+        g.drawText("6-VOICE CLEAN DRUM SYNTH  |  " + juce::String(MachineDrumProcessor::engineModeNames[mode]),
+                   16, 24, 280, 14, juce::Justification::centredLeft, false);
 
         // Voice synth panel
         g.setColour(panel);
-        g.fillRoundedRectangle(12.0f, 128.0f, static_cast<float>(getWidth() - 24), 116.0f, 6.0f);
+        g.fillRoundedRectangle(12.0f, 154.0f, static_cast<float>(getWidth() - 24), 116.0f, 6.0f);
         g.setColour(lineColour);
-        g.drawRoundedRectangle(12.0f, 128.0f, static_cast<float>(getWidth() - 24), 116.0f, 6.0f, 1.0f);
+        g.drawRoundedRectangle(12.0f, 154.0f, static_cast<float>(getWidth() - 24), 116.0f, 6.0f, 1.0f);
 
         g.setColour(accent);
         g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
         const juce::String vTitle = "VOICE 0" + juce::String(selectedVoice + 1) + " : "
                                   + MachineDrumProcessor::voiceNames[selectedVoice] + "  ("
-                                  + MachineDrumProcessor::machineNames[selectedVoice] + "  -  "
+                                  + MachineDrumProcessor::getMachineBadge(mode, selectedVoice) + "  -  "
                                   + MachineDrumProcessor::voiceNoteNames[selectedVoice] + ")";
-        g.drawText(vTitle, 24, 134, 360, 16, juce::Justification::centredLeft, false);
+        g.drawText(vTitle, 24, 160, 360, 16, juce::Justification::centredLeft, false);
 
         // Master bus panel
         g.setColour(panel);
-        g.fillRoundedRectangle(12.0f, 254.0f, static_cast<float>(getWidth() - 24), 94.0f, 6.0f);
+        g.fillRoundedRectangle(12.0f, 280.0f, static_cast<float>(getWidth() - 24), 94.0f, 6.0f);
         g.setColour(lineColour);
-        g.drawRoundedRectangle(12.0f, 254.0f, static_cast<float>(getWidth() - 24), 94.0f, 6.0f, 1.0f);
+        g.drawRoundedRectangle(12.0f, 280.0f, static_cast<float>(getWidth() - 24), 94.0f, 6.0f, 1.0f);
 
         g.setColour(commandColour);
         g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-        g.drawText("GLOBAL MASTER BUS  (12-BIT CRUSH / DRIVE / TONE)", 24, 260, 380, 16, juce::Justification::centredLeft, false);
+        g.drawText("GLOBAL MASTER BUS  (CLEAN LIMITER / OPTIONAL CRUSH & DRIVE)", 24, 286, 420, 16, juce::Justification::centredLeft, false);
     }
 
     void resized() override
     {
-        // Header controls
-        presetBox.setBounds(getWidth() - 268, 10, 160, 24);
-        randBtn.setBounds(getWidth() - 98, 10, 84, 24);
+        // Header controls: Engine mode, Kit preset, Randomize
+        randBtn.setBounds(getWidth() - 72, 10, 60, 24);
+        presetBox.setBounds(getWidth() - 230, 10, 150, 24);
+        modeBox.setBounds(getWidth() - 348, 10, 110, 24);
 
-        // 6 Trigger pads
+        // 6 Trigger pads + per-channel M/S row
         const int padY = 54;
         const int padH = 64;
         const int gap = 6;
         const int padW = (getWidth() - 24 - gap * 5) / 6;
+        const int msY = padY + padH + 4;
+        const int msH = 22;
         for (int i = 0; i < MachineDrumProcessor::numVoices; ++i)
-            pads[static_cast<size_t>(i)].setBounds(12 + i * (padW + gap), padY, padW, padH);
+        {
+            const int x = 12 + i * (padW + gap);
+            pads[static_cast<size_t>(i)].setBounds(x, padY, padW, padH);
+            const int halfW = (padW - 4) / 2;
+            chMuteBtns[static_cast<size_t>(i)].setBounds(x, msY, halfW, msH);
+            chSoloBtns[static_cast<size_t>(i)].setBounds(x + halfW + 4, msY, padW - halfW - 4, msH);
+        }
 
-        // Voice mute button
-        muteBtn.setBounds(getWidth() - 80, 132, 56, 20);
+        // Voice panel solo + mute buttons
+        muteBtn.setBounds(getWidth() - 80, 158, 56, 20);
+        soloBtn.setBounds(getWidth() - 142, 158, 56, 20);
 
         // 6 Voice knobs
         const int vKnobW = (getWidth() - 48) / 6;
         for (int k = 0; k < 6; ++k)
             if (vKnobs[static_cast<size_t>(k)])
-                vKnobs[static_cast<size_t>(k)]->setBounds(24 + k * vKnobW, 156, vKnobW, 80);
+                vKnobs[static_cast<size_t>(k)]->setBounds(24 + k * vKnobW, 182, vKnobW, 80);
 
         // 4 Master knobs
         const int mKnobW = (getWidth() - 48) / 4;
         for (int k = 0; k < 4; ++k)
             if (mKnobs[static_cast<size_t>(k)])
-                mKnobs[static_cast<size_t>(k)]->setBounds(24 + k * mKnobW, 276, mKnobW, 66);
+                mKnobs[static_cast<size_t>(k)]->setBounds(24 + k * mKnobW, 302, mKnobW, 66);
     }
 
 private:
     void applyTheme()
     {
-        presetBox.setColour(juce::ComboBox::backgroundColourId, panelRaised);
-        presetBox.setColour(juce::ComboBox::textColourId, textColour);
-        presetBox.setColour(juce::ComboBox::outlineColourId, lineColour);
-        presetBox.setColour(juce::ComboBox::arrowColourId, accent);
+        auto styleBox = [](juce::ComboBox& box)
+        {
+            box.setColour(juce::ComboBox::backgroundColourId, panelRaised);
+            box.setColour(juce::ComboBox::textColourId, textColour);
+            box.setColour(juce::ComboBox::outlineColourId, lineColour);
+            box.setColour(juce::ComboBox::arrowColourId, accent);
+        };
+        styleBox(modeBox);
+        styleBox(presetBox);
 
         randBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         randBtn.setColour(juce::TextButton::textColourOffId, accent);
 
-        muteBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-        muteBtn.setColour(juce::TextButton::buttonOnColourId, warnColour.withAlpha(0.32f));
-        muteBtn.setColour(juce::TextButton::textColourOffId, dimText);
-        muteBtn.setColour(juce::TextButton::textColourOnId, warnColour);
+        auto styleMute = [](juce::TextButton& btn)
+        {
+            btn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            btn.setColour(juce::TextButton::buttonOnColourId, warnColour.withAlpha(0.32f));
+            btn.setColour(juce::TextButton::textColourOffId, dimText);
+            btn.setColour(juce::TextButton::textColourOnId, warnColour);
+        };
+        auto styleSolo = [](juce::TextButton& btn)
+        {
+            btn.setColour(juce::TextButton::buttonColourId, panelRaised);
+            btn.setColour(juce::TextButton::buttonOnColourId, accent.withAlpha(0.32f));
+            btn.setColour(juce::TextButton::textColourOffId, dimText);
+            btn.setColour(juce::TextButton::textColourOnId, accent);
+        };
+
+        styleMute(muteBtn);
+        styleSolo(soloBtn);
+        for (int i = 0; i < MachineDrumProcessor::numVoices; ++i)
+        {
+            styleMute(chMuteBtns[static_cast<size_t>(i)]);
+            styleSolo(chSoloBtns[static_cast<size_t>(i)]);
+        }
 
         for (auto& kc : vKnobs) if (kc) kc->refreshTheme();
         for (auto& kc : mKnobs) if (kc) kc->refreshTheme();
@@ -348,13 +429,14 @@ private:
                 MachineDrumProcessor::paramId(voiceIndex, vIds[k]),
                 vKnobs[static_cast<size_t>(k)]->slider);
         }
-        if (auto* param = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(voiceIndex, "mute")))
-            muteBtn.setToggleState(param->load() > 0.5f, juce::dontSendNotification);
+        if (auto* mp = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(voiceIndex, "mute")))
+            muteBtn.setToggleState(mp->load() > 0.5f, juce::dontSendNotification);
+        if (auto* sp = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(voiceIndex, "solo")))
+            soloBtn.setToggleState(sp->load() > 0.5f, juce::dontSendNotification);
     }
 
     void timerCallback() override
     {
-        // Keep theme synced if user switches FKS theme while editor is open
         if (lastBg != background || lastAccent != accent)
         {
             lastBg = background;
@@ -363,10 +445,17 @@ private:
             repaint();
         }
 
-        // Poll trigger counts for LED flashes & mute states
+        const int mode = proc.getEngineMode();
+        if (mode != lastEngineMode)
+        {
+            lastEngineMode = mode;
+            repaint();
+        }
+
         for (int i = 0; i < MachineDrumProcessor::numVoices; ++i)
         {
             auto& pad = pads[static_cast<size_t>(i)];
+            pad.engineMode = mode;
             const uint32_t tc = proc.getTriggerCount(i);
             if (tc != lastTrigCount[static_cast<size_t>(i)])
             {
@@ -379,27 +468,41 @@ private:
             }
 
             bool isMuted = false;
+            bool isSolo = false;
             if (auto* mp = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(i, "mute")))
                 isMuted = mp->load() > 0.5f;
+            if (auto* sp = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(i, "solo")))
+                isSolo = sp->load() > 0.5f;
             pad.muted = isMuted;
+            pad.soloed = isSolo;
+            chMuteBtns[static_cast<size_t>(i)].setToggleState(isMuted, juce::dontSendNotification);
+            chSoloBtns[static_cast<size_t>(i)].setToggleState(isSolo, juce::dontSendNotification);
             pad.repaint();
         }
 
         if (auto* mp = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(selectedVoice, "mute")))
             muteBtn.setToggleState(mp->load() > 0.5f, juce::dontSendNotification);
+        if (auto* sp = proc.apvts.getRawParameterValue(MachineDrumProcessor::paramId(selectedVoice, "solo")))
+            soloBtn.setToggleState(sp->load() > 0.5f, juce::dontSendNotification);
     }
 
     MachineDrumProcessor& proc;
     ThemeLookAndFeel lnf;
     int selectedVoice = 0;
+    int lastEngineMode = -1;
     juce::Colour lastBg = background;
     juce::Colour lastAccent = accent;
 
+    juce::ComboBox modeBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAtt;
     juce::ComboBox presetBox;
     juce::TextButton randBtn;
     juce::TextButton muteBtn;
+    juce::TextButton soloBtn;
 
     std::array<PadButton, MachineDrumProcessor::numVoices> pads {};
+    std::array<juce::TextButton, MachineDrumProcessor::numVoices> chMuteBtns {};
+    std::array<juce::TextButton, MachineDrumProcessor::numVoices> chSoloBtns {};
     std::array<uint32_t, MachineDrumProcessor::numVoices> lastTrigCount {};
 
     std::array<std::unique_ptr<KnobCell>, 6> vKnobs {};

@@ -11,7 +11,7 @@ bool SampleBrowserPanel::isAudioFile(const juce::File& f)
     const auto ext = f.getFileExtension().toLowerCase();
     return ext == ".wav" || ext == ".aiff" || ext == ".aif"
         || ext == ".flac" || ext == ".ogg" || ext == ".mp3"
-        || ext == ".m4a" || ext == ".caf" || ext == ".wma";
+        || ext == ".m4a" || ext == ".caf" || ext == ".wma" || ext == ".mid" || ext == ".midi";
 }
 
 juce::String SampleBrowserPanel::formatSize(juce::int64 bytes)

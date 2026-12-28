@@ -11,10 +11,22 @@ class MachineDrumProcessor final : public juce::AudioPluginInstance
 {
 public:
     static constexpr int numVoices = 6;
+    static constexpr int numEngineModes = 4;
+    static constexpr int numPresets = 6;
+
+    enum EngineMode
+    {
+        Mode808 = 0,
+        Mode909 = 1,
+        ModeClean = 2,
+        ModeGrit = 3
+    };
+
     static constexpr int defaultNotes[numVoices] = { 36, 38, 39, 42, 46, 37 }; // Kick, Snare, Clap, CH, OH, Perc
     static constexpr const char* voiceNames[numVoices] = { "KICK", "SNARE", "CLAP", "CH", "OH", "PERC" };
     static constexpr const char* voiceNoteNames[numVoices] = { "C1", "D1", "D#1", "F#1", "A#1", "C#1" };
-    static constexpr const char* machineNames[numVoices] = { "TRX-BD", "TRX-SD", "TRX-CP", "EFM-HH", "EFM-OH", "EFM-PC" };
+    static constexpr const char* engineModeNames[numEngineModes] = { "TR-808", "TR-909", "TRX Clean", "MD Grit" };
+    static const char* getMachineBadge(int mode, int voiceIndex);
 
     MachineDrumProcessor();
     ~MachineDrumProcessor() override = default;
@@ -33,9 +45,9 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 1.5; }
+    double getTailLengthSeconds() const override { return 1.8; }
 
-    int getNumPrograms() override { return 5; }
+    int getNumPrograms() override { return numPresets; }
     int getCurrentProgram() override { return currentPreset.load(); }
     void setCurrentProgram(int index) override { applyPreset(index); }
     const juce::String getProgramName(int index) override;
@@ -47,6 +59,7 @@ public:
     // UI audition trigger (lock-free, consumed on audio thread)
     void triggerVoiceFromUi(int voiceIndex, float velocity01 = 0.9f);
     uint32_t getTriggerCount(int voiceIndex) const;
+    int getEngineMode() const;
     void applyPreset(int presetIndex);
     void randomizeKit();
 
@@ -69,10 +82,11 @@ private:
         double chokeGain = 1.0; // smooth choke fade for OH
         bool choking = false;
         float vel = 1.0f;
-        // One-pole / SVF-style filter states
+        // Filter states
         float lp = 0.0f;
         float bp = 0.0f;
         float hp = 0.0f;
+        float lp2 = 0.0f;
         uint32_t rng = 0x12345678u;
 
         float nextNoise()
@@ -88,7 +102,7 @@ private:
     };
 
     void triggerVoice(int voiceIndex, float velocity01);
-    float renderVoiceSample(int v, double sr);
+    float renderVoiceSample(int v, int mode, double sr);
 
     double currentSampleRate = 44100.0;
     std::array<VoiceState, numVoices> voices {};
@@ -113,8 +127,10 @@ private:
         std::atomic<float>* level = nullptr;
         std::atomic<float>* pan   = nullptr;
         std::atomic<float>* mute  = nullptr;
+        std::atomic<float>* solo  = nullptr;
     };
     std::array<VoiceParams, numVoices> vParams {};
+    std::atomic<float>* pMode   = nullptr;
     std::atomic<float>* pCrush  = nullptr;
     std::atomic<float>* pDrive  = nullptr;
     std::atomic<float>* pTone   = nullptr;

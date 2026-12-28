@@ -354,6 +354,7 @@ public:
     Lane* getLane(int index) const;
     Lane* addLane(LaneType type = LaneType::tracker); // nullptr when all 8 lanes are in use
     bool loadAudioClip(int laneIndex, int startBeat, const juce::File& file);
+    bool loadMidiClip(int laneIndex, int startBeat, const juce::File& file, int targetClipId = -1);
     bool consolidateAudioLane(int laneIndex);
     void removeLane(int index);
     int duplicateLane(int index);

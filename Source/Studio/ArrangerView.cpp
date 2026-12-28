@@ -482,6 +482,12 @@ bool isSupportedAudioExtension(const juce::String& path)
         || ext == ".flac" || ext == ".ogg" || ext == ".mp3"
         || ext == ".m4a" || ext == ".wma";
 }
+
+bool isSupportedMidiExtension(const juce::String& path)
+{
+    const auto ext = juce::File(path).getFileExtension().toLowerCase();
+    return ext == ".mid" || ext == ".midi";
+}
 } // namespace
 
 static juce::String extractSampleDragPath(const juce::var& desc)
@@ -497,7 +503,7 @@ static juce::String extractSampleDragPath(const juce::var& desc)
 bool TimelineCanvas::isInterestedInDragSource(const SourceDetails& details)
 {
     const auto path = extractSampleDragPath(details.description);
-    return path.isNotEmpty() && isSupportedAudioExtension(path);
+    return path.isNotEmpty() && (isSupportedAudioExtension(path) || isSupportedMidiExtension(path));
 }
 
 void TimelineCanvas::itemDragEnter(const SourceDetails& details)
@@ -535,7 +541,7 @@ void TimelineCanvas::itemDropped(const SourceDetails& details)
 bool TimelineCanvas::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files)
-        if (isSupportedAudioExtension(f))
+        if (isSupportedAudioExtension(f) || isSupportedMidiExtension(f))
             return true;
     return false;
 }
@@ -555,16 +561,29 @@ void TimelineCanvas::fileDragMove(const juce::StringArray& files, int x, int y)
         return;
     }
 
+    bool hasMidi = false;
+    bool hasAudio = false;
+    for (const auto& f : files)
+    {
+        if (isSupportedMidiExtension(f)) hasMidi = true;
+        else if (isSupportedAudioExtension(f)) hasAudio = true;
+    }
+
     const int rawLane = laneAtY(y);
     int target = -1;
     if (rawLane >= 0 && rawLane < engine.getNumLanes())
     {
-        if (auto* lane = engine.getLane(rawLane); lane != nullptr && lane->type == LaneType::audio)
-            target = rawLane;
+        if (auto* lane = engine.getLane(rawLane); lane != nullptr)
+        {
+            if (hasMidi && (lane->type == LaneType::midi || lane->type == LaneType::vst))
+                target = rawLane;
+            else if (hasAudio && lane->type == LaneType::audio)
+                target = rawLane;
+        }
     }
     else if (y >= rulerHeight + engine.getNumLanes() * laneHeight && engine.getNumLanes() < maxLanes)
     {
-        target = -2; // drop in empty space below lanes -> create a new audio lane
+        target = -2; // drop in empty space below lanes -> create a new lane
     }
 
     const int snap = juce::ModifierKeys::currentModifiers.isAltDown() ? 1 : juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
@@ -603,23 +622,36 @@ void TimelineCanvas::filesDropped(const juce::StringArray& files, int x, int y)
         return;
     }
 
+    juce::StringArray midiFiles;
     juce::StringArray audioFiles;
     for (const auto& f : files)
-        if (isSupportedAudioExtension(f) && juce::File(f).existsAsFile())
+    {
+        if (!juce::File(f).existsAsFile())
+            continue;
+        if (isSupportedMidiExtension(f))
+            midiFiles.add(f);
+        else if (isSupportedAudioExtension(f))
             audioFiles.add(f);
+    }
 
-    if (audioFiles.isEmpty())
+    if (midiFiles.isEmpty() && audioFiles.isEmpty())
     {
         repaint();
         return;
     }
+
+    const bool dropMidi = !midiFiles.isEmpty() && (
+        target == -2 ||
+        (engine.getLane(target) != nullptr &&
+         (engine.getLane(target)->type == LaneType::midi || engine.getLane(target)->type == LaneType::vst)));
 
     engine.pushUndoSnapshot();
 
     int laneIndex = target;
     if (laneIndex == -2)
     {
-        if (auto* newLane = engine.addLane(LaneType::audio))
+        const LaneType newType = dropMidi ? LaneType::midi : LaneType::audio;
+        if (auto* newLane = engine.addLane(newType))
         {
             laneIndex = engine.getNumLanes() - 1;
             juce::ignoreUnused(newLane);
@@ -632,16 +664,54 @@ void TimelineCanvas::filesDropped(const juce::StringArray& files, int x, int y)
     }
 
     int insertBeat = dropBeat;
-    for (const auto& path : audioFiles)
+    if (dropMidi)
     {
-        const juce::File af(path);
-        if (engine.loadAudioClip(laneIndex, insertBeat, af))
+        const double exactDropBeat = beatAtX(x);
+        int hitClipId = -1;
+        if (auto* lane = engine.getLane(laneIndex))
         {
-            // Advance past the clip we just placed when dropping multiple files at once.
-            if (auto* lane = engine.getLane(laneIndex))
-                if (auto clips = lane->getClips())
-                    if (!clips->empty())
-                        insertBeat = juce::jmax(insertBeat + juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar()))), clips->back().endBeat());
+            if (auto clips = lane->getClips())
+            {
+                for (const auto& c : *clips)
+                {
+                    if (exactDropBeat >= static_cast<double>(c.startBeat)
+                        && exactDropBeat < static_cast<double>(c.endBeat()))
+                    {
+                        hitClipId = c.id;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (int idx = 0; idx < midiFiles.size(); ++idx)
+        {
+            const juce::File mf(midiFiles[idx]);
+            const int clipTarget = (idx == 0) ? hitClipId : -1;
+            if (engine.loadMidiClip(laneIndex, insertBeat, mf, clipTarget))
+            {
+                if (clipTarget >= 0)
+                    continue;
+                if (auto* lane = engine.getLane(laneIndex))
+                    if (auto clips = lane->getClips())
+                        if (!clips->empty())
+                            insertBeat = juce::jmax(insertBeat + juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar()))), clips->back().endBeat());
+            }
+        }
+    }
+    else
+    {
+        for (const auto& path : audioFiles)
+        {
+            const juce::File af(path);
+            if (engine.loadAudioClip(laneIndex, insertBeat, af))
+            {
+                // Advance past the clip we just placed when dropping multiple files at once.
+                if (auto* lane = engine.getLane(laneIndex))
+                    if (auto clips = lane->getClips())
+                        if (!clips->empty())
+                            insertBeat = juce::jmax(insertBeat + juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar()))), clips->back().endBeat());
+            }
         }
     }
 

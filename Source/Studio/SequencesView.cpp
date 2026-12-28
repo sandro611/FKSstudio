@@ -1278,16 +1278,59 @@ void SequencesView::paint(juce::Graphics& g)
 
             if (i == dragHoverLane && s == dragHoverSlot)
             {
-                const bool ok = (lane->type == LaneType::audio);
-                const juce::Colour hi = ok ? accent : juce::Colour(0xffe06c75);
-                g.setColour(hi.withAlpha(0.22f));
-                g.fillRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f);
-                g.setColour(hi);
-                g.drawRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f, 2.0f);
-                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-                g.drawText(ok ? "DROP AUDIO" : "AUDIO LANE ONLY",
-                           cell.reduced(4), juce::Justification::centred, false);
+                if (cellDragActive)
+                {
+                    auto* srcLane = engine.getLane(cellDragSrcLane);
+                    const bool sameType = (srcLane != nullptr && srcLane->type == lane->type);
+                    const bool sameCell = (i == cellDragSrcLane && s == cellDragSrcSlot);
+                    const bool copyMode = juce::ModifierKeys::currentModifiers.isCommandDown()
+                                       || juce::ModifierKeys::currentModifiers.isCtrlDown();
+                    const bool hasTarget = (lane->getSequenceSlot(s) != nullptr);
+                    const juce::Colour hi = (sameType && !sameCell) ? accent : juce::Colour(0xffe06c75);
+                    if (!sameCell)
+                    {
+                        g.setColour(hi.withAlpha(0.22f));
+                        g.fillRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f);
+                        g.setColour(hi);
+                        g.drawRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f, 2.0f);
+                        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                        const juce::String label = !sameType ? "TYPE MISMATCH"
+                                                 : copyMode ? "COPY"
+                                                 : hasTarget ? "SWAP" : "MOVE";
+                        g.drawText(label, cell.reduced(4), juce::Justification::centred, false);
+                    }
+                }
+                else
+                {
+                    const bool ok = (lane->type == LaneType::audio);
+                    const juce::Colour hi = ok ? accent : juce::Colour(0xffe06c75);
+                    g.setColour(hi.withAlpha(0.22f));
+                    g.fillRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f);
+                    g.setColour(hi);
+                    g.drawRoundedRectangle(cell.toFloat().reduced(1.5f), 4.0f, 2.0f);
+                    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                    g.drawText(ok ? "DROP AUDIO" : "AUDIO LANE ONLY",
+                               cell.reduced(4), juce::Justification::centred, false);
+                }
             }
+        }
+    }
+
+    if (cellDragActive)
+    {
+        if (auto src = engine.getSequenceSlot(cellDragSrcLane, cellDragSrcSlot))
+        {
+            const juce::Rectangle<int> ghost(cellDragPos.x - 52, cellDragPos.y - 16, 104, 32);
+            g.setColour(panelRaised.withAlpha(0.88f));
+            g.fillRoundedRectangle(ghost.toFloat(), 5.0f);
+            g.setColour(accent);
+            g.drawRoundedRectangle(ghost.toFloat(), 5.0f, 1.5f);
+            g.setColour(textColour);
+            g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+            const juce::String title = src->name.isNotEmpty()
+                ? src->name
+                : ("Slot " + juce::String(cellDragSrcSlot + 1));
+            g.drawText(title, ghost.reduced(6, 2), juce::Justification::centred, true);
         }
     }
 }
@@ -1683,10 +1726,110 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
                         return;
                     }
                     selectSlot(i, s);
+                    if (lane->getSequenceSlot(s) != nullptr)
+                    {
+                        cellDragPending = true;
+                        cellDragActive = false;
+                        cellDragSrcLane = i;
+                        cellDragSrcSlot = s;
+                        cellDragStart = e.getPosition();
+                        cellDragPos = e.getPosition();
+                    }
                     return;
                 }
             }
         }
+    }
+}
+
+void SequencesView::mouseDrag(const juce::MouseEvent& e)
+{
+    if (!cellDragPending && !cellDragActive)
+        return;
+
+    cellDragPos = e.getPosition();
+    if (cellDragPending && e.getPosition().getDistanceFrom(cellDragStart) >= 6)
+    {
+        cellDragPending = false;
+        cellDragActive = true;
+    }
+
+    if (!cellDragActive)
+        return;
+
+    int foundLane = -1;
+    int foundSlot = -1;
+    const auto clipArea = getClipAreaBounds();
+    if (e.x >= clipArea.getX() && e.x <= clipArea.getRight())
+    {
+        const int laneCount = engine.getNumLanes();
+        const int nScenes = engine.getNumScenes();
+        for (int i = 0; i < laneCount && foundLane < 0; ++i)
+        {
+            for (int s = 0; s < nScenes; ++s)
+            {
+                if (getCellBounds(i, s).contains(e.getPosition()))
+                {
+                    foundLane = i;
+                    foundSlot = s;
+                    break;
+                }
+            }
+        }
+    }
+
+    dragHoverLane = foundLane;
+    dragHoverSlot = foundSlot;
+    repaint();
+}
+
+void SequencesView::mouseUp(const juce::MouseEvent& e)
+{
+    const bool wasDragging = cellDragActive;
+    const int srcL = cellDragSrcLane;
+    const int srcS = cellDragSrcSlot;
+    const int dstL = dragHoverLane;
+    const int dstS = dragHoverSlot;
+
+    cellDragPending = false;
+    cellDragActive = false;
+    cellDragSrcLane = -1;
+    cellDragSrcSlot = -1;
+
+    if (wasDragging)
+    {
+        dragHoverLane = -1;
+        dragHoverSlot = -1;
+        if (dstL >= 0 && dstS >= 0 && !(dstL == srcL && dstS == srcS))
+        {
+            auto* srcLane = engine.getLane(srcL);
+            auto* dstLane = engine.getLane(dstL);
+            if (srcLane != nullptr && dstLane != nullptr && srcLane->type == dstLane->type)
+            {
+                auto srcData = engine.getSequenceSlot(srcL, srcS);
+                if (srcData != nullptr)
+                {
+                    const bool copyMode = e.mods.isCommandDown() || e.mods.isCtrlDown();
+                    engine.pushUndoSnapshot();
+                    if (copyMode)
+                    {
+                        engine.setSequenceSlot(dstL, dstS, *srcData);
+                    }
+                    else
+                    {
+                        auto dstData = engine.getSequenceSlot(dstL, dstS);
+                        engine.setSequenceSlot(dstL, dstS, *srcData);
+                        if (dstData != nullptr)
+                            engine.setSequenceSlot(srcL, srcS, *dstData);
+                        else
+                            engine.clearSequenceSlot(srcL, srcS);
+                    }
+                    engine.markDirty();
+                    selectSlot(dstL, dstS);
+                }
+            }
+        }
+        repaint();
     }
 }
 

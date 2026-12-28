@@ -1004,6 +1004,172 @@ bool StudioEngine::loadAudioClip(int laneIndex, int startBeat, const juce::File&
     return true;
 }
 
+bool StudioEngine::loadMidiClip(int laneIndex, int startBeat, const juce::File& file, int targetClipId)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || (lane->type != LaneType::midi && lane->type != LaneType::vst) || !file.existsAsFile())
+        return false;
+
+    juce::FileInputStream stream(file);
+    if (!stream.openedOk())
+        return false;
+
+    juce::MidiFile midiFile;
+    if (!midiFile.readFrom(stream))
+        return false;
+
+    const short timeFormat = midiFile.getTimeFormat();
+    const bool usePpq = (timeFormat > 0);
+    const double tpq = usePpq ? static_cast<double>(timeFormat) : 480.0;
+    const double currentBpm = juce::jmax(20.0, getBpm());
+    if (!usePpq)
+        midiFile.convertTimestampTicksToSeconds();
+
+    auto toBeats = [&](double ts) -> double
+    {
+        return usePpq ? (ts / tpq) : (ts * (currentBpm / 60.0));
+    };
+
+    struct OpenNote
+    {
+        double startBeat = 0.0;
+        int velocity = 100;
+        int pitchBend = 0;
+        int modulation = 0;
+    };
+
+    // Collect all events across tracks sorted by timestamp
+    std::vector<juce::MidiMessage> allEvents;
+    for (int t = 0; t < midiFile.getNumTracks(); ++t)
+    {
+        if (const auto* seq = midiFile.getTrack(t))
+        {
+            for (int e = 0; e < seq->getNumEvents(); ++e)
+            {
+                const auto& m = seq->getEventPointer(e)->message;
+                if (m.isNoteOnOrOff() || m.isPitchWheel() || (m.isController() && m.getControllerNumber() == 1))
+                    allEvents.push_back(m);
+            }
+        }
+    }
+    std::stable_sort(allEvents.begin(), allEvents.end(),
+        [](const juce::MidiMessage& a, const juce::MidiMessage& b) { return a.getTimeStamp() < b.getTimeStamp(); });
+
+    std::vector<OpenNote> active[16][128];
+    int lastBend[16] = {};
+    int lastMod[16] = {};
+
+    std::vector<MidiNote> parsedNotes;
+    int nextId = 1;
+    double maxEndBeat = 0.0;
+
+    for (const auto& msg : allEvents)
+    {
+        const int ch = juce::jlimit(0, 15, msg.getChannel() - 1);
+        const double evtBeat = juce::jmax(0.0, toBeats(msg.getTimeStamp()));
+
+        if (msg.isPitchWheel())
+        {
+            lastBend[ch] = juce::jlimit(-8192, 8191, msg.getPitchWheelValue() - 8192);
+            continue;
+        }
+        if (msg.isController() && msg.getControllerNumber() == 1)
+        {
+            lastMod[ch] = juce::jlimit(0, 127, msg.getControllerValue());
+            continue;
+        }
+
+        const int noteNum = juce::jlimit(0, 127, msg.getNoteNumber());
+        if (msg.isNoteOn() && msg.getVelocity() > 0)
+        {
+            active[ch][noteNum].push_back(OpenNote { evtBeat, juce::jlimit(1, 127, msg.getVelocity()), lastBend[ch], lastMod[ch] });
+        }
+        else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+        {
+            auto& stack = active[ch][noteNum];
+            if (!stack.empty())
+            {
+                const auto open = stack.back();
+                stack.pop_back();
+                MidiNote mn;
+                mn.id = nextId++;
+                mn.note = noteNum;
+                mn.velocity = open.velocity;
+                mn.startBeat = open.startBeat;
+                mn.lengthBeats = juce::jmax(0.0625, evtBeat - open.startBeat);
+                mn.pitchBend = open.pitchBend;
+                mn.modulation = open.modulation;
+                maxEndBeat = juce::jmax(maxEndBeat, mn.startBeat + mn.lengthBeats);
+                parsedNotes.push_back(mn);
+            }
+        }
+    }
+
+    // Close any dangling note-ons cleanly
+    const double fallbackEnd = juce::jmax(maxEndBeat, 1.0);
+    for (int ch = 0; ch < 16; ++ch)
+    {
+        for (int n = 0; n < 128; ++n)
+        {
+            for (const auto& open : active[ch][n])
+            {
+                MidiNote mn;
+                mn.id = nextId++;
+                mn.note = n;
+                mn.velocity = open.velocity;
+                mn.startBeat = open.startBeat;
+                mn.lengthBeats = juce::jmax(0.125, fallbackEnd - open.startBeat);
+                mn.pitchBend = open.pitchBend;
+                mn.modulation = open.modulation;
+                maxEndBeat = juce::jmax(maxEndBeat, mn.startBeat + mn.lengthBeats);
+                parsedNotes.push_back(mn);
+            }
+        }
+    }
+
+    if (parsedNotes.empty())
+        return false;
+
+    std::sort(parsedNotes.begin(), parsedNotes.end(),
+        [](const MidiNote& a, const MidiNote& b)
+        {
+            if (std::abs(a.startBeat - b.startBeat) > 1.0e-6)
+                return a.startBeat < b.startBeat;
+            return a.note < b.note;
+        });
+
+    const int bpb = juce::jmax(1, static_cast<int>(std::round(getBeatsPerBar())));
+    const int neededBeats = juce::jmax(bpb, static_cast<int>(std::ceil(maxEndBeat / static_cast<double>(bpb))) * bpb);
+
+    ClipList list = lane->getClips() != nullptr ? *lane->getClips() : ClipList {};
+    if (targetClipId >= 0)
+    {
+        for (auto& existing : list)
+        {
+            if (existing.id == targetClipId)
+            {
+                existing.midiNotes = std::move(parsedNotes);
+                existing.nextNoteId = nextId;
+                existing.lengthBeats = juce::jmax(existing.lengthBeats, neededBeats);
+                lane->setClips(std::move(list));
+                return true;
+            }
+        }
+    }
+
+    Clip clip;
+    clip.id = lane->nextClipId++;
+    clip.startBeat = juce::jmax(0, startBeat);
+    clip.lengthBeats = neededBeats;
+    clip.midiNotes = std::move(parsedNotes);
+    clip.nextNoteId = nextId;
+    list.push_back(std::move(clip));
+    std::sort(list.begin(), list.end(),
+        [](const Clip& a, const Clip& b) { return a.startBeat < b.startBeat; });
+    lane->setClips(std::move(list));
+    return true;
+}
+
 bool StudioEngine::consolidateAudioLane(int laneIndex)
 {
     auto* lane = getLane(laneIndex);
