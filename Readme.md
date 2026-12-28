@@ -377,3 +377,14 @@ FKSstudio/
 The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under the **GNU General Public License v3 (GPLv3)**. Trademarks, logos, and branding—as well as separately licensed products and standalone tools (**PlasticGen Brain Creator**, **SliceScrambler**, and **DustyDeck**)—are governed by their own separate licenses/terms. See [LICENSE](LICENSE) for full details and third-party notices.
 
 **Ownership of Music:** All music, audio, MIDI patterns, and other creative works created with FKSstudio belong solely to the **Musician/Creator** who made them. FKSstudio claims no ownership, copyright, or royalties over your original output (subject to the terms of any third-party samples, instruments, or plugins you choose to use).
+
+## Recent Updates
+
+- **Sequences External MIDI & I/O Routing**: Active sequence MIDI cells send directly to the lane's configured external MIDI Out (including loop wrap-around, pitch bend, CC1 modulation, and round-trip latency compensation). Every sequence lane header now includes an **I/O** button for MIDI In/Out, channels, target lane, Audio In (mono/stereo), and Input Monitor.
+- **Sequences Cell Drag-and-Drop**: Grab and drag any populated sequence cell to move it to an empty slot or swap with an occupied slot (hold **Ctrl/Cmd** to copy).
+- **Lane, Cell & Scene Renaming**: Right-click any lane header, arranger clip, sequence cell, or scene header to rename it. Custom names persist across undo/redo and project XML saves.
+- **Per-Lane & Per-Cell MIDI Settings Memory**: Both lanes and individual clips/sequence cells remember their MIDI settings (channels, target lane, snap grid, and default velocity) across undo/redo and saved sessions.
+- **Piano Roll Instant Audition & Low-Latency MIDI**: Placing, brushing, clicking, vertically dragging, or playing piano-roll keys auditions notes instantly. External MIDI Out dispatches directly via `sendMessageNow()` with live `masterRack` latency compensation.
+- **MIDI File Drag-and-Drop**: Drag `.mid`/`.midi` files from the OS or docked Sample Browser onto MIDI/VST clips to replace notes, or onto empty lane space to create a new clip.
+- **MechDRUM v2**: Added per-channel **Mute (`M`)** and **Solo (`S`)** buttons, cleaner headroom with a soft-knee safety limiter (zero crush/drive by default), and 4 selectable engine modes: **TR-808**, **TR-909**, **TRX Clean**, and **MD Grit**.
+- **Core MIDI FX & VST MIDI Routing**: Added 6 built-in Core MIDI Effects (`MIDI Arpeggiator`, `MIDI Chord Trigger`, `MIDI Transpose`, `MIDI Scale Quantize`, `MIDI Humanizer`, `MIDI Note Echo`) and automatic MIDI output detection/routing from VST plugins.
