@@ -317,6 +317,7 @@ public:
         openFile,
         saveFile,
         saveAsFile,
+        packSave,
         prefs,
         pin,
         tracker,
@@ -666,6 +667,18 @@ public:
                 g.drawRect(cx - 4.2f, cy - 5.8f, 5.8f, 3.6f, 1.1f);
                 g.drawLine(cx + 5.2f, cy + 0.2f, cx + 5.2f, cy + 5.6f, 1.5f);
                 g.drawLine(cx + 2.5f, cy + 2.9f, cx + 7.9f, cy + 2.9f, 1.5f);
+                break;
+            }
+            case Symbol::packSave:
+            {
+                // Archive box with downward pack arrow
+                g.drawRoundedRectangle(cx - 6.2f, cy - 1.4f, 12.4f, 7.6f, 1.4f, 1.4f);
+                g.drawLine(cx - 4.8f, cy - 1.4f, cx - 3.6f, cy - 4.8f, 1.3f);
+                g.drawLine(cx + 4.8f, cy - 1.4f, cx + 3.6f, cy - 4.8f, 1.3f);
+                g.drawLine(cx - 3.6f, cy - 4.8f, cx + 3.6f, cy - 4.8f, 1.3f);
+                g.drawLine(cx, cy - 2.0f, cx, cy + 3.6f, 1.5f);
+                g.drawLine(cx - 2.6f, cy + 1.4f, cx, cy + 3.8f, 1.4f);
+                g.drawLine(cx + 2.6f, cy + 1.4f, cx, cy + 3.8f, 1.4f);
                 break;
             }
             case Symbol::prefs:
