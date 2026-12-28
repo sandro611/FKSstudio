@@ -2,6 +2,7 @@
 #include "SliceScramblerProcessor.h"
 #include "BeatToMidiProcessor.h"
 #include "MachineDrumProcessor.h"
+#include "MetastasynthProcessor.h"
 
 namespace studio
 {
@@ -28,6 +29,13 @@ const std::vector<CoreInstrumentInfo>& getCoreInstrumentCatalog()
             "MIDI & Drums",
             "6-voice Machinedrum-inspired percussion synthesizer with 12-bit crush and drive",
             0x464B5303
+        },
+        {
+            "core.metastasynth",
+            "Metastasynth",
+            "Synths",
+            "12-voice polyphonic dual-oscillator synth with TPT filter, LFO, Chorus, and Reverb",
+            0x464B5304
         }
     };
     return catalog;
@@ -37,7 +45,8 @@ const std::vector<const char*>& getCoreInstrumentCategories()
 {
     static const std::vector<const char*> cats {
         "Sampler",
-        "MIDI & Drums"
+        "MIDI & Drums",
+        "Synths"
     };
     return cats;
 }
@@ -88,6 +97,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreInstrumentInstance(const ju
         return std::make_unique<beattomidi::BeatToMidiProcessor>();
     if (juce::String(info->id) == "core.mechdrum" || juce::String(info->id) == "core.machinedrum")
         return std::make_unique<machinedrum::MachineDrumProcessor>();
+    if (juce::String(info->id) == "core.metastasynth")
+        return std::make_unique<metastasynth::MetastasynthProcessor>();
 
     return nullptr;
 }
