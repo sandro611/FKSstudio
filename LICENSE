@@ -33,7 +33,7 @@ This repository's GPLv3 license applies ONLY to the JUCE-linked FKSstudio /
 FKStracker source code in this repository. It does NOT cover separately
 developed, non-linked standalone tools or separately distributed assets,
 including:
-  - PlasticGen Brain Creator (governed by its own proprietary EULA/license);
+  - PlasticGen/PlasticGen Brain Creator (governed by its own proprietary EULA/license);
   - SliceScrambler (governed by its own separate license/terms when distributed
     as a standalone product or separate package);
   - DustyDeck (governed by its own separate license/terms as a standalone 4-deck
