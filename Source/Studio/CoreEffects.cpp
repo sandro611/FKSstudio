@@ -2290,7 +2290,7 @@ public:
         {
             auto* p = new juce::AudioParameterFloat(juce::ParameterID(id, 1), nm,
                 juce::NormalisableRange<float>(mn, mx), def);
-            addParameter(p);
+            juce::AudioProcessor::addParameter(p);
             return p;
         };
 

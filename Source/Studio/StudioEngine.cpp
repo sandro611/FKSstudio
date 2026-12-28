@@ -3218,7 +3218,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     // Pre-send external MIDI notes early by the interface round-trip latency
                     // so returning audio aligns on the beat with internal core instruments.
                     const double extStart = startBeat + extLookaheadBeats;
-                    const double extEnd = endBeat + extLookaheadBeats;
+                    const double extEnd = extStart + beatsPerSample * static_cast<double>(count);
                     const auto extClips = lane->getClips();
                     if (extClips != nullptr)
                     {
