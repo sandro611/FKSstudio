@@ -102,6 +102,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/BeatToMidiEditor.cpp
     Source/Studio/MachineDrumProcessor.cpp
     Source/Studio/MachineDrumEditor.cpp
+    Source/Studio/MetastasynthProcessor.cpp
+    Source/Studio/MetastasynthEditor.cpp
     Source/Studio/MixerView.cpp
     Source/Studio/PianoRollView.cpp
     Source/Studio/AudioClipPanel.cpp
