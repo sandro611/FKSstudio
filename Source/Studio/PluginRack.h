@@ -47,6 +47,8 @@ public:
     void release();
     void process(juce::AudioBuffer<float>& buffer);
     void process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi);
+    // True when the most recent process() call ran a plugin that produced/modified MIDI.
+    bool lastProcessProducedMidi() const noexcept { return producedMidiFlag; }
 
     //  ---- Message thread management ---------------------------------------------------------
     int getNumSlots() const;
@@ -126,6 +128,7 @@ private:
     std::atomic<int> cachedLatencySamples { 0 };
     juce::AudioPlayHead* playHead = nullptr;
     juce::MidiBuffer scratchMidi;
+    bool producedMidiFlag = false;
     juce::MidiBuffer slotMidi;
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;

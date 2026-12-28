@@ -177,6 +177,7 @@ void PluginRack::process(juce::AudioBuffer<float>& buffer)
 
 void PluginRack::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    producedMidiFlag = false;
     const int numSamples = buffer.getNumSamples();
     const int hostCh = buffer.getNumChannels();
     if (numSamples <= 0 || hostCh <= 0)
@@ -203,11 +204,19 @@ void PluginRack::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
         for (int c = 0; c < copyIn; ++c)
             slot->scratchBuffer.copyFrom(c, 0, buffer, c, 0, numSamples);
 
-        // Pass a fresh copy of MIDI to each plugin so an earlier slot cannot drop notes.
+        // Pass MIDI to plugin and propagate generated/modified MIDI back out for
+        // VST MIDI FX, arpeggiators, chord generators, and Core MIDI Effects.
         slotMidi = midi;
+        const int preMidiEvents = midi.getNumEvents();
 
         juce::AudioBuffer<float> slice(slot->scratchBuffer.getArrayOfWritePointers(), slotCh, 0, numSamples);
         slot->instance->processBlock(slice, slotMidi);
+
+        if (slot->instance->producesMidi() || (!slotMidi.isEmpty() && slotMidi.getNumEvents() != preMidiEvents))
+        {
+            midi.swapWith(slotMidi);
+            producedMidiFlag = true;
+        }
 
         // Copy plugin output back to host buffer (center mono plugins onto stereo L/R).
         if (slot->numOutChannels >= 2)

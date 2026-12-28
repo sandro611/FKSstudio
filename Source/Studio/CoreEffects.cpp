@@ -2242,6 +2242,487 @@ static const CoreEffectInfo kStemDJMixerInfo {
     0x464B0508
 };
 
+
+// =============================================================================
+// Core MIDI Effects (MIDI FX category)
+// =============================================================================
+enum class MidiFxKind { Arpeggiator, Chord, Transpose, Scale, Humanize, Echo };
+
+struct MidiFxSpec
+{
+    CoreEffectInfo info;
+    MidiFxKind kind;
+};
+
+static const MidiFxSpec kMidiFxSpecs[] = {
+    { { "midi-arpeggiator", "MIDI Arpeggiator", "MIDI FX",
+        "Tempo-synced arpeggiator (Up, Down, Up/Down, Random) with octaves and gate.", 0x464B0601 }, MidiFxKind::Arpeggiator },
+    { { "midi-chord", "MIDI Chord Trigger", "MIDI FX",
+        "Expands incoming notes into chords (Major, Minor, Maj7, Min7, Sus4, Power, Octaves).", 0x464B0602 }, MidiFxKind::Chord },
+    { { "midi-transpose", "MIDI Transpose", "MIDI FX",
+        "Shifts pitch by semitones/octaves and adjusts velocity offset and range.", 0x464B0603 }, MidiFxKind::Transpose },
+    { { "midi-scale", "MIDI Scale Quantize", "MIDI FX",
+        "Snaps incoming MIDI notes to a selected musical root and scale.", 0x464B0604 }, MidiFxKind::Scale },
+    { { "midi-humanize", "MIDI Humanizer", "MIDI FX",
+        "Adds natural velocity variation and probability gating to incoming MIDI notes.", 0x464B0605 }, MidiFxKind::Humanize },
+    { { "midi-echo", "MIDI Note Echo", "MIDI FX",
+        "Generates decaying tempo-synced MIDI note repeats with optional pitch shift.", 0x464B0606 }, MidiFxKind::Echo },
+};
+
+static const MidiFxSpec* findMidiFxSpec(const juce::String& nameOrId)
+{
+    for (const auto& s : kMidiFxSpecs)
+        if (nameOrId.equalsIgnoreCase(s.info.id) || nameOrId.equalsIgnoreCase(s.info.name))
+            return &s;
+    return nullptr;
+}
+
+class CoreMidiFxProcessor final : public juce::AudioPluginInstance
+{
+public:
+    explicit CoreMidiFxProcessor(const MidiFxSpec& specIn)
+        : juce::AudioPluginInstance(BusesProperties()
+            .withInput("Input", juce::AudioChannelSet::stereo(), true)
+            .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+          spec(specIn)
+    {
+        auto addP = [this](const char* id, const char* nm, float mn, float mx, float def) -> juce::AudioParameterFloat*
+        {
+            auto* p = new juce::AudioParameterFloat(juce::ParameterID(id, 1), nm,
+                juce::NormalisableRange<float>(mn, mx), def);
+            addParameter(p);
+            return p;
+        };
+
+        switch (spec.kind)
+        {
+            case MidiFxKind::Arpeggiator:
+                p0 = addP("rate",    "Rate (0=1/4..3=1/32)", 0.0f, 3.0f, 2.0f);
+                p1 = addP("mode",    "Mode (0=Up 1=Dn 2=UD 3=Rnd)", 0.0f, 3.0f, 0.0f);
+                p2 = addP("octaves", "Octaves", 1.0f, 4.0f, 2.0f);
+                p3 = addP("gate",    "Gate %", 10.0f, 100.0f, 70.0f);
+                break;
+            case MidiFxKind::Chord:
+                p0 = addP("chord",   "Chord (0=Maj 1=Min 2=M7 3=m7 4=Sus4 5=5th 6=Oct)", 0.0f, 6.0f, 0.0f);
+                p1 = addP("vel",     "Extra Vel %", 20.0f, 120.0f, 85.0f);
+                break;
+            case MidiFxKind::Transpose:
+                p0 = addP("semi",    "Semitones", -24.0f, 24.0f, 0.0f);
+                p1 = addP("oct",     "Octaves", -2.0f, 2.0f, 0.0f);
+                p2 = addP("velOff",  "Vel Offset", -64.0f, 64.0f, 0.0f);
+                p3 = addP("velMin",  "Vel Min", 1.0f, 127.0f, 1.0f);
+                break;
+            case MidiFxKind::Scale:
+                p0 = addP("root",    "Root (0=C..11=B)", 0.0f, 11.0f, 0.0f);
+                p1 = addP("scale",   "Scale (0=Maj 1=Min 2=Dor 3=PentM 4=Pentm 5=Blues)", 0.0f, 5.0f, 1.0f);
+                break;
+            case MidiFxKind::Humanize:
+                p0 = addP("velVar",  "Velocity Var %", 0.0f, 50.0f, 18.0f);
+                p1 = addP("prob",    "Note Prob %", 10.0f, 100.0f, 100.0f);
+                break;
+            case MidiFxKind::Echo:
+                p0 = addP("delay",   "Delay (beats)", 0.25f, 2.0f, 0.5f);
+                p1 = addP("repeats", "Repeats", 1.0f, 8.0f, 3.0f);
+                p2 = addP("decay",   "Vel Decay %", 20.0f, 95.0f, 68.0f);
+                p3 = addP("shift",   "Pitch Shift", -12.0f, 12.0f, 0.0f);
+                break;
+        }
+        heldNotes.reserve(32);
+        pendingEchoes.reserve(64);
+    }
+
+    const juce::String getName() const override { return spec.info.name; }
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d = makeCoreEffectDescription(spec.info); }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return true; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return "Default"; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    void prepareToPlay(double sr, int) override
+    {
+        sampleRateHz = juce::jmax(8000.0, sr);
+        heldNotes.clear();
+        pendingEchoes.clear();
+        arpPhaseSamples = 0.0;
+        arpStep = 0;
+        arpActiveNote = -1;
+        arpActiveCh = 1;
+        arpSamplesLeft = 0;
+    }
+
+    void releaseResources() override
+    {
+        heldNotes.clear();
+        pendingEchoes.clear();
+    }
+
+    void getStateInformation(juce::MemoryBlock& dest) override
+    {
+        juce::XmlElement xml("CoreMidiFx");
+        xml.setAttribute("id", spec.info.id);
+        for (auto* p : getParameters())
+            xml.setAttribute(p->getName(32).retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"), p->getValue());
+        copyXmlToBinary(xml, dest);
+    }
+
+    void setStateInformation(const void* data, int size) override
+    {
+        if (auto xml = getXmlFromBinary(data, size))
+            for (auto* p : getParameters())
+            {
+                const auto key = p->getName(32).retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+                if (xml->hasAttribute(key))
+                    p->setValue(static_cast<float>(xml->getDoubleAttribute(key, p->getValue())));
+            }
+    }
+
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
+    {
+        const int numSamples = buffer.getNumSamples();
+        double bpm = 120.0;
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+                if (auto b = pos->getBpm())
+                    bpm = juce::jlimit(30.0, 300.0, *b);
+
+        outMidi.clear();
+        switch (spec.kind)
+        {
+            case MidiFxKind::Transpose: processTranspose(midi); break;
+            case MidiFxKind::Scale:     processScale(midi);     break;
+            case MidiFxKind::Chord:     processChord(midi);     break;
+            case MidiFxKind::Humanize:  processHumanize(midi);  break;
+            case MidiFxKind::Echo:      processEcho(midi, numSamples, bpm); break;
+            case MidiFxKind::Arpeggiator: processArp(midi, numSamples, bpm); break;
+        }
+        midi.swapWith(outMidi);
+    }
+
+private:
+    struct HeldNote { int note = 60; int vel = 100; int ch = 1; };
+    struct EchoEvt { double samplesUntil = 0.0; int note = 60; int vel = 100; int ch = 1; bool isOn = true; };
+
+    static int quantizeNoteToScale(int note, int root, int scaleIdx)
+    {
+        static constexpr int kScales[6][12] = {
+            { 0, 2, 4, 5, 7, 9, 11, 12, 12, 12, 12, 12 }, // Major
+            { 0, 2, 3, 5, 7, 8, 10, 12, 12, 12, 12, 12 }, // Minor
+            { 0, 2, 3, 5, 7, 9, 10, 12, 12, 12, 12, 12 }, // Dorian
+            { 0, 2, 4, 7, 9, 12, 12, 12, 12, 12, 12, 12 }, // Pent Major
+            { 0, 3, 5, 7, 10, 12, 12, 12, 12, 12, 12, 12 }, // Pent Minor
+            { 0, 3, 5, 6, 7, 10, 12, 12, 12, 12, 12, 12 }, // Blues
+        };
+        const int s = juce::jlimit(0, 5, scaleIdx);
+        const int n = juce::jlimit(0, 127, note);
+        const int rel = ((n - root) % 12 + 12) % 12;
+        const int base = n - rel;
+        int best = 0;
+        int bestDist = 99;
+        for (int i = 0; i < 12; ++i)
+        {
+            const int d = std::abs(kScales[s][i] - rel);
+            if (d < bestDist) { bestDist = d; best = kScales[s][i]; }
+        }
+        return juce::jlimit(0, 127, base + best);
+    }
+
+    void processTranspose(const juce::MidiBuffer& in)
+    {
+        const int shift = static_cast<int>(std::round(p0->get())) + static_cast<int>(std::round(p1->get())) * 12;
+        const int velOff = static_cast<int>(std::round(p2->get()));
+        const int velMin = static_cast<int>(std::round(p3->get()));
+        for (const auto meta : in)
+        {
+            auto msg = meta.getMessage();
+            if (msg.isNoteOnOrOff())
+            {
+                const int nn = juce::jlimit(0, 127, msg.getNoteNumber() + shift);
+                if (msg.isNoteOn() && msg.getVelocity() > 0)
+                {
+                    const int v = juce::jlimit(velMin, 127, msg.getVelocity() + velOff);
+                    outMidi.addEvent(juce::MidiMessage::noteOn(msg.getChannel(), nn, static_cast<juce::uint8>(v)), meta.samplePosition);
+                }
+                else
+                {
+                    outMidi.addEvent(juce::MidiMessage::noteOff(msg.getChannel(), nn), meta.samplePosition);
+                }
+            }
+            else
+            {
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+        }
+    }
+
+    void processScale(const juce::MidiBuffer& in)
+    {
+        const int root = static_cast<int>(std::round(p0->get()));
+        const int sc = static_cast<int>(std::round(p1->get()));
+        for (const auto meta : in)
+        {
+            auto msg = meta.getMessage();
+            if (msg.isNoteOnOrOff())
+            {
+                const int qn = quantizeNoteToScale(msg.getNoteNumber(), root, sc);
+                if (msg.isNoteOn() && msg.getVelocity() > 0)
+                    outMidi.addEvent(juce::MidiMessage::noteOn(msg.getChannel(), qn, msg.getVelocity()), meta.samplePosition);
+                else
+                    outMidi.addEvent(juce::MidiMessage::noteOff(msg.getChannel(), qn), meta.samplePosition);
+            }
+            else
+            {
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+        }
+    }
+
+    void processChord(const juce::MidiBuffer& in)
+    {
+        static constexpr int kChords[7][4] = {
+            { 0, 4, 7, -1 },  // Maj
+            { 0, 3, 7, -1 },  // Min
+            { 0, 4, 7, 11 },  // Maj7
+            { 0, 3, 7, 10 },  // Min7
+            { 0, 5, 7, -1 },  // Sus4
+            { 0, 7, 12, -1 }, // Power
+            { 0, 12, -1, -1 } // Oct
+        };
+        const int ci = juce::jlimit(0, 6, static_cast<int>(std::round(p0->get())));
+        const float extraVelScale = p1->get() * 0.01f;
+        for (const auto meta : in)
+        {
+            auto msg = meta.getMessage();
+            if (msg.isNoteOnOrOff())
+            {
+                const bool isOn = msg.isNoteOn() && msg.getVelocity() > 0;
+                for (int k = 0; k < 4; ++k)
+                {
+                    if (kChords[ci][k] < 0) continue;
+                    const int nn = juce::jlimit(0, 127, msg.getNoteNumber() + kChords[ci][k]);
+                    if (isOn)
+                    {
+                        const int v = (k == 0) ? msg.getVelocity()
+                                               : juce::jlimit(1, 127, static_cast<int>(std::round(msg.getVelocity() * extraVelScale)));
+                        outMidi.addEvent(juce::MidiMessage::noteOn(msg.getChannel(), nn, static_cast<juce::uint8>(v)), meta.samplePosition);
+                    }
+                    else
+                    {
+                        outMidi.addEvent(juce::MidiMessage::noteOff(msg.getChannel(), nn), meta.samplePosition);
+                    }
+                }
+            }
+            else
+            {
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+        }
+    }
+
+    void processHumanize(const juce::MidiBuffer& in)
+    {
+        const float varAmt = p0->get() * 0.01f;
+        const float prob = p1->get() * 0.01f;
+        for (const auto meta : in)
+        {
+            auto msg = meta.getMessage();
+            if (msg.isNoteOn() && msg.getVelocity() > 0)
+            {
+                if (rng.nextFloat() > prob)
+                {
+                    droppedNotes[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))] = true;
+                    continue;
+                }
+                const float r = (rng.nextFloat() * 2.0f - 1.0f) * varAmt * 127.0f;
+                const int v = juce::jlimit(1, 127, static_cast<int>(std::round(msg.getVelocity() + r)));
+                outMidi.addEvent(juce::MidiMessage::noteOn(msg.getChannel(), msg.getNoteNumber(), static_cast<juce::uint8>(v)), meta.samplePosition);
+            }
+            else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+            {
+                const size_t ni = static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()));
+                if (droppedNotes[ni]) { droppedNotes[ni] = false; continue; }
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+            else
+            {
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+        }
+    }
+
+    void processEcho(const juce::MidiBuffer& in, int numSamples, double bpm)
+    {
+        const double delaySamples = juce::jmax(64.0, (static_cast<double>(p0->get()) * 60.0 / bpm) * sampleRateHz);
+        const int repeats = juce::jlimit(1, 8, static_cast<int>(std::round(p1->get())));
+        const float decay = p2->get() * 0.01f;
+        const int shift = static_cast<int>(std::round(p3->get()));
+
+        for (const auto meta : in)
+        {
+            auto msg = meta.getMessage();
+            outMidi.addEvent(msg, meta.samplePosition);
+            if (msg.isNoteOn() && msg.getVelocity() > 0)
+            {
+                float v = static_cast<float>(msg.getVelocity());
+                int n = msg.getNoteNumber();
+                for (int r = 1; r <= repeats; ++r)
+                {
+                    v *= decay;
+                    n = juce::jlimit(0, 127, n + shift);
+                    if (v < 2.0f) break;
+                    const double tOn = static_cast<double>(meta.samplePosition) + delaySamples * r;
+                    const double tOff = tOn + delaySamples * 0.5;
+                    if (pendingEchoes.size() < 256)
+                    {
+                        pendingEchoes.push_back({ tOn, n, juce::jlimit(1, 127, static_cast<int>(std::round(v))), msg.getChannel(), true });
+                        pendingEchoes.push_back({ tOff, n, 0, msg.getChannel(), false });
+                    }
+                }
+            }
+        }
+
+        for (size_t i = 0; i < pendingEchoes.size();)
+        {
+            auto& ev = pendingEchoes[i];
+            if (ev.samplesUntil < static_cast<double>(numSamples))
+            {
+                const int off = juce::jlimit(0, numSamples - 1, static_cast<int>(std::round(ev.samplesUntil)));
+                if (ev.isOn)
+                    outMidi.addEvent(juce::MidiMessage::noteOn(ev.ch, ev.note, static_cast<juce::uint8>(ev.vel)), off);
+                else
+                    outMidi.addEvent(juce::MidiMessage::noteOff(ev.ch, ev.note), off);
+                pendingEchoes.erase(pendingEchoes.begin() + static_cast<ptrdiff_t>(i));
+            }
+            else
+            {
+                ev.samplesUntil -= static_cast<double>(numSamples);
+                ++i;
+            }
+        }
+    }
+
+    void processArp(const juce::MidiBuffer& in, int numSamples, double bpm)
+    {
+        static constexpr double kRates[4] = { 1.0, 0.5, 0.25, 0.125 }; // 1/4, 1/8, 1/16, 1/32
+        const int rIdx = juce::jlimit(0, 3, static_cast<int>(std::round(p0->get())));
+        const int mode = juce::jlimit(0, 3, static_cast<int>(std::round(p1->get())));
+        const int octaves = juce::jlimit(1, 4, static_cast<int>(std::round(p2->get())));
+        const double gate = juce::jlimit(0.1, 1.0, static_cast<double>(p3->get()) * 0.01);
+        const double stepSamples = juce::jmax(64.0, (kRates[rIdx] * 60.0 / bpm) * sampleRateHz);
+
+        for (const auto meta : in)
+        {
+            auto msg = meta.getMessage();
+            if (msg.isNoteOn() && msg.getVelocity() > 0)
+            {
+                const int nn = msg.getNoteNumber();
+                bool found = false;
+                for (auto& h : heldNotes)
+                    if (h.note == nn) { h.vel = msg.getVelocity(); h.ch = msg.getChannel(); found = true; break; }
+                if (!found && heldNotes.size() < 32)
+                    heldNotes.push_back({ nn, msg.getVelocity(), msg.getChannel() });
+                std::sort(heldNotes.begin(), heldNotes.end(),
+                          [](const HeldNote& a, const HeldNote& b) { return a.note < b.note; });
+            }
+            else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+            {
+                const int nn = msg.getNoteNumber();
+                heldNotes.erase(std::remove_if(heldNotes.begin(), heldNotes.end(),
+                                [nn](const HeldNote& h) { return h.note == nn; }), heldNotes.end());
+            }
+            else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+            {
+                heldNotes.clear();
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+            else
+            {
+                outMidi.addEvent(msg, meta.samplePosition);
+            }
+        }
+
+        if (heldNotes.empty())
+        {
+            if (arpActiveNote >= 0)
+            {
+                outMidi.addEvent(juce::MidiMessage::noteOff(arpActiveCh, arpActiveNote), 0);
+                arpActiveNote = -1;
+            }
+            arpPhaseSamples = 0.0;
+            arpStep = 0;
+            arpSamplesLeft = 0;
+            return;
+        }
+
+        const int totalSteps = juce::jmax(1, static_cast<int>(heldNotes.size()) * octaves);
+        for (int s = 0; s < numSamples; ++s)
+        {
+            if (arpSamplesLeft > 0)
+            {
+                --arpSamplesLeft;
+                if (arpSamplesLeft == 0 && arpActiveNote >= 0)
+                {
+                    outMidi.addEvent(juce::MidiMessage::noteOff(arpActiveCh, arpActiveNote), s);
+                    arpActiveNote = -1;
+                }
+            }
+            if (arpPhaseSamples <= 0.0)
+            {
+                if (arpActiveNote >= 0)
+                {
+                    outMidi.addEvent(juce::MidiMessage::noteOff(arpActiveCh, arpActiveNote), s);
+                    arpActiveNote = -1;
+                }
+                int idx = 0;
+                if (mode == 0) idx = arpStep % totalSteps;
+                else if (mode == 1) idx = (totalSteps - 1) - (arpStep % totalSteps);
+                else if (mode == 2)
+                {
+                    const int cycle = totalSteps > 1 ? (totalSteps * 2 - 2) : 1;
+                    const int pos = arpStep % cycle;
+                    idx = (pos < totalSteps) ? pos : (cycle - pos);
+                }
+                else idx = rng.nextInt(totalSteps);
+
+                const int baseIdx = idx % static_cast<int>(heldNotes.size());
+                const int oct = idx / static_cast<int>(heldNotes.size());
+                const auto& hn = heldNotes[static_cast<size_t>(baseIdx)];
+                const int outNote = juce::jlimit(0, 127, hn.note + oct * 12);
+                outMidi.addEvent(juce::MidiMessage::noteOn(hn.ch, outNote, static_cast<juce::uint8>(hn.vel)), s);
+                arpActiveNote = outNote;
+                arpActiveCh = hn.ch;
+                arpSamplesLeft = juce::jmax(16, static_cast<int>(stepSamples * gate));
+                ++arpStep;
+                arpPhaseSamples += stepSamples;
+            }
+            arpPhaseSamples -= 1.0;
+        }
+    }
+
+    const MidiFxSpec& spec;
+    juce::AudioParameterFloat* p0 = nullptr;
+    juce::AudioParameterFloat* p1 = nullptr;
+    juce::AudioParameterFloat* p2 = nullptr;
+    juce::AudioParameterFloat* p3 = nullptr;
+    double sampleRateHz = 44100.0;
+    juce::MidiBuffer outMidi;
+    juce::Random rng;
+    std::vector<HeldNote> heldNotes;
+    std::vector<EchoEvt> pendingEchoes;
+    std::array<bool, 128> droppedNotes {};
+    double arpPhaseSamples = 0.0;
+    int arpStep = 0;
+    int arpActiveNote = -1;
+    int arpActiveCh = 1;
+    int arpSamplesLeft = 0;
+};
+
 const std::vector<CoreEffectInfo>& getCoreEffectCatalog()
 {
     static const std::vector<CoreEffectInfo> catalog = []
@@ -2255,6 +2736,8 @@ const std::vector<CoreEffectInfo>& getCoreEffectCatalog()
         list.push_back(kMixerCoreInfo);
         list.push_back(kStemAnalyzerInfo);
         list.push_back(kStemDJMixerInfo);
+        for (const auto& mf : kMidiFxSpecs)
+            list.push_back(mf.info);
         return list;
     }();
     return catalog;
@@ -2269,7 +2752,8 @@ const std::vector<const char*>& getCoreEffectCategories()
         "Distortion & Filters",
         "Multi-Effects",
         "Amps, Pedals & Pitch",
-        "Imaging, Metering & Utilities"
+        "Imaging, Metering & Utilities",
+        "MIDI FX"
     };
     return cats;
 }
@@ -2284,6 +2768,8 @@ const CoreEffectInfo* findCoreEffect(const juce::String& nameOrId)
         return &kStemAnalyzerInfo;
     if (nameOrId.equalsIgnoreCase(kStemDJMixerInfo.id) || nameOrId.equalsIgnoreCase(kStemDJMixerInfo.name))
         return &kStemDJMixerInfo;
+    if (const auto* mf = findMidiFxSpec(nameOrId))
+        return &mf->info;
     if (const auto* s = findSpec(nameOrId))
         return &s->info;
     return nullptr;
@@ -2322,6 +2808,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreEffectInstance(const juce::
         return std::make_unique<stems::StemAnalyzerAudioProcessor>();
     if (nameOrId.equalsIgnoreCase(kStemDJMixerInfo.id) || nameOrId.equalsIgnoreCase(kStemDJMixerInfo.name))
         return std::make_unique<stems::StemDJMixerAudioProcessor>();
+    if (const auto* mf = findMidiFxSpec(nameOrId))
+        return std::make_unique<CoreMidiFxProcessor>(*mf);
     if (const auto* s = findSpec(nameOrId))
         return std::make_unique<CoreEffectProcessor>(*s);
     return nullptr;

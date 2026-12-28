@@ -631,6 +631,7 @@ private:
     std::atomic<bool> metronomeEnabled { false };
     std::atomic<int> metronomeDiv { 1 };
     std::atomic<int> recordingDelayMs { 0 };
+    std::atomic<int> cachedRtLatencySamples { 0 };
     int64_t lastMetroStep = -1;
     int metroSamplesLeft = 0;
     double metroPhase = 0.0;

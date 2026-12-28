@@ -19,10 +19,10 @@ struct CoreEffectInfo
     int uniqueId;
 };
 
-// Returns all 59 built-in Core Effects organized across 7 categories.
+// Returns all 65 built-in Core Effects organized across 8 categories (including MIDI FX).
 const std::vector<CoreEffectInfo>& getCoreEffectCatalog();
 
-// Returns the 7 Core Effects category names in display order.
+// Returns the 8 Core Effects category names in display order.
 const std::vector<const char*>& getCoreEffectCategories();
 
 // Finds a Core Effect by either its internal id or its display name. Returns nullptr if not found.

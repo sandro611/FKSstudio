@@ -1925,7 +1925,26 @@ void StudioEngine::finalizeRecording(double stopBeat)
                 }
                 const int startBeatInt = juce::jmax(0, static_cast<int>(std::floor(startB + recDelayBeats)));
                 if (loadAudioClip(i, startBeatInt, wavFile))
+                {
+                    const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+                    const double rtSec = static_cast<double>(cachedRtLatencySamples.load(std::memory_order_relaxed)) / sr;
+                    const double compSec = juce::jmax(0.0, rtSec - recDelaySec);
+                    if (compSec > 0.0005)
+                    {
+                        ClipList list = *lane->getClips();
+                        for (int ci = static_cast<int>(list.size()) - 1; ci >= 0; --ci)
+                        {
+                            auto& recClip = list[static_cast<size_t>(ci)];
+                            if (recClip.startBeat == startBeatInt && recClip.audioFile == wavFile)
+                            {
+                                recClip.audioOffsetSeconds = compSec;
+                                lane->setClips(std::move(list));
+                                break;
+                            }
+                        }
+                    }
                     anyRecorded = true;
+                }
             }
             else if (wavFile.existsAsFile())
             {
@@ -2416,7 +2435,15 @@ void StudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
     const juce::ScopedLock scoped(lanesLock);
     sampleRate = device->getCurrentSampleRate();
-    maxChunk = juce::jmax(256, device->getCurrentBufferSizeSamples());
+    const int devBuf = juce::jmax(64, device->getCurrentBufferSizeSamples());
+    maxChunk = devBuf;
+    const int inLat = juce::jmax(0, device->getInputLatencyInSamples());
+    const int outLat = juce::jmax(0, device->getOutputLatencyInSamples());
+    // Fall back to reported buffer size if a shared/virtual driver reports 0 latency,
+    // and keep compensation scaled accurately across every sample rate (44.1k-192kHz).
+    const int rawRt = (inLat + outLat > 0) ? (inLat + outLat) : (devBuf * 2);
+    const int totalRt = rawRt + juce::jmax(0, masterRack.getLatencySamples());
+    cachedRtLatencySamples.store(totalRt, std::memory_order_relaxed);
     masterBuffer.setSize(2, maxChunk, false, true, false);
     masterRack.prepare(sampleRate, maxChunk);
     plasticGen.prepare(sampleRate, maxChunk);
@@ -3182,12 +3209,68 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             if (lane->midiOut != nullptr)
             {
                 lane->outgoingMidi.clear();
-                for (const auto meta : lane->midi)
+                const double srOut = sampleRate > 0.0 ? sampleRate : 44100.0;
+                const double rtCompSec = static_cast<double>(cachedRtLatencySamples.load(std::memory_order_relaxed)) / srOut
+                                         - static_cast<double>(recordingDelayMs.load(std::memory_order_relaxed)) * 0.001;
+                const double extLookaheadBeats = juce::jlimit(0.0, 2.0, rtCompSec * (bpm / 60.0));
+                if (isPlaying && extLookaheadBeats > 1.0e-5)
                 {
-                    auto msg = meta.getMessage();
-                    if (msg.getChannel() > 0)
-                        msg.setChannel(outCh);
-                    lane->outgoingMidi.addEvent(msg, meta.samplePosition);
+                    // Pre-send external MIDI notes early by the interface round-trip latency
+                    // so returning audio aligns on the beat with internal core instruments.
+                    const double extStart = startBeat + extLookaheadBeats;
+                    const double extEnd = endBeat + extLookaheadBeats;
+                    const auto extClips = lane->getClips();
+                    if (extClips != nullptr)
+                    {
+                        for (const auto& clip : *extClips)
+                        {
+                            const double clipStart = static_cast<double>(clip.startBeat);
+                            const double clipEnd = static_cast<double>(clip.endBeat());
+                            if (clipEnd <= extStart - 1.0e-9 || clipStart >= extEnd + 1.0e-9)
+                                continue;
+                            for (const auto& mn : clip.midiNotes)
+                            {
+                                if (mn.muted)
+                                    continue;
+                                const double noteOn = clipStart + mn.startBeat;
+                                const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
+                                if (noteOn >= extStart - 1.0e-9 && noteOn < extEnd - 1.0e-9 && noteOn < clipEnd)
+                                {
+                                    const int evtOffset = juce::jlimit(0, count - 1,
+                                        static_cast<int>(std::round((noteOn - extStart) / beatsPerSample)));
+                                    if (mn.pitchBend != 0)
+                                        lane->outgoingMidi.addEvent(juce::MidiMessage::pitchWheel(outCh,
+                                            juce::jlimit(0, 16383, 8192 + mn.pitchBend)), evtOffset);
+                                    if (mn.modulation > 0)
+                                        lane->outgoingMidi.addEvent(juce::MidiMessage::controllerEvent(outCh, 1,
+                                            juce::jlimit(0, 127, mn.modulation)), evtOffset);
+                                    lane->outgoingMidi.addEvent(juce::MidiMessage::noteOn(outCh,
+                                        juce::jlimit(0, 127, mn.note),
+                                        static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), evtOffset);
+                                }
+                                const double clampedOff = juce::jmin(noteOff, clipEnd);
+                                if (clampedOff >= extStart - 1.0e-9 && clampedOff < extEnd - 1.0e-9)
+                                {
+                                    const int evtOffset = juce::jlimit(0, count - 1,
+                                        static_cast<int>(std::round((clampedOff - extStart) / beatsPerSample)));
+                                    lane->outgoingMidi.addEvent(juce::MidiMessage::noteOff(outCh,
+                                        juce::jlimit(0, 127, mn.note)), evtOffset);
+                                    if (mn.pitchBend != 0)
+                                        lane->outgoingMidi.addEvent(juce::MidiMessage::pitchWheel(outCh, 8192), evtOffset);
+                                }
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    for (const auto meta : lane->midi)
+                    {
+                        auto msg = meta.getMessage();
+                        if (msg.getChannel() > 0)
+                            msg.setChannel(outCh);
+                        lane->outgoingMidi.addEvent(msg, meta.samplePosition);
+                    }
                 }
             }
             {
@@ -3275,6 +3358,45 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 lane->sendInBuffer.clear(0, count);
             }
             lane->fxRack.process(part, lane->midi);
+            if (lane->fxRack.lastProcessProducedMidi() && !lane->midi.isEmpty())
+            {
+                const bool recFxMidi = isPlaying && lane->recordActive.load();
+                lane->outgoingMidi.clear();
+                for (const auto meta : lane->midi)
+                {
+                    auto msg = meta.getMessage();
+                    if (msg.isNoteOn() && msg.getVelocity() > 0)
+                        lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(true, std::memory_order_relaxed);
+                    else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+                        lane->liveKeysHeld[static_cast<size_t>(juce::jlimit(0, 127, msg.getNoteNumber()))].store(false, std::memory_order_relaxed);
+                    else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+                        for (auto& k : lane->liveKeysHeld) k.store(false, std::memory_order_relaxed);
+
+                    if (recFxMidi)
+                    {
+                        const juce::SpinLock::ScopedTryLockType recScoped(lane->recLock);
+                        if (recScoped.isLocked())
+                        {
+                            const double evtBeat = startBeat + beatsPerSample * static_cast<double>(meta.samplePosition);
+                            if (msg.isNoteOn() && msg.getVelocity() > 0)
+                                lane->recMidiEvents.push_back({ evtBeat, msg.getNoteNumber(), msg.getVelocity(), true });
+                            else if (msg.isNoteOff() || (msg.isNoteOn() && msg.getVelocity() == 0))
+                                lane->recMidiEvents.push_back({ evtBeat, msg.getNoteNumber(), 0, false });
+                        }
+                    }
+
+                    if (lane->midiOut != nullptr)
+                    {
+                        if (msg.getChannel() > 0)
+                            msg.setChannel(outCh);
+                        lane->outgoingMidi.addEvent(msg, meta.samplePosition);
+                    }
+                }
+                if (lane->midiOut != nullptr && !lane->outgoingMidi.isEmpty())
+                    lane->midiOut->sendBlockOfMessages(lane->outgoingMidi,
+                        juce::Time::getMillisecondCounterHiRes(),
+                        sampleRate > 0.0 ? sampleRate : 44100.0);
+            }
             lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, count),
                                                 channels > 1 ? part.getMagnitude(1, 0, count) : 0.0f),
                                      std::memory_order_relaxed);
