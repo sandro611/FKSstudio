@@ -1577,6 +1577,45 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
             case 8: grid.snapBeats = 0.125;       grid.defaultLength = 0.25;        break;
             default: grid.snapBeats = 0.0;        grid.defaultLength = 0.25;        break;
         }
+        if (auto* lane = engine.getLane(targetLane))
+        {
+            const int snapId = snapBox.getSelectedId();
+            const int curVel = juce::jlimit(1, 127, grid.defaultVelocity);
+            if (targetSeqSlot >= 0)
+            {
+                if (auto ex = lane->getSequenceSlot(targetSeqSlot))
+                {
+                    SequenceSlot updated = *ex;
+                    updated.hasMidiSettings = true;
+                    updated.midiInChannel = lane->midiInChannel.load();
+                    updated.midiOutChannel = lane->midiOutChannel.load();
+                    updated.midiRouteChannel = lane->midiRouteChannel.load();
+                    updated.midiTargetLane = lane->midiTargetLane.load();
+                    updated.midiSnapIndex = snapId;
+                    updated.midiDefaultVelocity = curVel;
+                    engine.setSequenceSlot(targetLane, targetSeqSlot, std::move(updated));
+                }
+            }
+            else if (targetClipId >= 0)
+            {
+                auto list = *lane->getClips();
+                for (auto& c : list)
+                {
+                    if (c.id == targetClipId)
+                    {
+                        c.hasMidiSettings = true;
+                        c.midiInChannel = lane->midiInChannel.load();
+                        c.midiOutChannel = lane->midiOutChannel.load();
+                        c.midiRouteChannel = lane->midiRouteChannel.load();
+                        c.midiTargetLane = lane->midiTargetLane.load();
+                        c.midiSnapIndex = snapId;
+                        c.midiDefaultVelocity = curVel;
+                        lane->setClips(std::move(list));
+                        break;
+                    }
+                }
+            }
+        }
         grid.repaint();
     };
     addAndMakeVisible(snapBox);
@@ -1933,6 +1972,24 @@ void PianoRollView::setTargetClip(int laneIndex, int clipId)
     targetSeqSlot = -1;
     grid.selectedNoteId = -1;
     grid.selectedNoteIds.clear();
+    if (auto* lane = engine.getLane(targetLane))
+    {
+        for (const auto& c : *lane->getClips())
+        {
+            if (c.id == targetClipId && c.hasMidiSettings)
+            {
+                engine.setLaneMidiInputChannel(targetLane, c.midiInChannel);
+                engine.setLaneMidiOutputChannel(targetLane, c.midiOutChannel);
+                engine.setLaneMidiRouteChannel(targetLane, c.midiRouteChannel);
+                engine.setLaneMidiTarget(targetLane, c.midiTargetLane);
+                if (c.midiSnapIndex >= 1 && c.midiSnapIndex <= 9)
+                    snapBox.setSelectedId(c.midiSnapIndex, juce::sendNotificationSync);
+                grid.defaultVelocity = juce::jlimit(1, 127, c.midiDefaultVelocity);
+                velSlider.setValue(grid.defaultVelocity, juce::dontSendNotification);
+                break;
+            }
+        }
+    }
     refreshHeader();
     grid.refreshSize();
 
@@ -1949,6 +2006,20 @@ void PianoRollView::setTargetSequenceSlot(int laneIndex, int slotIndex)
     targetSeqSlot = slotIndex;
     grid.selectedNoteId = -1;
     grid.selectedNoteIds.clear();
+    if (auto* lane = engine.getLane(targetLane))
+    {
+        if (auto slot = lane->getSequenceSlot(targetSeqSlot); slot != nullptr && slot->hasMidiSettings)
+        {
+            engine.setLaneMidiInputChannel(targetLane, slot->midiInChannel);
+            engine.setLaneMidiOutputChannel(targetLane, slot->midiOutChannel);
+            engine.setLaneMidiRouteChannel(targetLane, slot->midiRouteChannel);
+            engine.setLaneMidiTarget(targetLane, slot->midiTargetLane);
+            if (slot->midiSnapIndex >= 1 && slot->midiSnapIndex <= 9)
+                snapBox.setSelectedId(slot->midiSnapIndex, juce::sendNotificationSync);
+            grid.defaultVelocity = juce::jlimit(1, 127, slot->midiDefaultVelocity);
+            velSlider.setValue(grid.defaultVelocity, juce::dontSendNotification);
+        }
+    }
     refreshHeader();
     grid.refreshSize();
 

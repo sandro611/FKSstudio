@@ -95,6 +95,7 @@ struct Clip
     static constexpr int iterationCount = 4;
 
     int id = 0;
+    juce::String name;
     int startBeat = 0;
     int lengthBeats = 16;
     int pattern = 0;
@@ -157,6 +158,15 @@ struct Clip
     // MIDI notes (used on LaneType::midi and LaneType::vst).
     std::vector<MidiNote> midiNotes;
     int nextNoteId = 1;
+
+    // Memorized per-cell MIDI settings state.
+    bool hasMidiSettings = false;
+    int midiInChannel = 0;
+    int midiOutChannel = 1;
+    int midiRouteChannel = 0;
+    int midiTargetLane = -1;
+    int midiSnapIndex = 0;
+    int midiDefaultVelocity = 100;
 };
 
 using ClipList = std::vector<Clip>;
@@ -182,6 +192,15 @@ struct SequenceSlot
 
     // Tracker pattern (0..15)
     int pattern = 0;
+
+    // Memorized per-cell MIDI settings state.
+    bool hasMidiSettings = false;
+    int midiInChannel = 0;
+    int midiOutChannel = 1;
+    int midiRouteChannel = 0;
+    int midiTargetLane = -1;
+    int midiSnapIndex = 0;
+    int midiDefaultVelocity = 100;
 };
 
 struct AutomationPoint
@@ -361,6 +380,8 @@ public:
 
     //  ---- Live Sequences (horizontal sequence grid) -----------------------------------------
     int getNumScenes() const { return numScenes.load(); }
+    juce::String getSceneName(int slotIndex) const;
+    void setSceneName(int slotIndex, const juce::String& name);
     void addScene();
     void removeScene(int slotIndex);
     void setSequenceQuantizeBeats(double beats);
@@ -620,6 +641,7 @@ private:
 
     std::atomic<bool> playing { false };
     std::atomic<int> numScenes { defaultSequenceScenes };
+    std::array<juce::String, maxSequenceSlots> sceneNames {};
     std::atomic<double> seqQuantizeBeats { 4.0 };
     std::atomic<bool> loopEnabled { false };
     std::atomic<double> loopStartBeat { 0.0 };
@@ -712,6 +734,13 @@ private:
         float gain = 1.0f;
         float pan = 0.0f;
         int nextClipId = 1;
+        juce::String midiInId;
+        juce::String midiOutId;
+        int midiInChannel = 0;
+        int midiOutChannel = 1;
+        int midiRouteChannel = 0;
+        int midiTargetLane = -1;
+        bool inputMonitor = false;
         ClipList clips;
         std::array<std::shared_ptr<const SequenceSlot>, maxSequenceSlots> seqSlots;
     };
@@ -720,6 +749,7 @@ private:
         double tempo = 120.0;
         float masterGain = 1.0f;
         int numScenes = defaultSequenceScenes;
+        std::array<juce::String, maxSequenceSlots> sceneNames {};
         std::vector<LaneSnapshot> lanes;
     };
     static constexpr size_t maxUndoSteps = 40;

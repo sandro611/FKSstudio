@@ -227,7 +227,9 @@ void TimelineCanvas::paint(juce::Graphics& g)
             }
             else if (laneObject->type == LaneType::midi || laneObject->type == LaneType::vst)
             {
-                title = laneObject->type == LaneType::vst ? "VST CELL" : "MIDI CELL";
+                title = c.name.isNotEmpty()
+                    ? c.name
+                    : (laneObject->type == LaneType::vst ? "VST CELL" : "MIDI CELL");
                 if (!c.midiNotes.empty())
                     title += " (" + juce::String(static_cast<int>(c.midiNotes.size())) + ")";
             }
@@ -1101,6 +1103,36 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
     {
         if (safe == nullptr || result == 0)
             return;
+        if (result == 70)
+        {
+            juce::String currentName;
+            if (auto* l = safe->engine.getLane(laneIndex))
+                for (const auto& c : *l->getClips())
+                    if (c.id == clipId)
+                        currentName = c.name;
+            auto* aw = new juce::AlertWindow("Rename Cell", "Enter a new name for this cell:", juce::MessageBoxIconType::NoIcon);
+            aw->addTextEditor("name", currentName, "Cell name:");
+            aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            aw->enterModalState(true, juce::ModalCallbackFunction::create([safe, laneIndex, clipId, aw](int ok)
+            {
+                if (ok == 1 && safe != nullptr)
+                {
+                    const auto newName = aw->getTextEditorContents("name").trim();
+                    safe->engine.pushUndoSnapshot();
+                    if (auto* l = safe->engine.getLane(laneIndex))
+                    {
+                        auto list = *l->getClips();
+                        for (auto& c : list)
+                            if (c.id == clipId)
+                                c.name = newName;
+                        l->setClips(std::move(list));
+                    }
+                    safe->repaint();
+                }
+            }), true);
+            return;
+        }
         if (result == 50)
         {
             safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
@@ -1207,6 +1239,7 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
 
     juce::PopupMenu menu;
     menu.addSubMenu("Play cell", patterns);
+    menu.addItem(70, "Rename Cell...");
     menu.addItem(1, "Duplicate (to the right)");
     menu.addItem(50, "Copy Cell (Ctrl+C)");
     menu.addItem(60, "Bounce to new Lane");

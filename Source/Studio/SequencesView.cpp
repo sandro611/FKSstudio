@@ -167,7 +167,7 @@ public:
         const int pending = lane->pendingSeqSlot.load();
         const bool hasSlot = (slot != nullptr && (slot->hasContent || !slot->midiNotes.empty() || slot->audioData != nullptr));
 
-        juce::String title = lane->name + "  /  SCENE " + juce::String(owner.selectedSlot + 1);
+        juce::String title = lane->name + "  /  " + owner.engine.getSceneName(owner.selectedSlot);
         if (hasSlot)
             title += "  -  " + (slot->name.isNotEmpty() ? slot->name : juce::String("Cell"));
         else
@@ -1053,7 +1053,7 @@ void SequencesView::paint(juce::Graphics& g)
             g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
             g.drawText(">", sh.getX() + 6, sh.getY(), 14, sh.getHeight(), juce::Justification::centredLeft, false);
             g.setColour(textColour);
-            g.drawText("SCENE " + juce::String(s + 1), sh.withTrimmedLeft(20).withTrimmedRight(22),
+            g.drawText(engine.getSceneName(s), sh.withTrimmedLeft(20).withTrimmedRight(22),
                        juce::Justification::centredLeft, false);
             // Stop whole scene square button
             const auto stopR = juce::Rectangle<float>(static_cast<float>(sh.getRight() - 18),
@@ -1676,6 +1676,41 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
         if (lane == nullptr)
             continue;
 
+        if (e.mods.isRightButtonDown() && getLaneHeaderBounds(i).contains(e.getPosition()))
+        {
+            juce::PopupMenu lmenu;
+            lmenu.addItem(1, "Rename Lane...");
+            lmenu.showMenuAsync(juce::PopupMenu::Options(), [this, i](int r)
+            {
+                if (r != 1)
+                    return;
+                auto* l = engine.getLane(i);
+                if (l == nullptr)
+                    return;
+                auto* aw = new juce::AlertWindow("Rename Lane", "Enter a new name for this lane:", juce::MessageBoxIconType::NoIcon);
+                aw->addTextEditor("name", l->name, "Lane name:");
+                aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+                aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                aw->enterModalState(true, juce::ModalCallbackFunction::create([this, i, aw](int ok)
+                {
+                    if (ok == 1)
+                    {
+                        if (auto* target = engine.getLane(i))
+                        {
+                            const auto newName = aw->getTextEditorContents("name").trim();
+                            if (newName.isNotEmpty())
+                            {
+                                engine.pushUndoSnapshot();
+                                target->name = newName;
+                                engine.markDirty();
+                                repaint();
+                            }
+                        }
+                    }
+                }), true);
+            });
+            return;
+        }
         if (getLaneStopBounds(i).contains(e.getPosition()))
         {
             engine.stopLaneSequence(i);
@@ -1949,10 +1984,11 @@ void SequencesView::openAudioChooser(int laneIdx, int slotIdx)
 void SequencesView::showSceneContextMenu(int slotIdx)
 {
     juce::PopupMenu menu;
-    menu.addItem(1, "Launch Scene " + juce::String(slotIdx + 1));
+    menu.addItem(1, "Launch " + engine.getSceneName(slotIdx));
+    menu.addItem(4, "Rename Scene...");
     menu.addItem(2, "Add New Scene", engine.getNumScenes() < maxSequenceSlots);
     menu.addSeparator();
-    menu.addItem(3, "Delete Scene " + juce::String(slotIdx + 1), engine.getNumScenes() > 1);
+    menu.addItem(3, "Delete " + engine.getSceneName(slotIdx), engine.getNumScenes() > 1);
 
     menu.showMenuAsync(juce::PopupMenu::Options(), [this, slotIdx](int r)
     {
@@ -1962,6 +1998,23 @@ void SequencesView::showSceneContextMenu(int slotIdx)
             engine.addScene();
         else if (r == 3)
             engine.removeScene(slotIdx);
+        else if (r == 4)
+        {
+            auto* aw = new juce::AlertWindow("Rename Scene", "Enter a new name for this scene:", juce::MessageBoxIconType::NoIcon);
+            aw->addTextEditor("name", engine.getSceneName(slotIdx), "Scene name:");
+            aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            aw->enterModalState(true, juce::ModalCallbackFunction::create([this, slotIdx, aw](int ok)
+            {
+                if (ok == 1)
+                {
+                    engine.pushUndoSnapshot();
+                    engine.setSceneName(slotIdx, aw->getTextEditorContents("name"));
+                    repaint();
+                }
+            }), true);
+            return;
+        }
         lanesChanged();
     });
 }
@@ -2001,6 +2054,7 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             menu.addItem(20, "Tempo Sync", true, slot->syncToTempo);
             menu.addItem(21, "Reverse", true, slot->reverse);
         }
+        menu.addItem(60, "Rename Cell...");
         menu.addItem(30, "Duplicate Right", slotIdx + 1 < nScenes);
         menu.addItem(50, "Copy Cell (Ctrl+C)");
         menu.addSeparator();
@@ -2032,6 +2086,35 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
                 s.pattern = (s.pattern + 1) % FrankensteinAudioProcessor::patternCount;
                 s.name = "PAT " + juce::String(s.pattern).paddedLeft('0', 2);
                 engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
+            }
+        }
+        else if (r == 60)
+        {
+            if (auto ex = l->getSequenceSlot(slotIdx))
+            {
+                auto* aw = new juce::AlertWindow("Rename Cell", "Enter a new name for this cell:", juce::MessageBoxIconType::NoIcon);
+                aw->addTextEditor("name", ex->name, "Cell name:");
+                aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+                aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                aw->enterModalState(true, juce::ModalCallbackFunction::create([this, laneIdx, slotIdx, aw](int ok)
+                {
+                    if (ok == 1)
+                    {
+                        if (auto* targetLane = engine.getLane(laneIdx))
+                        {
+                            if (auto existing = targetLane->getSequenceSlot(slotIdx))
+                            {
+                                engine.pushUndoSnapshot();
+                                SequenceSlot updated = *existing;
+                                updated.name = aw->getTextEditorContents("name").trim();
+                                engine.setSequenceSlot(laneIdx, slotIdx, std::move(updated));
+                                engine.markDirty();
+                                repaint();
+                            }
+                        }
+                    }
+                }), true);
+                return;
             }
         }
         else if (r >= 10 && r <= 14)

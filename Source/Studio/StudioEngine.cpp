@@ -1301,6 +1301,25 @@ bool StudioEngine::loadSequenceAudio(int laneIndex, int slotIndex, const juce::F
     return true;
 }
 
+juce::String StudioEngine::getSceneName(int slotIndex) const
+{
+    if (slotIndex >= 0 && slotIndex < maxSequenceSlots)
+    {
+        const auto& n = sceneNames[static_cast<size_t>(slotIndex)];
+        if (n.isNotEmpty())
+            return n;
+    }
+    return "SCENE " + juce::String(slotIndex + 1);
+}
+
+void StudioEngine::setSceneName(int slotIndex, const juce::String& name)
+{
+    if (slotIndex < 0 || slotIndex >= maxSequenceSlots)
+        return;
+    sceneNames[static_cast<size_t>(slotIndex)] = name.trim();
+    dirty.store(true);
+}
+
 void StudioEngine::addScene()
 {
     const int current = numScenes.load();
@@ -1826,6 +1845,7 @@ StudioEngine::UndoSnapshot StudioEngine::captureSnapshot() const
     snap.tempo = getTempo();
     snap.masterGain = masterGain.load();
     snap.numScenes = numScenes.load();
+    snap.sceneNames = sceneNames;
     const juce::ScopedLock scoped(lanesLock);
     snap.lanes.reserve(lanes.size());
     for (const auto& lane : lanes)
@@ -1838,6 +1858,13 @@ StudioEngine::UndoSnapshot StudioEngine::captureSnapshot() const
         ls.gain = lane->gain.load();
         ls.pan = lane->pan.load();
         ls.nextClipId = lane->nextClipId;
+        ls.midiInId = lane->midiInId;
+        ls.midiOutId = lane->midiOutId;
+        ls.midiInChannel = lane->midiInChannel.load();
+        ls.midiOutChannel = lane->midiOutChannel.load();
+        ls.midiRouteChannel = lane->midiRouteChannel.load();
+        ls.midiTargetLane = lane->midiTargetLane.load();
+        ls.inputMonitor = lane->inputMonitor.load();
         ls.clips = *lane->getClips();
         for (int s = 0; s < maxSequenceSlots; ++s)
             ls.seqSlots[static_cast<size_t>(s)] = lane->getSequenceSlot(s);
@@ -1852,6 +1879,7 @@ void StudioEngine::restoreSnapshot(const UndoSnapshot& snap)
     setTempo(snap.tempo);
     setMasterGain(snap.masterGain);
     numScenes.store(juce::jlimit(1, maxSequenceSlots, snap.numScenes));
+    sceneNames = snap.sceneNames;
 
     {
         const juce::ScopedLock scoped(lanesLock);
@@ -1877,6 +1905,11 @@ void StudioEngine::restoreSnapshot(const UndoSnapshot& snap)
             lane.gain.store(ls.gain);
             lane.pan.store(ls.pan);
             lane.nextClipId = ls.nextClipId;
+            lane.midiInChannel.store(ls.midiInChannel);
+            lane.midiOutChannel.store(ls.midiOutChannel);
+            lane.midiRouteChannel.store(ls.midiRouteChannel);
+            lane.midiTargetLane.store(ls.midiTargetLane);
+            lane.inputMonitor.store(ls.inputMonitor);
             lane.setClips(ls.clips);
             for (int s = 0; s < maxSequenceSlots; ++s)
                 lane.setSequenceSlot(s, ls.seqSlots[static_cast<size_t>(s)]);
@@ -3946,6 +3979,16 @@ bool StudioEngine::saveProject(const juce::File& file)
     root.setAttribute("loopStart", loopStartBeat.load());
     root.setAttribute("loopEnd", loopEndBeat.load());
     root.setAttribute("numScenes", numScenes.load());
+    auto* sceneNamesXml = root.createNewChildElement("SCENE_NAMES");
+    for (int sn = 0; sn < maxSequenceSlots; ++sn)
+    {
+        if (sceneNames[static_cast<size_t>(sn)].isNotEmpty())
+        {
+            auto* sni = sceneNamesXml->createNewChildElement("SN");
+            sni->setAttribute("idx", sn);
+            sni->setAttribute("name", sceneNames[static_cast<size_t>(sn)]);
+        }
+    }
     root.setAttribute("seqQuantize", seqQuantizeBeats.load());
 
     {
@@ -3975,9 +4018,21 @@ bool StudioEngine::saveProject(const juce::File& file)
             for (const auto& clip : *lane->getClips())
             {
                 auto* c = element->createNewChildElement("CLIP");
+                if (clip.name.isNotEmpty())
+                    c->setAttribute("name", clip.name);
                 c->setAttribute("start", clip.startBeat);
                 c->setAttribute("length", clip.lengthBeats);
                 c->setAttribute("pattern", clip.pattern);
+                if (clip.hasMidiSettings)
+                {
+                    c->setAttribute("hasMidiSet", 1);
+                    c->setAttribute("mInCh", clip.midiInChannel);
+                    c->setAttribute("mOutCh", clip.midiOutChannel);
+                    c->setAttribute("mRouteCh", clip.midiRouteChannel);
+                    c->setAttribute("mTarget", clip.midiTargetLane);
+                    c->setAttribute("mSnap", clip.midiSnapIndex);
+                    c->setAttribute("mVel", clip.midiDefaultVelocity);
+                }
                 if (clip.audioFile.existsAsFile())
                     c->setAttribute("audioFile", clip.audioFile.getFullPathName());
                 c->setAttribute("audioOffset", clip.audioOffsetSeconds);
@@ -4025,6 +4080,16 @@ bool StudioEngine::saveProject(const juce::File& file)
                     se->setAttribute("gain", slot->gain);
                     se->setAttribute("sync", slot->syncToTempo);
                     se->setAttribute("reverse", slot->reverse);
+                    if (slot->hasMidiSettings)
+                    {
+                        se->setAttribute("hasMidiSet", 1);
+                        se->setAttribute("mInCh", slot->midiInChannel);
+                        se->setAttribute("mOutCh", slot->midiOutChannel);
+                        se->setAttribute("mRouteCh", slot->midiRouteChannel);
+                        se->setAttribute("mTarget", slot->midiTargetLane);
+                        se->setAttribute("mSnap", slot->midiSnapIndex);
+                        se->setAttribute("mVel", slot->midiDefaultVelocity);
+                    }
                     if (slot->audioFile.existsAsFile())
                         se->setAttribute("audioFile", slot->audioFile.getFullPathName());
                     for (const auto& mn : slot->midiNotes)
@@ -4168,6 +4233,16 @@ bool StudioEngine::loadProject(const juce::File& file)
     setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));
     setLoopRange(xml->getDoubleAttribute("loopStart", 0.0), xml->getDoubleAttribute("loopEnd", 16.0));
     numScenes.store(juce::jlimit(1, maxSequenceSlots, xml->getIntAttribute("numScenes", defaultSequenceScenes)));
+    sceneNames.fill({});
+    if (auto* sceneNamesXml = xml->getChildByName("SCENE_NAMES"))
+    {
+        for (auto* sni : sceneNamesXml->getChildWithTagNameIterator("SN"))
+        {
+            const int idx = sni->getIntAttribute("idx", -1);
+            if (idx >= 0 && idx < maxSequenceSlots)
+                sceneNames[static_cast<size_t>(idx)] = sni->getStringAttribute("name");
+        }
+    }
     setSequenceQuantizeBeats(xml->getDoubleAttribute("seqQuantize", 4.0));
     setPositionBeats(0.0);
 
@@ -4204,9 +4279,20 @@ bool StudioEngine::loadProject(const juce::File& file)
         {
             Clip clip;
             clip.id = lane->nextClipId++;
+            clip.name = c->getStringAttribute("name");
             clip.startBeat = juce::jlimit(0, maxTimelineBeats - 1, c->getIntAttribute("start"));
             clip.lengthBeats = juce::jlimit(1, maxTimelineBeats, c->getIntAttribute("length", 16));
             clip.pattern = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, c->getIntAttribute("pattern"));
+            if (c->getIntAttribute("hasMidiSet", 0) != 0)
+            {
+                clip.hasMidiSettings = true;
+                clip.midiInChannel = juce::jlimit(0, 16, c->getIntAttribute("mInCh", 0));
+                clip.midiOutChannel = juce::jlimit(1, 16, c->getIntAttribute("mOutCh", 1));
+                clip.midiRouteChannel = juce::jlimit(0, 16, c->getIntAttribute("mRouteCh", 0));
+                clip.midiTargetLane = c->getIntAttribute("mTarget", -1);
+                clip.midiSnapIndex = c->getIntAttribute("mSnap", 0);
+                clip.midiDefaultVelocity = juce::jlimit(1, 127, c->getIntAttribute("mVel", 100));
+            }
             for (int it = 0; it < Clip::iterationCount; ++it)
             {
                 const int val = c->getIntAttribute("iter" + juce::String(it), -1);
@@ -4281,6 +4367,16 @@ bool StudioEngine::loadProject(const juce::File& file)
                 slot.gain = juce::jlimit(0.0f, 4.0f, static_cast<float>(se->getDoubleAttribute("gain", 1.0)));
                 slot.syncToTempo = se->getBoolAttribute("sync", true);
                 slot.reverse = se->getBoolAttribute("reverse", false);
+                if (se->getIntAttribute("hasMidiSet", 0) != 0)
+                {
+                    slot.hasMidiSettings = true;
+                    slot.midiInChannel = juce::jlimit(0, 16, se->getIntAttribute("mInCh", 0));
+                    slot.midiOutChannel = juce::jlimit(1, 16, se->getIntAttribute("mOutCh", 1));
+                    slot.midiRouteChannel = juce::jlimit(0, 16, se->getIntAttribute("mRouteCh", 0));
+                    slot.midiTargetLane = se->getIntAttribute("mTarget", -1);
+                    slot.midiSnapIndex = se->getIntAttribute("mSnap", 0);
+                    slot.midiDefaultVelocity = juce::jlimit(1, 127, se->getIntAttribute("mVel", 100));
+                }
                 const auto audioPath = se->getStringAttribute("audioFile");
                 if (audioPath.isNotEmpty())
                 {
