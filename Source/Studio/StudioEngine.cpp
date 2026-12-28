@@ -5460,6 +5460,8 @@ void StudioEngine::setLaneMidiInput(int laneIndex, const juce::String& deviceIde
     {
         lane->midiInId = deviceIdentifier;
         lane->midiIn->start();
+        if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+            lane->inputMonitor.store(true);
     }
     else
     {

@@ -2073,7 +2073,7 @@ public:
         top.removeFromRight(3);
         audioBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(8);
-        packSaveBtn.setBounds(top.removeFromRight(42));
+        packSaveBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(3);
         saveAsBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(3);
@@ -2613,12 +2613,10 @@ private:
         for (auto* b : std::initializer_list<SymbolButton*> {
                  &trackerBtn, &arrangerBtn, &seqBtn, &mixerBtn, &bakeBtn, &plasticGenBtn, &dustyDeckBtn, &autoBtn, &samplesBtn,
                  &undoBtn, &redoBtn, &rewindBtn, &playBtn, &loopBtn, &metronomeBtn,
-                 &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn })
+                 &newBtn, &openBtn, &saveBtn, &saveAsBtn, &packSaveBtn, &audioBtn, &onTopBtn, &modeBtn })
         {
             b->setColours(panelRaised, panelRaised.interpolatedWith(accent, 0.24f), textColour, accent);
         }
-        packSaveBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
-        packSaveBtn.setColour(juce::TextButton::textColourOffId, accent);
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         posLabel.setColour(juce::Label::textColourId, accent);
@@ -2704,7 +2702,7 @@ private:
     SymbolButton openBtn     { "OPEN", SymbolButton::Symbol::openFile };
     SymbolButton saveBtn     { "SAVE", SymbolButton::Symbol::saveFile };
     SymbolButton saveAsBtn   { "SAVE AS", SymbolButton::Symbol::saveAsFile };
-    juce::TextButton packSaveBtn { "PACK" };
+    SymbolButton packSaveBtn { "PACK", SymbolButton::Symbol::packSave };
     juce::File currentProjectFile;
     juce::OpenGLContext openGLContext;
     bool gpuUiEnabled = false;
