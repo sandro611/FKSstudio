@@ -24,7 +24,13 @@ enum class AutoIcon
     ClearAll,
     Trash,
     Lfo,
-    Sync
+    Sync,
+    WaveSawDown,
+    WaveSine,
+    WaveSquare,
+    WaveBounce,
+    WaveExpUp,
+    WaveExpDown
 };
 
 class AutoSymbolButton final : public juce::Button
@@ -190,6 +196,105 @@ public:
                 g.drawLine(nx1 + 1.8f, stemTop, nx2 + 1.8f, stemTop - 1.0f, 2.0f);
                 break;
             }
+            case AutoIcon::WaveSawDown:
+            {
+                const float x0 = area.getX() + 1.0f;
+                const float x1 = area.getRight() - 1.0f;
+                const float yTop = area.getY() + 2.5f;
+                const float yBot = area.getBottom() - 2.5f;
+                juce::Path p;
+                p.startNewSubPath(x0, yBot);
+                p.lineTo(x0, yTop);
+                p.lineTo(x1, yBot);
+                g.strokePath(p, juce::PathStrokeType(stroke, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                break;
+            }
+            case AutoIcon::WaveSine:
+            {
+                juce::Path p;
+                const int steps = 18;
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(steps);
+                    const float x = area.getX() + 1.0f + t * (area.getWidth() - 2.0f);
+                    const float y = cy - std::sin(t * juce::MathConstants<float>::twoPi) * (r * 0.72f);
+                    if (i == 0) p.startNewSubPath(x, y);
+                    else p.lineTo(x, y);
+                }
+                g.strokePath(p, juce::PathStrokeType(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                break;
+            }
+            case AutoIcon::WaveSquare:
+            {
+                const float x0 = area.getX() + 1.0f;
+                const float w = area.getWidth() - 2.0f;
+                const float yTop = area.getY() + 2.5f;
+                const float yBot = area.getBottom() - 2.5f;
+                juce::Path p;
+                p.startNewSubPath(x0, yBot);
+                p.lineTo(x0, yTop);
+                p.lineTo(x0 + w * 0.35f, yTop);
+                p.lineTo(x0 + w * 0.35f, yBot);
+                p.lineTo(x0 + w * 0.70f, yBot);
+                p.lineTo(x0 + w * 0.70f, yTop);
+                p.lineTo(x0 + w, yTop);
+                g.strokePath(p, juce::PathStrokeType(stroke, juce::PathStrokeType::mitered, juce::PathStrokeType::square));
+                break;
+            }
+            case AutoIcon::WaveBounce:
+            {
+                juce::Path p;
+                const int steps = 24;
+                const float yTop = area.getY() + 3.0f;
+                const float yBot = area.getBottom() - 2.5f;
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(steps);
+                    const float x = area.getX() + 1.0f + t * (area.getWidth() - 2.0f);
+                    const float v = std::abs(std::sin(t * juce::MathConstants<float>::pi * 3.0f));
+                    const float y = yBot - v * (yBot - yTop);
+                    if (i == 0) p.startNewSubPath(x, y);
+                    else p.lineTo(x, y);
+                }
+                g.strokePath(p, juce::PathStrokeType(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                break;
+            }
+            case AutoIcon::WaveExpUp:
+            {
+                juce::Path p;
+                const int steps = 16;
+                const float yTop = area.getY() + 2.5f;
+                const float yBot = area.getBottom() - 2.5f;
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(steps);
+                    const float x = area.getX() + 1.0f + t * (area.getWidth() - 2.0f);
+                    const float v = std::pow(t, 2.5f);
+                    const float y = yBot - v * (yBot - yTop);
+                    if (i == 0) p.startNewSubPath(x, y);
+                    else p.lineTo(x, y);
+                }
+                g.strokePath(p, juce::PathStrokeType(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                break;
+            }
+            case AutoIcon::WaveExpDown:
+            {
+                juce::Path p;
+                const int steps = 16;
+                const float yTop = area.getY() + 2.5f;
+                const float yBot = area.getBottom() - 2.5f;
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(steps);
+                    const float x = area.getX() + 1.0f + t * (area.getWidth() - 2.0f);
+                    const float v = std::pow(1.0f - t, 2.5f);
+                    const float y = yBot - v * (yBot - yTop);
+                    if (i == 0) p.startNewSubPath(x, y);
+                    else p.lineTo(x, y);
+                }
+                g.strokePath(p, juce::PathStrokeType(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                break;
+            }
         }
     }
 
@@ -231,6 +336,7 @@ private:
     const AutomationLane* getSelectedLane() const;
     void syncToolbarButtons();
     void pushLfoSettings();
+    void applyWaveformPreset(AutoIcon wave);
     void refreshTrackBox();
 
     StudioEngine& engine;
@@ -249,6 +355,12 @@ private:
     AutoSymbolButton clearBtn { "CLEAR", AutoIcon::ClearPoints };
     AutoSymbolButton clearAllBtn { "CLEAR ALL", AutoIcon::ClearAll };
     AutoSymbolButton deleteBtn { "DEL", AutoIcon::Trash };
+    AutoSymbolButton waveSawBtn    { "SAW",    AutoIcon::WaveSawDown };
+    AutoSymbolButton waveSineBtn   { "SINE",   AutoIcon::WaveSine };
+    AutoSymbolButton waveSqBtn     { "SQUARE", AutoIcon::WaveSquare };
+    AutoSymbolButton waveBounceBtn { "BOUNCE", AutoIcon::WaveBounce };
+    AutoSymbolButton waveExpUpBtn  { "EXP UP", AutoIcon::WaveExpUp };
+    AutoSymbolButton waveExpDnBtn  { "EXP DN", AutoIcon::WaveExpDown };
     juce::TextButton closeBtn { "X" };
 
     AutoSymbolButton lfoEnableBtn { "LFO", AutoIcon::Lfo, true };

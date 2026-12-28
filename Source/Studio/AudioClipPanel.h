@@ -54,6 +54,9 @@ private:
     void pitchShiftRangeOrClip(float semitones);
     void silenceSelection();
     void trimToSelection();
+    void divideClipInPlace(int parts);
+    void normalizeRangeOrClip();
+    void applyFade(bool fadeIn);
     void showEditContextMenu(juce::Point<int> screenPos, int hitMarkerIdx);
     bool hasValidSelection() const { return hasSelection && std::abs(selEndNorm - selStartNorm) > 0.002; }
     void getOrderedSelection(double& outA, double& outB) const { outA = juce::jmin(selStartNorm, selEndNorm); outB = juce::jmax(selStartNorm, selEndNorm); }
@@ -123,6 +126,9 @@ private:
     juce::TextButton clearMkBtn   { "CLR MK" };
     juce::TextButton detectBeatsBtn { "BEATS" };
     juce::TextButton editModeBtn    { "EDIT" };
+    juce::TextButton normBtn        { "NORM" };
+    juce::TextButton fadeInBtn      { "F-IN" };
+    juce::TextButton fadeOutBtn     { "F-OUT" };
     double lastDetectedBpm = 0.0;
     juce::Label zoomLabel;
 

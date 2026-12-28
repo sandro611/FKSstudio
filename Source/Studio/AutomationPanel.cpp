@@ -618,6 +618,19 @@ AutomationPanel::AutomationPanel(StudioEngine& engineToUse)
     };
     addAndMakeVisible(deleteBtn);
 
+    auto setupWaveBtn = [this](AutoSymbolButton& btn, AutoIcon icon, const juce::String& tip)
+    {
+        btn.setTooltip(tip);
+        btn.onClick = [this, icon] { applyWaveformPreset(icon); };
+        addAndMakeVisible(btn);
+    };
+    setupWaveBtn(waveSawBtn,    AutoIcon::WaveSawDown, "Apply linear ramp down (saw) waveform");
+    setupWaveBtn(waveSineBtn,   AutoIcon::WaveSine,    "Apply sine waveform (1 cycle/bar)");
+    setupWaveBtn(waveSqBtn,     AutoIcon::WaveSquare,  "Apply square waveform (1 cycle/bar)");
+    setupWaveBtn(waveBounceBtn, AutoIcon::WaveBounce,  "Apply bouncing arch waveform (1 cycle/beat)");
+    setupWaveBtn(waveExpUpBtn,  AutoIcon::WaveExpUp,   "Apply exponential rise curve");
+    setupWaveBtn(waveExpDnBtn,  AutoIcon::WaveExpDown, "Apply exponential fall curve");
+
     styleAutoButton(closeBtn, false);
     closeBtn.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible(closeBtn);
@@ -892,6 +905,13 @@ void AutomationPanel::syncToolbarButtons()
     clearBtn.setEnabled(hasLane);
     clearAllBtn.setEnabled(!laneIds.empty());
     deleteBtn.setEnabled(hasLane);
+    const bool canWave = hasLane || !availableParams.empty();
+    waveSawBtn.setEnabled(canWave);
+    waveSineBtn.setEnabled(canWave);
+    waveSqBtn.setEnabled(canWave);
+    waveBounceBtn.setEnabled(canWave);
+    waveExpUpBtn.setEnabled(canWave);
+    waveExpDnBtn.setEnabled(canWave);
     armBtn.setToggleState(hasLane && lane->armed, juce::dontSendNotification);
     enableBtn.setToggleState(hasLane && lane->enabled, juce::dontSendNotification);
     enableBtn.setTooltip(hasLane && !lane->enabled ? "Enable playback of the selected automation lane (currently OFF)" : "Bypass playback of the selected automation lane (currently ON)");
@@ -948,6 +968,116 @@ void AutomationPanel::timerCallback()
         canvas->repaint();
 }
 
+void AutomationPanel::applyWaveformPreset(AutoIcon wave)
+{
+    if (selectedAutoId < 0)
+    {
+        const int pIdx = paramBox.getSelectedId() - 1;
+        if (pIdx >= 0 && pIdx < static_cast<int>(availableParams.size()))
+        {
+            const int newId = engine.addAutomationLane(availableParams[static_cast<size_t>(pIdx)]);
+            if (newId >= 0)
+            {
+                selectedAutoId = newId;
+                refreshLaneList();
+            }
+        }
+    }
+    if (selectedAutoId < 0)
+        return;
+
+    const double arrEnd = engine.getArrangementEndBeat();
+    const double spanBeats = (arrEnd >= 4.0) ? arrEnd : 16.0;
+    const double barLen = juce::jmax(1.0, engine.getBeatsPerBar());
+
+    std::vector<AutomationPoint> pts;
+    const double twoPi = juce::MathConstants<double>::twoPi;
+    const double pi = juce::MathConstants<double>::pi;
+
+    switch (wave)
+    {
+        case AutoIcon::WaveSawDown:
+        {
+            pts.push_back({ 0.0, 1.0f });
+            pts.push_back({ spanBeats, 0.0f });
+            break;
+        }
+        case AutoIcon::WaveSine:
+        {
+            const int steps = static_cast<int>(std::ceil((spanBeats / barLen) * 16.0));
+            const int count = juce::jlimit(16, 256, steps);
+            for (int i = 0; i <= count; ++i)
+            {
+                const double beat = spanBeats * static_cast<double>(i) / static_cast<double>(count);
+                const float v = 0.5f + 0.5f * static_cast<float>(std::sin((beat / barLen) * twoPi));
+                pts.push_back({ beat, juce::jlimit(0.0f, 1.0f, v) });
+            }
+            break;
+        }
+        case AutoIcon::WaveSquare:
+        {
+            const double halfBar = barLen * 0.5;
+            for (double b = 0.0; b < spanBeats - 1e-4; b += barLen)
+            {
+                const double mid = juce::jmin(spanBeats, b + halfBar);
+                const double end = juce::jmin(spanBeats, b + barLen);
+                pts.push_back({ b, 1.0f });
+                if (mid < spanBeats)
+                {
+                    pts.push_back({ juce::jmax(b, mid - 0.01), 1.0f });
+                    pts.push_back({ mid, 0.0f });
+                }
+                if (end < spanBeats)
+                    pts.push_back({ juce::jmax(mid, end - 0.01), 0.0f });
+                else
+                    pts.push_back({ spanBeats, 0.0f });
+            }
+            break;
+        }
+        case AutoIcon::WaveBounce:
+        {
+            const int steps = static_cast<int>(std::ceil(spanBeats * 8.0));
+            const int count = juce::jlimit(16, 256, steps);
+            for (int i = 0; i <= count; ++i)
+            {
+                const double beat = spanBeats * static_cast<double>(i) / static_cast<double>(count);
+                const float v = std::abs(static_cast<float>(std::sin(beat * pi)));
+                pts.push_back({ beat, juce::jlimit(0.0f, 1.0f, v) });
+            }
+            break;
+        }
+        case AutoIcon::WaveExpUp:
+        {
+            const int count = 32;
+            for (int i = 0; i <= count; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(count);
+                pts.push_back({ spanBeats * t, static_cast<float>(std::pow(t, 2.5)) });
+            }
+            break;
+        }
+        case AutoIcon::WaveExpDown:
+        {
+            const int count = 32;
+            for (int i = 0; i <= count; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(count);
+                pts.push_back({ spanBeats * t, static_cast<float>(std::pow(1.0 - t, 2.5)) });
+            }
+            break;
+        }
+        default:
+            return;
+    }
+
+    engine.pushUndoSnapshot();
+    engine.setAutomationLanePoints(selectedAutoId, std::move(pts));
+    engine.setAutomationLaneEnabled(selectedAutoId, true);
+    syncToolbarButtons();
+    if (canvas != nullptr)
+        canvas->repaint();
+}
+
 void AutomationPanel::paint(juce::Graphics& g)
 {
     g.fillAll(background);
@@ -983,6 +1113,18 @@ void AutomationPanel::resized()
     clearAllBtn.setBounds(top.removeFromLeft(symW));
     top.removeFromLeft(4);
     deleteBtn.setBounds(top.removeFromLeft(symW));
+    top.removeFromLeft(12);
+    waveSawBtn.setBounds(top.removeFromLeft(symW));
+    top.removeFromLeft(4);
+    waveSineBtn.setBounds(top.removeFromLeft(symW));
+    top.removeFromLeft(4);
+    waveSqBtn.setBounds(top.removeFromLeft(symW));
+    top.removeFromLeft(4);
+    waveBounceBtn.setBounds(top.removeFromLeft(symW));
+    top.removeFromLeft(4);
+    waveExpUpBtn.setBounds(top.removeFromLeft(symW));
+    top.removeFromLeft(4);
+    waveExpDnBtn.setBounds(top.removeFromLeft(symW));
 
     closeBtn.setBounds(top.removeFromRight(28));
     top.removeFromRight(8);

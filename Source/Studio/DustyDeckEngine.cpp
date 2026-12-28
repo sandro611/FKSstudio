@@ -1906,6 +1906,11 @@ void DustyDeckEngine::setHeadphoneGain(float gain)
     headphoneGain.store(juce::jlimit(0.0f, 1.5f, gain), std::memory_order_relaxed);
 }
 
+void DustyDeckEngine::setMonitorMode(int mode)
+{
+    monitorMode.store(juce::jlimit(0, 1, mode), std::memory_order_relaxed);
+}
+
 void DustyDeckEngine::copyStereoScope(std::array<float, kScopePoints>& outL, std::array<float, kScopePoints>& outR, float& outCorrelation) const
 {
     const size_t wp = scopeWrite.load(std::memory_order_relaxed);

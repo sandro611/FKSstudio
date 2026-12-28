@@ -535,39 +535,24 @@ public:
         hintLabel.setColour(juce::Label::textColourId, dimText);
         addAndMakeVisible(hintLabel);
 
-        clockInBox.addItem("None (internal tempo)", 1);
-        const auto inputs = juce::MidiInput::getAvailableDevices();
-        int inSel = 1;
-        for (int i = 0; i < inputs.size(); ++i)
-        {
-            clockInBox.addItem(inputs[i].name, i + 2);
-            if (inputs[i].identifier == engine.getClockInputId())
-                inSel = i + 2;
-        }
-        clockInBox.setSelectedId(inSel, juce::dontSendNotification);
-        clockInBox.onChange = [this, inputs]
+        clockInBox.onChange = [this]
         {
             const int id = clockInBox.getSelectedId();
-            engine.setClockInput(id >= 2 ? inputs[id - 2].identifier : juce::String());
+            engine.setClockInput((id >= 2 && id - 2 < clockInputs.size())
+                                 ? clockInputs[id - 2].identifier
+                                 : juce::String());
         };
         styleBox(clockInBox);
 
-        clockOutBox.addItem("None", 1);
-        const auto outputs = juce::MidiOutput::getAvailableDevices();
-        int outSel = 1;
-        for (int i = 0; i < outputs.size(); ++i)
-        {
-            clockOutBox.addItem(outputs[i].name, i + 2);
-            if (outputs[i].identifier == engine.getClockOutputId())
-                outSel = i + 2;
-        }
-        clockOutBox.setSelectedId(outSel, juce::dontSendNotification);
-        clockOutBox.onChange = [this, outputs]
+        clockOutBox.onChange = [this]
         {
             const int id = clockOutBox.getSelectedId();
-            engine.setClockOutput(id >= 2 ? outputs[id - 2].identifier : juce::String());
+            engine.setClockOutput((id >= 2 && id - 2 < clockOutputs.size())
+                                  ? clockOutputs[id - 2].identifier
+                                  : juce::String());
         };
         styleBox(clockOutBox);
+        refreshClockDevices(true);
 
         djCtrlBox.onChange = [this]
         {
@@ -682,7 +667,83 @@ public:
 private:
     void timerCallback() override
     {
+        if (++midiPollCounter >= 8)
+        {
+            midiPollCounter = 0;
+            engine.pollMidiDevices();
+            refreshClockDevices(false);
+            if (!djCtrlBox.isPopupActive())
+                refreshDjInputsIfChanged();
+        }
         refreshMapDisplay();
+    }
+
+    void refreshClockDevices(bool force)
+    {
+        if (!force && (clockInBox.isPopupActive() || clockOutBox.isPopupActive()))
+            return;
+
+        const auto newInputs = juce::MidiInput::getAvailableDevices();
+        bool inChanged = force || (newInputs.size() != clockInputs.size());
+        if (!inChanged)
+        {
+            for (int i = 0; i < newInputs.size(); ++i)
+                if (newInputs[i].identifier != clockInputs[i].identifier)
+                    { inChanged = true; break; }
+        }
+        if (inChanged)
+        {
+            clockInputs = newInputs;
+            clockInBox.clear(juce::dontSendNotification);
+            clockInBox.addItem("None (internal tempo)", 1);
+            int inSel = 1;
+            for (int i = 0; i < clockInputs.size(); ++i)
+            {
+                clockInBox.addItem(clockInputs[i].name, i + 2);
+                if (clockInputs[i].identifier == engine.getClockInputId())
+                    inSel = i + 2;
+            }
+            clockInBox.setSelectedId(inSel, juce::dontSendNotification);
+        }
+
+        const auto newOutputs = juce::MidiOutput::getAvailableDevices();
+        bool outChanged = force || (newOutputs.size() != clockOutputs.size());
+        if (!outChanged)
+        {
+            for (int i = 0; i < newOutputs.size(); ++i)
+                if (newOutputs[i].identifier != clockOutputs[i].identifier)
+                    { outChanged = true; break; }
+        }
+        if (outChanged)
+        {
+            clockOutputs = newOutputs;
+            clockOutBox.clear(juce::dontSendNotification);
+            clockOutBox.addItem("None", 1);
+            int outSel = 1;
+            for (int i = 0; i < clockOutputs.size(); ++i)
+            {
+                clockOutBox.addItem(clockOutputs[i].name, i + 2);
+                if (clockOutputs[i].identifier == engine.getClockOutputId())
+                    outSel = i + 2;
+            }
+            clockOutBox.setSelectedId(outSel, juce::dontSendNotification);
+        }
+    }
+
+    void refreshDjInputsIfChanged()
+    {
+        const auto newDj = juce::MidiInput::getAvailableDevices();
+        bool changed = (newDj.size() != djInputs.size());
+        if (!changed)
+        {
+            for (int i = 0; i < newDj.size(); ++i)
+                if (newDj[i].identifier != djInputs[i].identifier)
+                    { changed = true; break; }
+        }
+        if (changed)
+            refreshDjInputs();
+        else
+            djStatusLabel.setText(engine.getDjControllerStatus(), juce::dontSendNotification);
     }
 
     void populateTargets()
@@ -784,7 +845,10 @@ private:
     juce::TextButton djClearBtn { "CLEAR" };
     juce::TextButton djResetBtn { "RESET ALL" };
     juce::TextEditor mapDisplay;
+    juce::Array<juce::MidiDeviceInfo> clockInputs;
+    juce::Array<juce::MidiDeviceInfo> clockOutputs;
     juce::Array<juce::MidiDeviceInfo> djInputs;
+    int midiPollCounter = 0;
     std::vector<std::pair<juce::String, juce::String>> targets;
 };
 
@@ -1967,6 +2031,7 @@ public:
             automationPanel.setVisible(false);
             pianoRoll.setTargetClip(lane, clipId);
             showingPianoRoll = true;
+            lastEditorWasAudio = false;
             showTracker(false);
             mixer.setVisible(false);
             pianoRoll.setVisible(true);
@@ -1981,6 +2046,7 @@ public:
             automationPanel.setVisible(false);
             audioClipPanel.setTargetClip(lane, clipId);
             showingAudioControls = true;
+            lastEditorWasAudio = true;
             showTracker(false);
             mixer.setVisible(false);
             audioClipPanel.setVisible(true);
@@ -2180,6 +2246,32 @@ public:
             engine.setPositionBeats(0.0);
             return true;
         }
+        if (key.getKeyCode() == juce::KeyPress::tabKey
+            && !key.getModifiers().isCommandDown()
+            && !key.getModifiers().isCtrlDown()
+            && !key.getModifiers().isAltDown())
+        {
+            // Leave Tab alone when typing inside a TextEditor
+            if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+                return false;
+
+            if (key.getModifiers().isShiftDown())
+            {
+                cycleBottomTab();
+            }
+            else
+            {
+                ActivePage nextPage = ActivePage::tracker;
+                if (activePage == ActivePage::tracker)
+                    nextPage = ActivePage::arranger;
+                else if (activePage == ActivePage::arranger)
+                    nextPage = ActivePage::sequences;
+                else
+                    nextPage = ActivePage::tracker;
+                showPage(nextPage);
+            }
+            return true;
+        }
         return false;
     }
 
@@ -2240,6 +2332,11 @@ private:
         if (metronomeBtn.getToggleState() != metOn)
             metronomeBtn.setToggleState(metOn, juce::dontSendNotification);
         engine.recordAutomationTick();
+        if (++mainMidiPollTick >= 30)
+        {
+            mainMidiPollTick = 0;
+            engine.pollMidiDevices();
+        }
 
         const double totalBeats = juce::jmax(0.0, engine.getPositionBeats());
         const double barLen = juce::jmax(0.25, engine.getBeatsPerBar());
@@ -2270,6 +2367,46 @@ private:
     void showTracker(bool show)
     {
         showPage(show ? ActivePage::tracker : ActivePage::arranger);
+    }
+
+    void cycleBottomTab()
+    {
+        // Bottom docks are visible on Arranger (and Mixer/Auto on Sequences); jump to Arranger if needed
+        if (activePage != ActivePage::arranger && activePage != ActivePage::sequences)
+            showPage(ActivePage::arranger);
+
+        enum class BottomMode { mixer, editor, automation };
+        BottomMode current = BottomMode::mixer;
+        if (showingPianoRoll || showingAudioControls)
+            current = BottomMode::editor;
+        else if (showingAutomation)
+            current = BottomMode::automation;
+        else if (showingMixer)
+            current = BottomMode::mixer;
+
+        const BottomMode next = (current == BottomMode::mixer)
+                                    ? BottomMode::editor
+                                    : (current == BottomMode::editor ? BottomMode::automation : BottomMode::mixer);
+
+        // If cycling to Piano Roll / Audio Settings while on Sequences, switch to Arranger so the dock shows
+        if (next == BottomMode::editor && activePage != ActivePage::arranger)
+            showPage(ActivePage::arranger);
+
+        showingMixer = (next == BottomMode::mixer);
+        showingAutomation = (next == BottomMode::automation);
+        showingPianoRoll = (next == BottomMode::editor && !lastEditorWasAudio);
+        showingAudioControls = (next == BottomMode::editor && lastEditorWasAudio);
+
+        mixerBtn.setToggleState(showingMixer, juce::dontSendNotification);
+        autoBtn.setToggleState(showingAutomation, juce::dontSendNotification);
+
+        if (showingAutomation)
+        {
+            automationPanel.refreshParameterList();
+            automationPanel.refreshLaneList();
+        }
+        syncBottomDocks();
+        resized();
     }
 
     void syncBottomDocks()
@@ -2762,6 +2899,8 @@ private:
     bool showingAutomation = false;
     bool showingSamples = false;
     bool lastPluginsOnTop = false;
+    int mainMidiPollTick = 0;
+    bool lastEditorWasAudio = false;
     juce::TooltipWindow tooltipWindow { this, 2000 };
 };
 

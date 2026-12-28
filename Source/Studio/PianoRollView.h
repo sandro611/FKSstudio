@@ -67,6 +67,7 @@ private:
         void moveSelectedNotes(double deltaBeats, int deltaSemitones);
         void pasteNoteAt(double beat);
         void splitNote(int noteId, double splitBeat);
+        void divideNotesInPlace(int noteId, int parts); // parts == 0 divides by snap grid
         void joinSelectedNote();
         void toggleMuteSelectedNote();
         void quantizeNotes();

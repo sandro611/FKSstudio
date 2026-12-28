@@ -239,6 +239,9 @@ public:
     // Master headphone cue output level (0..1.5)
     void setHeadphoneGain(float gain);
     float getHeadphoneGain() const { return headphoneGain.load(std::memory_order_relaxed); }
+    // 0 = Headphones Only (master + cue mixed), 1 = Speaker + Headphones (master -> speakers, cue -> HP out)
+    void setMonitorMode(int mode);
+    int getMonitorMode() const { return monitorMode.load(std::memory_order_relaxed); }
 
     // Live stereo image / correlation meter (copies latest 64 L/R pairs)
     static constexpr size_t kScopePoints = 64;
@@ -351,6 +354,7 @@ private:
     std::atomic<float> hpPeakL { 0.0f };
     std::atomic<float> hpPeakR { 0.0f };
     std::atomic<float> headphoneGain { 1.0f };
+    std::atomic<int> monitorMode { 0 };
 
     // Live stereo image scope ring buffer
     std::array<float, kScopePoints> scopeL {};

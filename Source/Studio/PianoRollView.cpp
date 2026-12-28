@@ -428,6 +428,131 @@ void PianoRollView::Grid::splitNote(int noteId, double splitBeat)
     repaint();
 }
 
+void PianoRollView::Grid::divideNotesInPlace(int noteId, int parts)
+{
+    if (noteId < 0 && selectedNoteId < 0 && selectedNoteIds.empty())
+        return;
+
+    std::set<int> targets;
+    if (noteId >= 0 && selectedNoteIds.count(noteId) > 0)
+        targets = selectedNoteIds;
+    else if (noteId >= 0)
+        targets.insert(noteId);
+    else if (!selectedNoteIds.empty())
+        targets = selectedNoteIds;
+    else if (selectedNoteId >= 0)
+        targets.insert(selectedNoteId);
+
+    if (targets.empty())
+        return;
+
+    const double minLen = 0.03125;
+    const double gridStep = (snapBeats > 0.0) ? snapBeats : 0.25;
+
+    // Verify at least one note can actually be divided before pushing undo
+    Clip clip;
+    if (owner.findClipCopy(clip) == nullptr)
+        return;
+
+    bool anyDivisible = false;
+    for (const auto& mn : clip.midiNotes)
+    {
+        if (targets.count(mn.id) == 0)
+            continue;
+        if (parts >= 2)
+        {
+            if (mn.lengthBeats / static_cast<double>(parts) >= minLen)
+                anyDivisible = true;
+        }
+        else
+        {
+            const double origEnd = mn.startBeat + mn.lengthBeats;
+            const double firstCut = std::floor((mn.startBeat + 1e-6) / gridStep + 1.0) * gridStep;
+            if (firstCut > mn.startBeat + minLen && firstCut < origEnd - minLen)
+                anyDivisible = true;
+        }
+    }
+    if (!anyDivisible)
+        return;
+
+    owner.engine.pushUndoSnapshot();
+    std::set<int> newSelection;
+    int lastId = -1;
+
+    owner.modifyTargetClip([&](Clip& c)
+    {
+        std::vector<MidiNote> added;
+        for (auto& mn : c.midiNotes)
+        {
+            if (targets.count(mn.id) == 0)
+                continue;
+
+            const MidiNote base = mn;
+            const double origStart = base.startBeat;
+            const double origEnd = base.startBeat + base.lengthBeats;
+
+            std::vector<double> cuts;
+            if (parts >= 2)
+            {
+                const double segLen = base.lengthBeats / static_cast<double>(parts);
+                if (segLen < minLen)
+                {
+                    newSelection.insert(mn.id);
+                    lastId = mn.id;
+                    continue;
+                }
+                for (int k = 1; k < parts; ++k)
+                    cuts.push_back(origStart + segLen * static_cast<double>(k));
+            }
+            else
+            {
+                double b = std::floor((origStart + 1e-6) / gridStep + 1.0) * gridStep;
+                while (b < origEnd - minLen)
+                {
+                    if (b > origStart + minLen)
+                        cuts.push_back(b);
+                    b += gridStep;
+                }
+                if (cuts.empty())
+                {
+                    newSelection.insert(mn.id);
+                    lastId = mn.id;
+                    continue;
+                }
+            }
+
+            // First slice reuses the original note
+            mn.lengthBeats = cuts.front() - origStart;
+            newSelection.insert(mn.id);
+            lastId = mn.id;
+
+            // Remaining slices copy all note properties (pitch, vel, mute, expression)
+            for (size_t k = 0; k < cuts.size(); ++k)
+            {
+                const double segStart = cuts[k];
+                const double segEnd = (k + 1 < cuts.size()) ? cuts[k + 1] : origEnd;
+                MidiNote seg = base;
+                seg.id = c.nextNoteId++;
+                seg.startBeat = segStart;
+                seg.lengthBeats = juce::jmax(minLen, segEnd - segStart);
+                newSelection.insert(seg.id);
+                lastId = seg.id;
+                added.push_back(seg);
+            }
+        }
+        for (const auto& s : added)
+            c.midiNotes.push_back(s);
+    });
+
+    if (!newSelection.empty())
+    {
+        selectedNoteIds = std::move(newSelection);
+        selectedNoteId = lastId;
+    }
+    owner.syncExpressionFromSelected();
+    repaint();
+}
+
 void PianoRollView::Grid::joinSelectedNote()
 {
     owner.engine.pushUndoSnapshot();
@@ -870,6 +995,15 @@ void PianoRollView::Grid::showNoteMenu(int noteId, double clickBeat)
     {
         menu.addItem(1, "Split here (Shift+Click)");
         menu.addItem(2, "Split in half (S)");
+        juce::PopupMenu divMenu;
+        divMenu.addItem(20, "Into 2 equal");
+        divMenu.addItem(21, "Into 3 equal (triplets)");
+        divMenu.addItem(22, "Into 4 equal");
+        divMenu.addItem(23, "Into 6 equal");
+        divMenu.addItem(24, "Into 8 equal");
+        divMenu.addSeparator();
+        divMenu.addItem(25, "By snap grid");
+        menu.addSubMenu("Divide in place", divMenu);
         menu.addItem(12, "Join with next (J)");
         menu.addItem(13, "Mute / Unmute (M)");
         menu.addItem(14, "Quantize to snap (Q)");
@@ -919,6 +1053,12 @@ void PianoRollView::Grid::showNoteMenu(int noteId, double clickBeat)
             case 12: safe->joinSelectedNote(); break;
             case 13: safe->toggleMuteSelectedNote(); break;
             case 14: safe->quantizeNotes(); break;
+            case 20: safe->divideNotesInPlace(noteId, 2); break;
+            case 21: safe->divideNotesInPlace(noteId, 3); break;
+            case 22: safe->divideNotesInPlace(noteId, 4); break;
+            case 23: safe->divideNotesInPlace(noteId, 6); break;
+            case 24: safe->divideNotesInPlace(noteId, 8); break;
+            case 25: safe->divideNotesInPlace(noteId, 0); break;
             default: break;
         }
     });

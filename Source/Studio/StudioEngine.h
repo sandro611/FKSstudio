@@ -535,6 +535,8 @@ public:
     void setClockOutput(const juce::String& deviceIdentifier);
     juce::String getClockInputId() const { return clockInId; }
     juce::String getClockOutputId() const { return clockOutId; }
+    // Poll OS MIDI devices for hot-plug/power-on and auto-reconnect assigned ports.
+    void pollMidiDevices();
 
     // External DJ controller connection and MIDI Learn mapping
     struct DjMidiMapping
@@ -769,6 +771,7 @@ private:
     std::atomic<int> lastKnownInputChannels { 0 };
 
     juce::String clockInId, clockOutId;
+    juce::StringArray lastKnownMidiInIds, lastKnownMidiOutIds;
     std::unique_ptr<juce::MidiInput> clockIn;
     std::unique_ptr<juce::MidiOutput> clockOut;
     juce::MidiBuffer clockBuffer;

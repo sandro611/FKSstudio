@@ -637,6 +637,17 @@ public:
         lbl.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(lbl);
 
+        modeBtn.setTooltip("Monitor Mode: HP = Headphones Only (master + cue mixed) / SP+H = Speaker + Headphones (separate outputs)");
+        modeBtn.onClick = [this]
+        {
+            const int next = (dj.getMonitorMode() == 0) ? 1 : 0;
+            dj.setMonitorMode(next);
+            engine.saveSettings();
+            syncModeButton();
+            syncSplitButton();
+        };
+        addAndMakeVisible(modeBtn);
+
         splitBtn.setButtonText("SPL");
         splitBtn.setTooltip("Single-headphone Cue Blend: Off -> Master Both + Cue L -> Master Both + Cue R");
         splitBtn.onClick = [this]
@@ -657,7 +668,29 @@ public:
         knob.onValueChange = [this] { dj.setHeadphoneGain(static_cast<float>(knob.getValue())); };
         addAndMakeVisible(knob);
 
+        syncModeButton();
         syncSplitButton();
+    }
+
+    void syncModeButton()
+    {
+        const int m = dj.getMonitorMode();
+        if (m == lastMonitorMode)
+            return;
+        lastMonitorMode = m;
+        if (m == 1)
+        {
+            modeBtn.setButtonText("SP+H");
+            modeBtn.setColour(juce::TextButton::buttonColourId, accCol);
+            modeBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff0d1014));
+        }
+        else
+        {
+            modeBtn.setButtonText("HP");
+            modeBtn.setColour(juce::TextButton::buttonColourId, bgCol.brighter(0.08f));
+            modeBtn.setColour(juce::TextButton::textColourOffId, dimCol);
+        }
+        modeBtn.repaint();
     }
 
     void syncSplitButton()
@@ -707,7 +740,9 @@ public:
         accCol = acc;
         lbl.setColour(juce::Label::textColourId, dim);
         knob.setColour(juce::Slider::rotarySliderFillColourId, acc);
+        lastMonitorMode = -1;
         lastSplitMode = -1;
+        syncModeButton();
         syncSplitButton();
         repaint();
     }
@@ -747,6 +782,7 @@ public:
         auto inner = getLocalBounds().reduced(2, 2);
         inner.removeFromBottom(11); // reserve space for horizontal L/R HP meter bar
         lbl.setBounds(inner.removeFromBottom(10));
+        modeBtn.setBounds(3, 2, 32, 13);
         splitBtn.setBounds(getWidth() - 28, 2, 25, 13);
         const int sz = juce::jmin(inner.getWidth() - 18, inner.getHeight() + 2);
         knob.setBounds(inner.withSizeKeepingCentre(juce::jmax(18, sz), juce::jmax(18, sz)));
@@ -756,8 +792,10 @@ private:
     StudioEngine& engine;
     DustyDeckEngine& dj;
     juce::Label lbl { {}, "HP LVL" };
+    juce::TextButton modeBtn;
     juce::TextButton splitBtn;
     juce::Slider knob;
+    int lastMonitorMode = -1;
     int lastSplitMode = -1;
     float smoothedL = 0.0f;
     float smoothedR = 0.0f;
