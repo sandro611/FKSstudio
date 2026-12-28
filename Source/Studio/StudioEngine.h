@@ -604,6 +604,9 @@ public:
 
     //  ---- Project ----------------------------------------------------------------------------
     bool saveProject(const juce::File& file);
+    bool packAndSaveProject(const juce::File& destinationDir, const juce::String& projectName,
+                            juce::File& savedProjectFileOut, juce::String& errorOut,
+                            int* copiedAudioCountOut = nullptr, int* exportedMidiCountOut = nullptr);
     bool loadProject(const juce::File& file);
     void newProject();
     bool hasUnsavedChanges() const { return dirty.load(); }

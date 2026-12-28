@@ -1722,6 +1722,7 @@ public:
         openBtn.setTooltip("Open project");
         saveBtn.setTooltip("Save project (Ctrl+S)");
         saveAsBtn.setTooltip("Save project as (Ctrl+Shift+S)");
+        packSaveBtn.setTooltip("Pack and Save project with all audio & MIDI files into a portable folder");
         audioBtn.setTooltip("Preferences");
         rewindBtn.onClick = [this] { engine.setPositionBeats(0.0); };
 
@@ -1763,6 +1764,7 @@ public:
         openBtn.onClick   = [this] { openProject(); };
         saveBtn.onClick   = [this] { saveProject(); };
         saveAsBtn.onClick = [this] { saveProjectAs(); };
+        packSaveBtn.onClick = [this] { packAndSaveProject(); };
         audioBtn.onClick = [this] { openAudioSettings(); };
 
         onTopBtn.setToggleState(false, juce::dontSendNotification);
@@ -1893,7 +1895,7 @@ public:
 
         for (auto* c : std::initializer_list<juce::Component*> {
                  &arrangerBtn, &seqBtn, &trackerBtn, &bakeBtn, &mixerBtn, &autoBtn, &samplesBtn, &laneBox, &rewindBtn, &playBtn, &recBtn, &recAutoBtn, &loopBtn, &metronomeBtn, &posLabel, &timeLabel,
-                 &tempoSlider, &cpuMeter, &ramMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &audioBtn, &onTopBtn, &modeBtn, &themeMenuBtn })
+                 &tempoSlider, &cpuMeter, &ramMeter, &newBtn, &openBtn, &saveBtn, &saveAsBtn, &packSaveBtn, &audioBtn, &onTopBtn, &modeBtn, &themeMenuBtn })
             addAndMakeVisible(*c);
         metronomeDivBox.setVisible(false);
         timeSigBox.setVisible(false);
@@ -2071,6 +2073,8 @@ public:
         top.removeFromRight(3);
         audioBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(8);
+        packSaveBtn.setBounds(top.removeFromRight(42));
+        top.removeFromRight(3);
         saveAsBtn.setBounds(top.removeFromRight(34));
         top.removeFromRight(3);
         saveBtn.setBounds(top.removeFromRight(34));
@@ -2488,6 +2492,60 @@ private:
         });
     }
 
+    void packAndSaveProject()
+    {
+        const juce::File initialDir = currentProjectFile != juce::File()
+            ? currentProjectFile.getParentDirectory()
+            : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        const juce::String defaultName = currentProjectFile != juce::File()
+            ? currentProjectFile.getFileNameWithoutExtension()
+            : juce::String("FKS_Project_Pack");
+
+        chooser = std::make_unique<juce::FileChooser>("Select Folder for Pack and Save", initialDir, "");
+        juce::Component::SafePointer<StudioMainComponent> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                             [safe, defaultName](const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+            const auto destDir = fc.getResult();
+            if (destDir == juce::File())
+                return;
+
+            auto* aw = new juce::AlertWindow("Pack and Save",
+                "Creates a portable folder containing the .fks project, Audio/, and MIDI/ subfolders.",
+                juce::MessageBoxIconType::NoIcon);
+            aw->addTextEditor("name", defaultName, "Project folder name:");
+            aw->addButton("Pack & Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            aw->enterModalState(true, juce::ModalCallbackFunction::create([safe, destDir, aw](int ok)
+            {
+                if (ok != 1 || safe == nullptr)
+                    return;
+                const auto name = aw->getTextEditorContents("name").trim();
+                juce::File savedFile;
+                juce::String err;
+                int audioCount = 0;
+                int midiCount = 0;
+                if (safe->engine.packAndSaveProject(destDir, name, savedFile, err, &audioCount, &midiCount))
+                {
+                    safe->currentProjectFile = savedFile;
+                    safe->updateWindowTitle();
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                        "Pack and Save Complete",
+                        "Saved to: " + savedFile.getParentDirectory().getFullPathName()
+                        + "\nAudio files collected: " + juce::String(audioCount)
+                        + "\nMIDI files exported: " + juce::String(midiCount));
+                }
+                else
+                {
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Pack and Save Failed", err);
+                }
+            }), true);
+        });
+    }
+
     void openAudioSettings()
     {
         juce::DialogWindow::LaunchOptions opts;
@@ -2559,6 +2617,8 @@ private:
         {
             b->setColours(panelRaised, panelRaised.interpolatedWith(accent, 0.24f), textColour, accent);
         }
+        packSaveBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
+        packSaveBtn.setColour(juce::TextButton::textColourOffId, accent);
         recBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         recAutoBtn.setColours(panelRaised, juce::Colour(0xffc93b3b), textColour, juce::Colours::white);
         posLabel.setColour(juce::Label::textColourId, accent);
@@ -2644,6 +2704,7 @@ private:
     SymbolButton openBtn     { "OPEN", SymbolButton::Symbol::openFile };
     SymbolButton saveBtn     { "SAVE", SymbolButton::Symbol::saveFile };
     SymbolButton saveAsBtn   { "SAVE AS", SymbolButton::Symbol::saveAsFile };
+    juce::TextButton packSaveBtn { "PACK" };
     juce::File currentProjectFile;
     juce::OpenGLContext openGLContext;
     bool gpuUiEnabled = false;

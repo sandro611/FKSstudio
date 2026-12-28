@@ -4247,11 +4247,234 @@ void StudioEngine::newProject()
         onLanesChanged();
 }
 
+bool StudioEngine::packAndSaveProject(const juce::File& destinationDir, const juce::String& projectName,
+                                      juce::File& savedProjectFileOut, juce::String& errorOut,
+                                      int* copiedAudioCountOut, int* exportedMidiCountOut)
+{
+    if (destinationDir == juce::File())
+    {
+        errorOut = "No destination directory selected.";
+        return false;
+    }
+
+    auto sanitizeName = [](const juce::String& raw) -> juce::String
+    {
+        juce::String s = juce::File::createLegalFileName(raw.trim());
+        s = s.replaceCharacters(" ", "_");
+        return s.isNotEmpty() ? s : juce::String("FKS_Project");
+    };
+
+    const juce::String safeName = sanitizeName(projectName);
+    const juce::File packDir = destinationDir.getChildFile(safeName);
+    const juce::File audioDir = packDir.getChildFile("Audio");
+    const juce::File midiDir = packDir.getChildFile("MIDI");
+
+    if (!packDir.createDirectory() || !audioDir.createDirectory() || !midiDir.createDirectory())
+    {
+        errorOut = "Could not create pack folders in: " + destinationDir.getFullPathName();
+        return false;
+    }
+
+    const juce::File projFile = packDir.getChildFile(safeName + ".fks");
+
+    // Helper to copy a source audio file once into Audio/ and return its relative path.
+    std::map<juce::String, juce::String> copiedMap;
+    int copiedAudio = 0;
+    auto collectAudioFile = [&](const juce::File& src) -> juce::File
+    {
+        if (!src.existsAsFile())
+            return src;
+        const juce::String key = src.getFullPathName();
+        if (auto it = copiedMap.find(key); it != copiedMap.end())
+            return packDir.getChildFile(it->second);
+
+        const juce::String base = src.getFileNameWithoutExtension();
+        const juce::String ext = src.getFileExtension();
+        juce::File dst = audioDir.getChildFile(src.getFileName());
+        if (dst != src && dst.existsAsFile())
+        {
+            int suffix = 1;
+            while (dst.existsAsFile() && dst != src && suffix < 1000)
+            {
+                dst = audioDir.getChildFile(base + "_" + juce::String(suffix) + ext);
+                ++suffix;
+            }
+        }
+        if (dst != src)
+        {
+            if (!src.copyFileTo(dst))
+                return src;
+            ++copiedAudio;
+        }
+        const juce::String rel = dst.getRelativePathFrom(packDir).replaceCharacter('\\', '/');
+        copiedMap[key] = rel;
+        return dst;
+    };
+
+    // Helper to write a MIDI clip/slot note vector out to MIDI/<filename>.mid
+    int exportedMidi = 0;
+    auto exportMidiNotes = [&](const std::vector<MidiNote>& notes, const juce::String& fileBase)
+    {
+        if (notes.empty())
+            return;
+        constexpr double tpq = 480.0;
+        juce::MidiMessageSequence seq;
+        for (const auto& mn : notes)
+        {
+            if (mn.muted)
+                continue;
+            const double startTick = juce::jmax(0.0, mn.startBeat) * tpq;
+            const double endTick = startTick + juce::jmax(0.0625, mn.lengthBeats) * tpq;
+            const int n = juce::jlimit(0, 127, mn.note);
+            const int v = juce::jlimit(1, 127, mn.velocity);
+            if (mn.pitchBend != 0)
+                seq.addEvent(juce::MidiMessage::pitchWheel(1, juce::jlimit(0, 16383, 8192 + mn.pitchBend)), startTick);
+            if (mn.modulation > 0)
+                seq.addEvent(juce::MidiMessage::controllerEvent(1, 1, juce::jlimit(0, 127, mn.modulation)), startTick);
+            seq.addEvent(juce::MidiMessage::noteOn(1, n, static_cast<juce::uint8>(v)), startTick);
+            seq.addEvent(juce::MidiMessage::noteOff(1, n), endTick);
+            if (mn.pitchBend != 0)
+                seq.addEvent(juce::MidiMessage::pitchWheel(1, 8192), endTick);
+        }
+        seq.sort();
+        seq.updateMatchedPairs();
+
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote(static_cast<int>(tpq));
+        mf.addTrack(seq);
+
+        const juce::File outMid = midiDir.getChildFile(sanitizeName(fileBase) + ".mid");
+        if (outMid.existsAsFile())
+            outMid.deleteFile();
+        juce::FileOutputStream outStream(outMid);
+        if (outStream.openedOk())
+        {
+            mf.writeTo(outStream);
+            outStream.flush();
+            ++exportedMidi;
+        }
+    };
+
+    // Collect audio files & export MIDI files across all lanes/clips/sequence slots.
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        for (int li = 0; li < static_cast<int>(lanes.size()); ++li)
+        {
+            auto& lane = *lanes[static_cast<size_t>(li)];
+            const juce::String laneTag = "L" + juce::String(li + 1) + "_" + sanitizeName(lane.name);
+
+            auto clips = lane.getClips() != nullptr ? *lane.getClips() : ClipList {};
+            bool clipsChanged = false;
+            for (auto& clip : clips)
+            {
+                if (clip.audioFile.existsAsFile())
+                {
+                    const juce::File newAf = collectAudioFile(clip.audioFile);
+                    if (newAf != clip.audioFile)
+                    {
+                        clip.audioFile = newAf;
+                        clipsChanged = true;
+                    }
+                }
+                if (!clip.midiNotes.empty())
+                {
+                    const juce::String tag = laneTag + "_clip_" + juce::String(clip.id)
+                                           + (clip.name.isNotEmpty() ? ("_" + clip.name) : juce::String());
+                    exportMidiNotes(clip.midiNotes, tag);
+                }
+            }
+            if (clipsChanged)
+                lane.setClips(std::move(clips));
+
+            for (int si = 0; si < maxSequenceSlots; ++si)
+            {
+                if (auto slot = lane.getSequenceSlot(si))
+                {
+                    bool slotChanged = false;
+                    SequenceSlot updated = *slot;
+                    if (updated.audioFile.existsAsFile())
+                    {
+                        const juce::File newAf = collectAudioFile(updated.audioFile);
+                        if (newAf != updated.audioFile)
+                        {
+                            updated.audioFile = newAf;
+                            slotChanged = true;
+                        }
+                    }
+                    if (!updated.midiNotes.empty())
+                    {
+                        const juce::String tag = laneTag + "_seq_" + juce::String(si + 1)
+                                               + (updated.name.isNotEmpty() ? ("_" + updated.name) : juce::String());
+                        exportMidiNotes(updated.midiNotes, tag);
+                    }
+                    if (slotChanged)
+                        lane.setSequenceSlot(si, std::make_shared<const SequenceSlot>(std::move(updated)));
+                }
+            }
+        }
+    }
+
+    // Save the project XML inside packDir, then rewrite audioFile attributes to portable relative paths.
+    if (!saveProject(projFile))
+    {
+        errorOut = "Failed to write project file: " + projFile.getFullPathName();
+        return false;
+    }
+
+    if (auto xml = juce::XmlDocument::parse(projFile))
+    {
+        auto rewriteRelative = [&packDir](juce::XmlElement* el)
+        {
+            if (el == nullptr)
+                return;
+            const auto ap = el->getStringAttribute("audioFile");
+            if (ap.isNotEmpty())
+            {
+                juce::File f(ap);
+                if (f.existsAsFile() && f.isAChildOf(packDir))
+                    el->setAttribute("audioFile", f.getRelativePathFrom(packDir).replaceCharacter('\\', '/'));
+            }
+        };
+        for (auto* laneEl : xml->getChildWithTagNameIterator("LANE"))
+        {
+            for (auto* cEl : laneEl->getChildWithTagNameIterator("CLIP"))
+                rewriteRelative(cEl);
+            if (auto* seqRoot = laneEl->getChildByName("SEQUENCES"))
+                for (auto* sEl : seqRoot->getChildWithTagNameIterator("SLOT"))
+                    rewriteRelative(sEl);
+        }
+        xml->writeTo(projFile);
+    }
+
+    savedProjectFileOut = projFile;
+    if (copiedAudioCountOut != nullptr) *copiedAudioCountOut = copiedAudio;
+    if (exportedMidiCountOut != nullptr) *exportedMidiCountOut = exportedMidi;
+    return true;
+}
+
 bool StudioEngine::loadProject(const juce::File& file)
 {
     const auto xml = juce::XmlDocument::parse(file);
     if (xml == nullptr || !xml->hasTagName("FKSPROJECT"))
         return false;
+
+    const juce::File projectDir = file.getParentDirectory();
+    auto resolveProjectAsset = [&projectDir](const juce::String& pathStr) -> juce::File
+    {
+        if (pathStr.isEmpty())
+            return {};
+        if (juce::File::isAbsolutePath(pathStr))
+        {
+            juce::File abs(pathStr);
+            if (abs.existsAsFile())
+                return abs;
+            const juce::File local = projectDir.getChildFile("Audio").getChildFile(abs.getFileName());
+            if (local.existsAsFile())
+                return local;
+            return abs;
+        }
+        return projectDir.getChildFile(pathStr);
+    };
 
     stop();
     clearUndoHistory();
@@ -4362,7 +4585,7 @@ bool StudioEngine::loadProject(const juce::File& file)
             const auto audioPath = c->getStringAttribute("audioFile");
             if (audioPath.isNotEmpty())
             {
-                juce::File af(audioPath);
+                juce::File af = resolveProjectAsset(audioPath);
                 if (af.existsAsFile())
                 {
                     std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(af));
@@ -4424,7 +4647,7 @@ bool StudioEngine::loadProject(const juce::File& file)
                 const auto audioPath = se->getStringAttribute("audioFile");
                 if (audioPath.isNotEmpty())
                 {
-                    juce::File af(audioPath);
+                    juce::File af = resolveProjectAsset(audioPath);
                     if (af.existsAsFile())
                     {
                         std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(af));
