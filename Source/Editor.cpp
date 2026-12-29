@@ -1599,13 +1599,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         {
             processor.requestTrackPlay(track);
             refreshTrackPlaybackButtons();
-    for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
-    {
-        const float peak = processor.consumeTrackPeak(track);
-        trackFaderLnfs[static_cast<size_t>(track)].setCapColour(trackColour(track));
-        trackMeters[static_cast<size_t>(track)].setLevel(peak);
-    }
-    refreshMidiTargetList();
+            refreshMidiTargetList();
         };
         addAndMakeVisible(trackPlayButtons[index]);
 
@@ -2650,6 +2644,12 @@ void FrankensteinAudioProcessorEditor::refreshSampleEditLabels()
 void FrankensteinAudioProcessorEditor::timerCallback()
 {
     refreshTrackPlaybackButtons();
+    for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
+    {
+        const float peak = processor.consumeTrackPeak(track);
+        trackFaderLnfs[static_cast<size_t>(track)].setCapColour(trackColour(track));
+        trackMeters[static_cast<size_t>(track)].setLevel(peak);
+    }
     refreshClipIterations();
     const auto selected = juce::jlimit(0, FrankensteinAudioProcessor::patternCount - 1, patternBox.getSelectedId() - 1);
     const auto playing = processor.getPlayingPattern();
