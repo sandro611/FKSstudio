@@ -489,7 +489,7 @@ private:
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
-    static void styleSlider(juce::Slider& slider, const juce::String& suffix = {});
+    void styleSlider(juce::Slider& slider, const juce::String& suffix = {});
     static void styleLabel(juce::Label& label, const juce::String& text);
     static void styleCombo(juce::ComboBox& combo);
     void refreshSampleControls();
