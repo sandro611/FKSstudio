@@ -537,6 +537,7 @@ public:
     juce::String getClockOutputId() const { return clockOutId; }
     // Poll OS MIDI devices for hot-plug/power-on and auto-reconnect assigned ports.
     void pollMidiDevices();
+    void saveSettings() const;
 
     // External DJ controller connection and MIDI Learn mapping
     struct DjMidiMapping
@@ -632,7 +633,6 @@ private:
     void loadKnownPlugins();
     void saveKnownPlugins() const;
     void loadSettings();
-    void saveSettings() const;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void handleIncomingMidiMessage(juce::MidiInput* source, const juce::MidiMessage& message) override;
 

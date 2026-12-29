@@ -2399,150 +2399,6 @@ void StudioEngine::setClockOutput(const juce::String& deviceIdentifier)
     }
 }
 
-void StudioEngine::pollMidiDevices()
-{
-    const auto inDevs = juce::MidiInput::getAvailableDevices();
-    const auto outDevs = juce::MidiOutput::getAvailableDevices();
-
-    auto findDeviceName = [](const juce::Array<juce::MidiDeviceInfo>& devs,
-                             const juce::String& id) -> juce::String
-    {
-        for (const auto& d : devs)
-            if (d.identifier == id)
-                return d.name;
-        return {};
-    };
-    auto hasDevice = [](const juce::Array<juce::MidiDeviceInfo>& devs,
-                        const juce::String& id) -> bool
-    {
-        for (const auto& d : devs)
-            if (d.identifier == id)
-                return true;
-        return false;
-    };
-
-    // Detect whether the available input/output list changed (power-on, unplug, replug)
-    juce::StringArray curInIds, curOutIds;
-    for (const auto& d : inDevs)  curInIds.add(d.identifier);
-    for (const auto& d : outDevs) curOutIds.add(d.identifier);
-    const bool inListChanged  = (curInIds != lastKnownMidiInIds);
-    const bool outListChanged = (curOutIds != lastKnownMidiOutIds);
-    lastKnownMidiInIds = curInIds;
-    lastKnownMidiOutIds = curOutIds;
-
-    // 1. MIDI Clock In
-    if (clockInId.isNotEmpty())
-    {
-        const bool present = hasDevice(inDevs, clockInId);
-        if (present && (clockIn == nullptr || inListChanged))
-        {
-            if (clockIn == nullptr)
-            {
-                clockIn = juce::MidiInput::openDevice(clockInId, this);
-                if (clockIn != nullptr)
-                {
-                    clockIn->start();
-                    followingClock.store(true);
-                }
-            }
-        }
-        else if (!present && clockIn != nullptr)
-        {
-            clockIn->stop();
-            clockIn.reset();
-            followingClock.store(false);
-        }
-    }
-
-    // 2. MIDI Clock Out
-    if (clockOutId.isNotEmpty())
-    {
-        const bool present = hasDevice(outDevs, clockOutId);
-        if (present && clockOut == nullptr)
-        {
-            clockOut = juce::MidiOutput::openDevice(clockOutId);
-            if (clockOut != nullptr)
-                clockOut->startBackgroundThread();
-        }
-        else if (!present && clockOut != nullptr)
-        {
-            clockOut.reset();
-        }
-    }
-
-    // 3. External DJ Controller
-    if (djControllerId.isNotEmpty())
-    {
-        const bool present = hasDevice(inDevs, djControllerId);
-        if (djControllerBridge == nullptr)
-            djControllerBridge = std::make_unique<DjControllerBridge>(*this);
-        if (present && djControllerBridge->input == nullptr)
-        {
-            if (djControllerBridge->open(djControllerId))
-            {
-                const auto name = findDeviceName(inDevs, djControllerId);
-                djControllerStatus = name.isNotEmpty() ? ("Connected: " + name) : "Connected";
-            }
-        }
-        else if (!present && djControllerBridge->input != nullptr)
-        {
-            djControllerBridge->close();
-            djControllerStatus = "Device disconnected (waiting...)";
-        }
-    }
-
-    // 4. Per-lane MIDI In / Out (keep saved IDs across disconnects for auto-reconnect)
-    const juce::ScopedLock scoped(lanesLock);
-    for (auto& lanePtr : lanes)
-    {
-        if (lanePtr == nullptr)
-            continue;
-        auto& lane = *lanePtr;
-
-        if (lane.midiInId.isNotEmpty())
-        {
-            const bool present = hasDevice(inDevs, lane.midiInId);
-            if (present && lane.midiIn == nullptr)
-            {
-                lane.midiInCallback = std::make_unique<LaneMidiReceiver>(lane);
-                lane.midiIn = juce::MidiInput::openDevice(lane.midiInId, lane.midiInCallback.get());
-                if (lane.midiIn != nullptr)
-                {
-                    lane.midiIn->start();
-                    if (lane.type == LaneType::midi || lane.type == LaneType::vst)
-                        lane.inputMonitor.store(true);
-                }
-                else
-                {
-                    lane.midiInCallback.reset();
-                }
-            }
-            else if (!present && lane.midiIn != nullptr)
-            {
-                lane.midiIn->stop();
-                lane.midiIn.reset();
-                lane.midiInCallback.reset();
-            }
-        }
-
-        if (lane.midiOutId.isNotEmpty())
-        {
-            const bool present = hasDevice(outDevs, lane.midiOutId);
-            if (present && lane.midiOut == nullptr)
-            {
-                lane.midiOut = juce::MidiOutput::openDevice(lane.midiOutId);
-                if (lane.midiOut != nullptr)
-                    lane.midiOut->startBackgroundThread();
-            }
-            else if (!present && lane.midiOut != nullptr)
-            {
-                lane.midiOut.reset();
-            }
-        }
-    }
-    (void) outListChanged;
-}
-
 struct StudioEngine::DjControllerBridge final : public juce::MidiInputCallback
 {
     StudioEngine& owner;
@@ -2704,6 +2560,151 @@ void StudioEngine::setDjControllerInput(const juce::String& deviceIdentifier)
     }
     saveSettings();
 }
+
+void StudioEngine::pollMidiDevices()
+{
+    const auto inDevs = juce::MidiInput::getAvailableDevices();
+    const auto outDevs = juce::MidiOutput::getAvailableDevices();
+
+    auto findDeviceName = [](const juce::Array<juce::MidiDeviceInfo>& devs,
+                             const juce::String& id) -> juce::String
+    {
+        for (const auto& d : devs)
+            if (d.identifier == id)
+                return d.name;
+        return {};
+    };
+    auto hasDevice = [](const juce::Array<juce::MidiDeviceInfo>& devs,
+                        const juce::String& id) -> bool
+    {
+        for (const auto& d : devs)
+            if (d.identifier == id)
+                return true;
+        return false;
+    };
+
+    // Detect whether the available input/output list changed (power-on, unplug, replug)
+    juce::StringArray curInIds, curOutIds;
+    for (const auto& d : inDevs)  curInIds.add(d.identifier);
+    for (const auto& d : outDevs) curOutIds.add(d.identifier);
+    const bool inListChanged  = (curInIds != lastKnownMidiInIds);
+    const bool outListChanged = (curOutIds != lastKnownMidiOutIds);
+    lastKnownMidiInIds = curInIds;
+    lastKnownMidiOutIds = curOutIds;
+
+    // 1. MIDI Clock In
+    if (clockInId.isNotEmpty())
+    {
+        const bool present = hasDevice(inDevs, clockInId);
+        if (present && (clockIn == nullptr || inListChanged))
+        {
+            if (clockIn == nullptr)
+            {
+                clockIn = juce::MidiInput::openDevice(clockInId, this);
+                if (clockIn != nullptr)
+                {
+                    clockIn->start();
+                    followingClock.store(true);
+                }
+            }
+        }
+        else if (!present && clockIn != nullptr)
+        {
+            clockIn->stop();
+            clockIn.reset();
+            followingClock.store(false);
+        }
+    }
+
+    // 2. MIDI Clock Out
+    if (clockOutId.isNotEmpty())
+    {
+        const bool present = hasDevice(outDevs, clockOutId);
+        if (present && clockOut == nullptr)
+        {
+            clockOut = juce::MidiOutput::openDevice(clockOutId);
+            if (clockOut != nullptr)
+                clockOut->startBackgroundThread();
+        }
+        else if (!present && clockOut != nullptr)
+        {
+            clockOut.reset();
+        }
+    }
+
+    // 3. External DJ Controller
+    if (djControllerId.isNotEmpty())
+    {
+        const bool present = hasDevice(inDevs, djControllerId);
+        if (djControllerBridge == nullptr)
+            djControllerBridge = std::make_unique<DjControllerBridge>(*this);
+        if (present && djControllerBridge->input == nullptr)
+        {
+            if (djControllerBridge->open(djControllerId))
+            {
+                const auto name = findDeviceName(inDevs, djControllerId);
+                djControllerStatus = name.isNotEmpty() ? ("Connected: " + name) : "Connected";
+            }
+        }
+        else if (!present && djControllerBridge->input != nullptr)
+        {
+            djControllerBridge->close();
+            djControllerStatus = "Device disconnected (waiting...)";
+        }
+    }
+
+    // 4. Per-lane MIDI In / Out (keep saved IDs across disconnects for auto-reconnect)
+    const juce::ScopedLock scoped(lanesLock);
+    for (auto& lanePtr : lanes)
+    {
+        if (lanePtr == nullptr)
+            continue;
+        auto& lane = *lanePtr;
+
+        if (lane.midiInId.isNotEmpty())
+        {
+            const bool present = hasDevice(inDevs, lane.midiInId);
+            if (present && lane.midiIn == nullptr)
+            {
+                lane.midiInCallback = std::make_unique<LaneMidiReceiver>(lane);
+                lane.midiIn = juce::MidiInput::openDevice(lane.midiInId, lane.midiInCallback.get());
+                if (lane.midiIn != nullptr)
+                {
+                    lane.midiIn->start();
+                    if (lane.type == LaneType::midi || lane.type == LaneType::vst)
+                        lane.inputMonitor.store(true);
+                }
+                else
+                {
+                    lane.midiInCallback.reset();
+                }
+            }
+            else if (!present && lane.midiIn != nullptr)
+            {
+                lane.midiIn->stop();
+                lane.midiIn.reset();
+                lane.midiInCallback.reset();
+            }
+        }
+
+        if (lane.midiOutId.isNotEmpty())
+        {
+            const bool present = hasDevice(outDevs, lane.midiOutId);
+            if (present && lane.midiOut == nullptr)
+            {
+                lane.midiOut = juce::MidiOutput::openDevice(lane.midiOutId);
+                if (lane.midiOut != nullptr)
+                    lane.midiOut->startBackgroundThread();
+            }
+            else if (!present && lane.midiOut != nullptr)
+            {
+                lane.midiOut.reset();
+            }
+        }
+    }
+    (void) outListChanged;
+}
+
 
 void StudioEngine::beginDjMidiLearn(const juce::String& targetId)
 {
