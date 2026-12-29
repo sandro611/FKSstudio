@@ -1533,9 +1533,10 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         clip.setTooltip("Launch Cell " + juce::String(pattern + 1) + " / Pattern " + juce::String(pattern + 1));
         clip.setClickingTogglesState(true);
         clip.setColour(juce::TextButton::buttonColourId, panelRaised);
-        clip.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.55f));
+        clip.setColour(juce::TextButton::buttonOnColourId, accent);
         clip.setColour(juce::TextButton::textColourOffId, textColour);
-        clip.setColour(juce::TextButton::textColourOnId, accent);
+        clip.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff0d1014));
+        clip.setLookAndFeel(&dustyPadLnf);
         addAndMakeVisible(clip);
         clip.onClick = [this, pattern]
         {
@@ -1557,7 +1558,8 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
             sq.setColour(juce::TextButton::buttonColourId, panel);
             sq.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.30f));
             sq.setColour(juce::TextButton::textColourOffId, dimText);
-            sq.setColour(juce::TextButton::textColourOnId, textColour);
+            sq.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff0d1014));
+            sq.setLookAndFeel(&dustyIterLnf);
             sq.setClickingTogglesState(false);
             sq.onClick = [this, pattern, iter]
             {
@@ -1597,6 +1599,16 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         {
             processor.requestTrackPlay(track);
             refreshTrackPlaybackButtons();
+    std::array<float, 256> meterSamples {};
+    for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
+    {
+        processor.copyScope(track, meterSamples.data(), static_cast<int>(meterSamples.size()));
+        float peak = 0.0f;
+        for (float v : meterSamples)
+            peak = juce::jmax(peak, std::abs(v));
+        trackFaderLnfs[static_cast<size_t>(track)].setCapColour(trackColour(track));
+        trackMeters[static_cast<size_t>(track)].setLevel(peak);
+    }
     refreshMidiTargetList();
         };
         addAndMakeVisible(trackPlayButtons[index]);
@@ -1611,7 +1623,10 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         addAndMakeVisible(trackStopButtons[index]);
         trackGains[index].setRange(0.0, 1.0, 0.001);
         styleSlider(trackGains[index]);
+        trackFaderLnfs[index].setCapColour(trackColour(track));
+        trackGains[index].setLookAndFeel(&trackFaderLnfs[index]);
         addAndMakeVisible(trackGains[index]);
+        addAndMakeVisible(trackMeters[index]);
         trackMutes[index].setButtonText("M");
         trackMutes[index].setTooltip("Mute this sample track");
         trackMutes[index].setColour(juce::ToggleButton::textColourId, dimText);
@@ -2389,6 +2404,13 @@ void FrankensteinAudioProcessorEditor::remapColours()
 }
 FrankensteinAudioProcessorEditor::~FrankensteinAudioProcessorEditor()
 {
+    for (auto& s : trackGains)
+        s.setLookAndFeel(nullptr);
+    for (auto& c : clipButtons)
+        c.setLookAndFeel(nullptr);
+    for (auto& row : clipIterButtons)
+        for (auto& sq : row)
+            sq.setLookAndFeel(nullptr);
     stopTimer();
     auto& editors = liveEditors();
     editors.erase(std::remove(editors.begin(), editors.end(), this), editors.end());
@@ -3092,14 +3114,23 @@ void FrankensteinAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(background);
     const auto width = static_cast<float>(getWidth() - 28);
-    g.setColour(panel);
-    g.fillRoundedRectangle(14.0f, 10.0f, width, 48.0f, 6.0f);
-    g.fillRoundedRectangle(14.0f, 62.0f, width, 52.0f, 6.0f);
-    g.fillRoundedRectangle(14.0f, 118.0f, width, 52.0f, 6.0f);
-    g.fillRoundedRectangle(14.0f, 178.0f, width, 56.0f, 6.0f);
-    g.fillRoundedRectangle(14.0f, 240.0f, width, 34.0f, 6.0f);
-    g.fillRoundedRectangle(14.0f, 282.0f, width, 100.0f, 6.0f);
-    g.fillRoundedRectangle(14.0f, 390.0f, width, 158.0f, 6.0f);
+    const auto drawCard = [&](float y, float h)
+    {
+        const juce::Rectangle<float> r(14.0f, y, width, h);
+        g.setColour(panel);
+        g.fillRoundedRectangle(r, 6.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.04f));
+        g.drawHorizontalLine(static_cast<int>(y + 1.0f), r.getX() + 6.0f, r.getRight() - 6.0f);
+        g.setColour(lineColour.withAlpha(0.85f));
+        g.drawRoundedRectangle(r.reduced(0.5f), 6.0f, 1.0f);
+    };
+    drawCard(10.0f,  48.0f);
+    drawCard(62.0f,  52.0f);
+    drawCard(118.0f, 52.0f);
+    drawCard(178.0f, 56.0f);
+    drawCard(240.0f, 34.0f);
+    drawCard(282.0f, 100.0f);
+    drawCard(390.0f, 158.0f);
     g.setColour(accent);
     g.fillRoundedRectangle(22.0f, 20.0f, 3.0f, 26.0f, 1.5f);
 }
@@ -3156,7 +3187,9 @@ void FrankensteinAudioProcessorEditor::resized()
         trackStopButtons[index].setBounds(x + trackWidth - 22, 188, 19, 16);
         trackMutes[index].setBounds(x + 3, 206, 26, 25);
         trackSolos[index].setBounds(x + 29, 206, 26, 25);
-        trackGains[index].setBounds(x + 57, 205, juce::jmax(30, trackWidth - 63), 26);
+        const int faderW = juce::jmax(30, trackWidth - 63);
+        trackGains[index].setBounds(x + 57, 204, faderW, 17);
+        trackMeters[index].setBounds(x + 57, 223, faderW, 8);
     }
     clipLabel.setBounds(left, 246, 124, 14);
     muteMemoButton.setBounds(left, 266, 42, 16);

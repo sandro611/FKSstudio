@@ -263,6 +263,199 @@ private:
 };
 
 //==============================================================================
+class TrackerFaderLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void setCapColour(juce::Colour c) noexcept { capColour = c; }
+
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float, float,
+                          const juce::Slider::SliderStyle style, juce::Slider&) override
+    {
+        if (style != juce::Slider::LinearHorizontal)
+            return;
+
+        const float fx = static_cast<float>(x);
+        const float fw = static_cast<float>(width);
+        const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+        const float trackLeft = fx + 5.0f;
+        const float trackRight = fx + fw - 5.0f;
+        const float trackW = juce::jmax(4.0f, trackRight - trackLeft);
+
+        // Recessed tick marks above and below slot (matching Mixer fader style)
+        g.setColour(lineColour.brighter(0.28f));
+        for (int i = 0; i <= 4; ++i)
+        {
+            const float tx = trackLeft + trackW * (static_cast<float>(i) / 4.0f);
+            const float tickLen = (i == 2) ? 4.2f : 2.6f;
+            g.drawVerticalLine(static_cast<int>(std::round(tx)), cy - 3.0f - tickLen, cy - 3.0f);
+            g.drawVerticalLine(static_cast<int>(std::round(tx)), cy + 3.0f, cy + 3.0f + tickLen);
+        }
+
+        // Dark recessed fader slot
+        const juce::Rectangle<float> slot(trackLeft, cy - 2.0f, trackW, 4.0f);
+        g.setColour(panelRaised.brighter(0.10f));
+        g.fillRoundedRectangle(slot, 2.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(slot, 2.0f, 0.7f);
+
+        // Rounded rectangular fader cap with dark center slit
+        const float capW = 9.0f;
+        const float capH = juce::jmin(static_cast<float>(height) - 2.0f, 14.0f);
+        const float clampedPos = juce::jlimit(trackLeft, trackRight, sliderPos);
+        const juce::Rectangle<float> cap(clampedPos - capW * 0.5f, cy - capH * 0.5f, capW, capH);
+        g.setColour(capColour);
+        g.fillRoundedRectangle(cap, 2.2f);
+        g.setColour(juce::Colour(0xff0d1014));
+        g.drawLine(clampedPos, cap.getY() + 2.2f, clampedPos, cap.getBottom() - 2.2f, 1.3f);
+    }
+
+private:
+    juce::Colour capColour { 0xff7ae51f };
+};
+
+class DustyPadLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void drawButtonBackground(juce::Graphics& g, juce::Button& btn,
+                              const juce::Colour&, bool highlighted, bool down) override
+    {
+        const auto b = btn.getLocalBounds().toFloat().reduced(0.5f);
+        const bool on = btn.getToggleState();
+        const bool playing = btn.getButtonText().startsWith(">");
+        const float radius = 3.5f;
+
+        if (on)
+        {
+            juce::ColourGradient grad(accent.brighter(down ? -0.10f : (highlighted ? 0.14f : 0.06f)),
+                                      b.getX(), b.getY(),
+                                      accent.darker(down ? 0.28f : 0.16f),
+                                      b.getX(), b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, radius);
+
+            // Top specular highlight
+            g.setColour(juce::Colours::white.withAlpha(0.20f));
+            g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
+
+            g.setColour(accent.brighter(0.28f));
+            g.drawRoundedRectangle(b, radius, 1.0f);
+        }
+        else
+        {
+            const auto baseTop = panelRaised.brighter(down ? 0.16f : (highlighted ? 0.10f : 0.04f));
+            const auto baseBot = background.brighter(0.06f);
+            juce::ColourGradient grad(baseTop, b.getX(), b.getY(), baseBot, b.getX(), b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, radius);
+
+            // Subtle hardware top bevel
+            g.setColour(juce::Colours::white.withAlpha(highlighted ? 0.10f : 0.05f));
+            g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
+
+            g.setColour(playing ? accent.withAlpha(0.85f) : (highlighted ? lineColour.brighter(0.32f) : lineColour));
+            g.drawRoundedRectangle(b, radius, playing ? 1.2f : 0.9f);
+        }
+
+        // DustyDeck-style slim top LED slot
+        const float ledW = juce::jmin(18.0f, b.getWidth() * 0.42f);
+        const juce::Rectangle<float> led(b.getCentreX() - ledW * 0.5f, b.getY() + 2.5f, ledW, 2.2f);
+        g.setColour(on ? juce::Colour(0xff0d1014).withAlpha(0.75f)
+                       : (playing ? accent : background.darker(0.30f)));
+        g.fillRoundedRectangle(led, 1.1f);
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& btn, bool highlighted, bool) override
+    {
+        const bool on = btn.getToggleState();
+        const bool playing = btn.getButtonText().startsWith(">");
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.setColour(on ? juce::Colour(0xff0d1014)
+                       : (playing ? accent : (highlighted ? textColour.brighter(0.15f) : textColour)));
+        auto r = btn.getLocalBounds().withTrimmedTop(4);
+        g.drawFittedText(btn.getButtonText(), r, juce::Justification::centred, 1);
+    }
+};
+
+class DustyIterLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void drawButtonBackground(juce::Graphics& g, juce::Button& btn,
+                              const juce::Colour&, bool highlighted, bool down) override
+    {
+        const auto b = btn.getLocalBounds().toFloat().reduced(0.5f);
+        const bool on = btn.getToggleState();
+        const float radius = 2.0f;
+
+        if (on)
+        {
+            g.setColour(accent.brighter(down ? -0.10f : (highlighted ? 0.12f : 0.0f)));
+            g.fillRoundedRectangle(b, radius);
+            g.setColour(accent.brighter(0.25f));
+            g.drawRoundedRectangle(b, radius, 0.8f);
+        }
+        else
+        {
+            g.setColour(background.brighter(down ? 0.18f : (highlighted ? 0.12f : 0.04f)));
+            g.fillRoundedRectangle(b, radius);
+            g.setColour(highlighted ? lineColour.brighter(0.30f) : lineColour.withAlpha(0.85f));
+            g.drawRoundedRectangle(b, radius, 0.7f);
+        }
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& btn, bool highlighted, bool) override
+    {
+        const bool on = btn.getToggleState();
+        g.setFont(juce::Font(juce::FontOptions(8.2f, juce::Font::bold)));
+        g.setColour(on ? juce::Colour(0xff0d1014) : (highlighted ? textColour : dimText));
+        g.drawFittedText(btn.getButtonText(), btn.getLocalBounds(), juce::Justification::centred, 1);
+    }
+};
+
+class MiniTrackMeter final : public juce::Component
+{
+public:
+    void setLevel(float peak)
+    {
+        const float next = juce::jmax(juce::jlimit(0.0f, 1.0f, peak), smoothed * 0.78f);
+        if (std::abs(next - smoothed) > 0.004f)
+        {
+            smoothed = next;
+            repaint();
+        }
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(background.darker(0.25f));
+        g.fillRoundedRectangle(b, 1.5f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(b.reduced(0.4f), 1.5f, 0.7f);
+
+        const auto inner = b.reduced(1.5f, 1.2f);
+        const int segs = 16;
+        const float gap = 1.0f;
+        const float sw = (inner.getWidth() - gap * static_cast<float>(segs - 1)) / static_cast<float>(segs);
+        if (sw <= 0.5f)
+            return;
+
+        for (int s = 0; s < segs; ++s)
+        {
+            const float sx = inner.getX() + static_cast<float>(s) * (sw + gap);
+            const float thr = static_cast<float>(s + 1) / static_cast<float>(segs);
+            const juce::Colour litCol = (s >= 14) ? juce::Colour(0xffe63946)
+                                      : (s >= 11) ? juce::Colour(0xffffb703)
+                                                  : accent;
+            g.setColour(smoothed >= thr ? litCol : panelRaised.brighter(0.02f));
+            g.fillRoundedRectangle(sx, inner.getY(), sw, inner.getHeight(), 0.6f);
+        }
+    }
+
+private:
+    float smoothed = 0.0f;
+};
+
 class FrankensteinAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                                public juce::FileDragAndDropTarget,
                                                private juce::Timer
@@ -359,6 +552,8 @@ private:
     juce::ToggleButton hostSyncButton { "HOST SYNC" };
     juce::ComboBox patternBox;
     std::array<juce::TextButton, FrankensteinAudioProcessor::patternCount> clipButtons;
+    DustyPadLookAndFeel dustyPadLnf;
+    DustyIterLookAndFeel dustyIterLnf;
     struct IterationSquareButton : public juce::TextButton
     {
         std::function<void()> onRightClick;
@@ -497,6 +692,8 @@ private:
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;
+    std::array<TrackerFaderLookAndFeel, FrankensteinAudioProcessor::channelCount> trackFaderLnfs;
+    std::array<MiniTrackMeter, FrankensteinAudioProcessor::channelCount> trackMeters;
     std::array<LetterToggle, FrankensteinAudioProcessor::channelCount> trackMutes;
     std::array<LetterToggle, FrankensteinAudioProcessor::channelCount> trackSolos;
     std::array<juce::TextButton, FrankensteinAudioProcessor::channelCount> trackPlayButtons;
