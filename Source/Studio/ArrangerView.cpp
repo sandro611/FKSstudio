@@ -15,6 +15,79 @@ juce::Colour laneTypeColour(LaneType type)
     }
     return accent;
 }
+
+struct ArrangerRow
+{
+    int laneIndex = -1;
+    int subTrack = -1; // -1 = main lane row, 0..7 = Tracker sub-lane
+    int y = 0;
+    int height = 0;
+};
+
+std::vector<ArrangerRow> buildArrangerRows(const StudioEngine& engine)
+{
+    std::vector<ArrangerRow> rows;
+    int y = TimelineCanvas::rulerHeight;
+    const int nLanes = engine.getNumLanes();
+    for (int i = 0; i < nLanes; ++i)
+    {
+        rows.push_back({ i, -1, y, TimelineCanvas::laneHeight });
+        y += TimelineCanvas::laneHeight;
+        if (const auto* lane = engine.getLane(i); lane != nullptr && lane->type == LaneType::tracker && lane->processor != nullptr)
+        {
+            for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+            {
+                if (lane->processor->trackHasData(ch))
+                {
+                    rows.push_back({ i, ch, y, TimelineCanvas::subLaneHeight });
+                    y += TimelineCanvas::subLaneHeight;
+                }
+            }
+        }
+    }
+    return rows;
+}
+
+int totalRowsHeight(const std::vector<ArrangerRow>& rows)
+{
+    if (rows.empty())
+        return TimelineCanvas::rulerHeight;
+    return rows.back().y + rows.back().height;
+}
+
+int mainLaneY(const std::vector<ArrangerRow>& rows, int laneIndex)
+{
+    for (const auto& r : rows)
+        if (r.laneIndex == laneIndex && r.subTrack < 0)
+            return r.y;
+    return TimelineCanvas::rulerHeight + laneIndex * TimelineCanvas::laneHeight;
+}
+
+int rowIndexAtY(const std::vector<ArrangerRow>& rows, int y)
+{
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (y >= rows[i].y && y < rows[i].y + rows[i].height)
+            return static_cast<int>(i);
+    return -1;
+}
+
+uint64_t computeSubTrackSignature(const StudioEngine& engine)
+{
+    uint64_t sig = 14695981039346656037ULL;
+    const int nLanes = engine.getNumLanes();
+    for (int i = 0; i < nLanes; ++i)
+    {
+        const auto* lane = engine.getLane(i);
+        uint8_t mask = 0;
+        if (lane != nullptr && lane->type == LaneType::tracker && lane->processor != nullptr)
+            for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+                if (lane->processor->trackHasData(ch))
+                    mask |= static_cast<uint8_t>(1u << ch);
+        sig ^= static_cast<uint64_t>(mask);
+        sig *= 1099511628211ULL;
+    }
+    return sig;
+}
 } // namespace
 
 namespace
@@ -63,10 +136,11 @@ TimelineCanvas::TimelineCanvas(StudioEngine& engineToUse) : engine(engineToUse)
 
 void TimelineCanvas::refreshSize()
 {
-    const auto lanes = juce::jmax(1, engine.getNumLanes());
+    const auto rows = buildArrangerRows(engine);
     const int totalBeats = currentTimelineBeats();
     const int targetW = juce::roundToInt(totalBeats * pixelsPerBeat);
-    const int targetH = rulerHeight + lanes * laneHeight + 48;
+    const int targetH = juce::jmax(rulerHeight + laneHeight, totalRowsHeight(rows)) + 48;
+    shownSubTrackSig = computeSubTrackSignature(engine);
     if (getWidth() != targetW || getHeight() != targetH)
         setSize(targetW, targetH);
     repaint();
@@ -74,6 +148,17 @@ void TimelineCanvas::refreshSize()
 
 void TimelineCanvas::timerCallback()
 {
+    const uint64_t curSubSig = computeSubTrackSignature(engine);
+    if (curSubSig != shownSubTrackSig)
+    {
+        shownSubTrackSig = curSubSig;
+        if (onSubLanesChanged)
+            onSubLanesChanged();
+        else
+            refreshSize();
+        return;
+    }
+
     if (shownTheme != currentColourTheme || shownAccent != accent || shownLaneCount != engine.getNumLanes())
     {
         shownTheme = currentColourTheme;
@@ -136,7 +221,8 @@ void TimelineCanvas::paint(juce::Graphics& g)
             g.setColour(bandCol.withAlpha(lOn ? 0.30f : 0.16f));
             g.fillRect(lx0, 0, lx1 - lx0, rulerHeight - 1);
             g.setColour(bandCol.withAlpha(lOn ? 0.07f : 0.02f));
-            g.fillRect(lx0, rulerHeight, lx1 - lx0, laneCount * laneHeight);
+            const int loopRowsBottom = totalRowsHeight(buildArrangerRows(engine));
+            g.fillRect(lx0, rulerHeight, lx1 - lx0, juce::jmax(0, loopRowsBottom - rulerHeight));
 
             g.setColour(bandCol.withAlpha(lOn ? 0.95f : 0.55f));
             g.fillRect(lx0, 0, 2, rulerHeight);
@@ -161,17 +247,28 @@ void TimelineCanvas::paint(juce::Graphics& g)
     g.setColour(lineColour);
     g.drawHorizontalLine(rulerHeight - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
 
-    // Lane rows.
-    for (int lane = 0; lane < laneCount; ++lane)
+    // Lane rows and Tracker sub-lane rows.
+    const auto rows = buildArrangerRows(engine);
+    const int rowsBottom = totalRowsHeight(rows);
+    for (const auto& r : rows)
     {
-        const auto y = rulerHeight + lane * laneHeight;
-        if (lane % 2 == 1)
+        if (r.subTrack >= 0)
         {
-            g.setColour(panel.withAlpha(0.5f));
-            g.fillRect(clip.getX(), y, clip.getWidth(), laneHeight);
+            g.setColour(background.darker(0.18f));
+            g.fillRect(clip.getX(), r.y, clip.getWidth(), r.height);
+            g.setColour(lineColour.withAlpha(0.45f));
+            g.drawHorizontalLine(r.y + r.height - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
         }
-        g.setColour(lineColour);
-        g.drawHorizontalLine(y + laneHeight - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
+        else
+        {
+            if (r.laneIndex % 2 == 1)
+            {
+                g.setColour(panel.withAlpha(0.5f));
+                g.fillRect(clip.getX(), r.y, clip.getWidth(), r.height);
+            }
+            g.setColour(lineColour);
+            g.drawHorizontalLine(r.y + r.height - 1, static_cast<float>(clip.getX()), static_cast<float>(clip.getRight()));
+        }
     }
 
     // Grid: a line per bar (respecting selected time signature), and per beat unit when zoomed in.
@@ -187,7 +284,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
             if (b < 0.0) continue;
             const auto x = xForBeat(b);
             g.drawVerticalLine(x, static_cast<float>(rulerHeight - 8),
-                               static_cast<float>(rulerHeight + laneCount * laneHeight));
+                               static_cast<float>(rowsBottom));
         }
     }
     const int firstBar = juce::jmax(0, static_cast<int>(std::floor(static_cast<double>(firstBeat) / barLen)));
@@ -197,7 +294,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
         const double b = static_cast<double>(barIdx) * barLen;
         const auto x = xForBeat(b);
         g.setColour(lineColour.brighter(0.25f));
-        g.drawVerticalLine(x, 0.0f, static_cast<float>(rulerHeight + laneCount * laneHeight));
+        g.drawVerticalLine(x, 0.0f, static_cast<float>(rowsBottom));
         const int bar = barIdx + 1;
         if (pixelsPerBeat * barLen >= 26.0 || bar % 4 == 1)
         {
@@ -436,12 +533,58 @@ void TimelineCanvas::paint(juce::Graphics& g)
         }
     }
 
+    // Tracker sub-lane clip previews (per-track routing activity).
+    for (const auto& r : rows)
+    {
+        if (r.subTrack < 0)
+            continue;
+        auto* laneObject = engine.getLane(r.laneIndex);
+        if (laneObject == nullptr || laneObject->processor == nullptr)
+            continue;
+        const bool muted = laneObject->processor->isTrackMuted(r.subTrack);
+        const auto subCol = trackColour(r.subTrack).withAlpha(muted ? 0.35f : 1.0f);
+        const int patLen = juce::jmax(1, laneObject->processor->getPatternLength());
+        for (const auto& c : *laneObject->getClips())
+        {
+            if (!laneObject->processor->trackHasDataInPattern(c.pattern, r.subTrack))
+                continue;
+            const auto x = xForBeat(c.startBeat);
+            const auto w = juce::jmax(3, xForBeat(c.endBeat()) - x);
+            if (x > clip.getRight() || x + w < clip.getX())
+                continue;
+            const juce::Rectangle<float> subRect(static_cast<float>(x),
+                                                 static_cast<float>(r.y + 3),
+                                                 static_cast<float>(w - 1),
+                                                 static_cast<float>(r.height - 6));
+            g.setColour(subCol.withAlpha(muted ? 0.10f : 0.22f));
+            g.fillRoundedRectangle(subRect, 2.5f);
+            g.setColour(subCol.withAlpha(muted ? 0.35f : 0.72f));
+            g.drawRoundedRectangle(subRect.reduced(0.5f), 2.5f, 1.0f);
+
+            // Mini step activity bars inside sub-lane clip.
+            for (int line = 0; line < patLen; ++line)
+            {
+                const auto cell = laneObject->processor->getCell(c.pattern, r.subTrack, line);
+                if (cell.note >= 0 || cell.command.command != FrankensteinAudioProcessor::CmdNone)
+                {
+                    const float t = static_cast<float>(line) / static_cast<float>(patLen);
+                    const float sx = subRect.getX() + 2.0f + t * juce::jmax(1.0f, subRect.getWidth() - 4.0f);
+                    const float sw = juce::jmax(1.5f, (subRect.getWidth() - 4.0f) / static_cast<float>(patLen) - 0.5f);
+                    g.setColour(subCol.withAlpha(cell.note >= 0 ? 0.90f : 0.55f));
+                    const float hFrac = cell.note >= 0 ? juce::jlimit(0.28f, 0.9f, cell.velocity / 127.0f) : 0.35f;
+                    const float bh = (subRect.getHeight() - 4.0f) * hFrac;
+                    g.fillRect(sx, subRect.getBottom() - 2.0f - bh, sw, bh);
+                }
+            }
+        }
+    }
+
     // File drag-and-drop highlight on target audio lane.
     if (fileDragActive && fileDropLane != -1)
     {
         const int yTop = (fileDropLane == -2)
-            ? rulerHeight + engine.getNumLanes() * laneHeight
-            : rulerHeight + fileDropLane * laneHeight;
+            ? rowsBottom
+            : mainLaneY(rows, fileDropLane);
         const int dropX = xForBeat(fileDropBeat);
         const juce::Rectangle<float> band(static_cast<float>(dropX), static_cast<float>(yTop + 2),
                                           static_cast<float>(juce::jmax(80, xForBeat(fileDropBeat + engine.getBeatsPerBar()) - dropX)),
@@ -598,7 +741,7 @@ void TimelineCanvas::fileDragMove(const juce::StringArray& files, int x, int y)
                 target = rawLane;
         }
     }
-    else if (y >= rulerHeight + engine.getNumLanes() * laneHeight && engine.getNumLanes() < maxLanes)
+    else if (y >= totalRowsHeight(buildArrangerRows(engine)) && engine.getNumLanes() < maxLanes)
     {
         target = -2; // drop in empty space below lanes -> create a new lane
     }
@@ -740,16 +883,20 @@ int TimelineCanvas::laneAtY(int y) const
 {
     if (y < rulerHeight)
         return -1;
-    const auto lane = (y - rulerHeight) / laneHeight;
-    return lane < engine.getNumLanes() ? lane : -1;
+    const auto rows = buildArrangerRows(engine);
+    const int rIdx = rowIndexAtY(rows, y);
+    if (rIdx >= 0)
+        return rows[static_cast<size_t>(rIdx)].laneIndex;
+    return -1;
 }
 
 juce::Rectangle<float> TimelineCanvas::clipRectFor(int laneIndex, const Clip& c) const
 {
+    const auto rows = buildArrangerRows(engine);
     const auto x = xForBeat(c.startBeat);
     const auto w = juce::jmax(3, xForBeat(c.endBeat()) - x);
     return juce::Rectangle<float>(static_cast<float>(x),
-                                 static_cast<float>(rulerHeight + laneIndex * laneHeight + 4),
+                                 static_cast<float>(mainLaneY(rows, laneIndex) + 4),
                                  static_cast<float>(w - 1),
                                  static_cast<float>(laneHeight - 27));
 }
@@ -1842,6 +1989,7 @@ LaneHeaders::LaneHeaders(StudioEngine& engineToUse) : engine(engineToUse)
 void LaneHeaders::rebuild()
 {
     headers.clear();
+    subHeaders.clear();
     removeAllChildren();
 
     for (int i = 0; i < engine.getNumLanes(); ++i)
@@ -1862,6 +2010,7 @@ void LaneHeaders::rebuild()
             if (auto* laneObject = engine.getLane(i))
                 laneObject->name = h->name.getText();
         };
+        header->name.addMouseListener(this, false);
         addAndMakeVisible(header->name);
 
         header->mute.setButtonText("M");
@@ -2227,6 +2376,57 @@ void LaneHeaders::rebuild()
         }
 
         headers.push_back(std::move(header));
+
+        if (lane->type == LaneType::tracker && lane->processor != nullptr)
+        {
+            for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+            {
+                if (!lane->processor->trackHasData(ch))
+                    continue;
+                auto sub = std::make_unique<SubHeader>();
+                sub->laneIndex = i;
+                sub->subTrack = ch;
+                const auto samplePath = lane->processor->getSamplePath(ch);
+                const auto sampleBase = samplePath.isNotEmpty()
+                    ? juce::File(samplePath).getFileNameWithoutExtension()
+                    : juce::String();
+                const juce::String title = sampleBase.isNotEmpty()
+                    ? ("T" + juce::String(ch + 1) + "  " + sampleBase)
+                    : ("T" + juce::String(ch + 1));
+                sub->name.setText(title, juce::dontSendNotification);
+                sub->name.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+                sub->name.setColour(juce::Label::textColourId, trackColour(ch));
+                sub->name.setTooltip("Tracker track " + juce::String(ch + 1));
+                sub->name.addMouseListener(this, false);
+                addAndMakeVisible(sub->name);
+
+                sub->mute.setButtonText("M");
+                sub->mute.setTooltip("Mute Tracker track " + juce::String(ch + 1));
+                sub->mute.setToggleState(lane->processor->isTrackMuted(ch), juce::dontSendNotification);
+                sub->mute.onClick = [this, i, ch, s = sub.get()]
+                {
+                    if (auto* l = engine.getLane(i); l != nullptr && l->processor != nullptr)
+                        l->processor->setTrackMuted(ch, s->mute.getToggleState());
+                    repaint();
+                };
+                sub->mute.setColours(panelRaised, juce::Colour(0xffe09f3e), dimText, textColour);
+                addAndMakeVisible(sub->mute);
+
+                sub->solo.setButtonText("S");
+                sub->solo.setTooltip("Solo Tracker track " + juce::String(ch + 1));
+                sub->solo.setToggleState(lane->processor->isTrackSoloed(ch), juce::dontSendNotification);
+                sub->solo.onClick = [this, i, ch, s = sub.get()]
+                {
+                    if (auto* l = engine.getLane(i); l != nullptr && l->processor != nullptr)
+                        l->processor->setTrackSoloed(ch, s->solo.getToggleState());
+                    repaint();
+                };
+                sub->solo.setColours(panelRaised, accent, dimText, textColour);
+                addAndMakeVisible(sub->solo);
+
+                subHeaders.push_back(std::move(sub));
+            }
+        }
     }
 
     resized();
@@ -2244,10 +2444,39 @@ void LaneHeaders::paint(juce::Graphics& g)
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
     // Pinned + ADD LANE button sits in the top-left ruler corner.
 
-    for (size_t i = 0; i < headers.size(); ++i)
+    const auto rows = buildArrangerRows(engine);
+    for (const auto& r : rows)
     {
-        const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
-        const bool isSel = (static_cast<int>(i) == selectedLane);
+        if (r.subTrack >= 0)
+        {
+            g.setColour(background.darker(0.15f));
+            g.fillRect(0, r.y, getWidth(), r.height);
+            g.setColour(lineColour.withAlpha(0.45f));
+            g.drawHorizontalLine(r.y + r.height - 1, 0.0f, static_cast<float>(getWidth()));
+            const auto col = trackColour(r.subTrack);
+            g.setColour(col.withAlpha(0.85f));
+            g.fillRect(10, r.y + 4, 3, r.height - 9);
+
+            // Live mini peak meter for this Tracker track.
+            if (const auto* laneObj = engine.getLane(r.laneIndex); laneObj != nullptr && laneObj->processor != nullptr)
+            {
+                const float peak = juce::jlimit(0.0f, 1.0f, laneObj->processor->getTrackPeakLevel(r.subTrack));
+                const int mW = 28;
+                const int mX = getWidth() - mW - 8;
+                const int mY = r.y + r.height / 2 - 2;
+                g.setColour(background.darker(0.45f));
+                g.fillRoundedRectangle(static_cast<float>(mX), static_cast<float>(mY), static_cast<float>(mW), 4.0f, 1.5f);
+                if (peak > 0.01f)
+                {
+                    g.setColour(col);
+                    g.fillRoundedRectangle(static_cast<float>(mX), static_cast<float>(mY), static_cast<float>(mW) * peak, 4.0f, 1.5f);
+                }
+            }
+            continue;
+        }
+        const auto i = static_cast<size_t>(r.laneIndex);
+        const auto y = r.y;
+        const bool isSel = (r.laneIndex == selectedLane);
         if (isSel)
         {
             g.setColour(accent.withAlpha(0.14f));
@@ -2257,23 +2486,32 @@ void LaneHeaders::paint(juce::Graphics& g)
         }
         g.setColour(lineColour);
         g.drawHorizontalLine(y + TimelineCanvas::laneHeight - 1, 0.0f, static_cast<float>(getWidth()));
-        const auto* laneObj = engine.getLane(static_cast<int>(i));
+        const auto* laneObj = engine.getLane(r.laneIndex);
         g.setColour(laneObj != nullptr ? laneTypeColour(laneObj->type) : trackColour(static_cast<int>(i)));
         g.fillRect(0, y + 4, 3, TimelineCanvas::laneHeight - 9);
-
     }
 }
 
 void LaneHeaders::mouseDown(const juce::MouseEvent& event)
 {
-    if (event.y >= TimelineCanvas::rulerHeight)
+    const auto pos = event.getEventRelativeTo(this).getPosition();
+    if (pos.y >= TimelineCanvas::rulerHeight)
     {
-        const int idx = (event.y - TimelineCanvas::rulerHeight) / TimelineCanvas::laneHeight;
-        if (idx >= 0 && idx < static_cast<int>(headers.size()))
+        const auto rows = buildArrangerRows(engine);
+        const int rIdx = rowIndexAtY(rows, pos.y);
+        if (rIdx >= 0)
         {
-            selectedLane = idx;
-            if (onLaneSelected)
-                onLaneSelected(idx);
+            const auto& r = rows[static_cast<size_t>(rIdx)];
+            selectedLane = r.laneIndex;
+            if (r.subTrack >= 0)
+            {
+                if (onEditLane)
+                    onEditLane(r.laneIndex);
+            }
+            else if (onLaneSelected)
+            {
+                onLaneSelected(r.laneIndex);
+            }
             repaint();
         }
     }
@@ -2281,10 +2519,26 @@ void LaneHeaders::mouseDown(const juce::MouseEvent& event)
 
 void LaneHeaders::resized()
 {
-    for (size_t i = 0; i < headers.size(); ++i)
+    const auto rows = buildArrangerRows(engine);
+    size_t subIdx = 0;
+    for (const auto& r : rows)
     {
+        if (r.subTrack >= 0)
+        {
+            if (subIdx < subHeaders.size())
+            {
+                auto& s = *subHeaders[subIdx++];
+                s.name.setBounds(16, r.y + 4, getWidth() - 108, r.height - 8);
+                s.mute.setBounds(getWidth() - 88, r.y + 5, 22, r.height - 10);
+                s.solo.setBounds(getWidth() - 64, r.y + 5, 22, r.height - 10);
+            }
+            continue;
+        }
+        const auto i = static_cast<size_t>(r.laneIndex);
+        if (i >= headers.size())
+            continue;
         auto& h = *headers[i];
-        const auto y = TimelineCanvas::rulerHeight + static_cast<int>(i) * TimelineCanvas::laneHeight;
+        const auto y = r.y;
         h.name.setBounds(10, y + 4, h.type == LaneType::vst ? (getWidth() - 46) : (getWidth() - 20), 18);
         if (h.type == LaneType::vst)
             h.vstUiBtn.setBounds(getWidth() - 34, y + 3, 26, 18);
@@ -2374,10 +2628,26 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
     canvas.onOpenClip = [this](int lane, int pattern, int iter) { if (onOpenClip) onOpenClip(lane, pattern, iter); };
     canvas.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
     canvas.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };
+    canvas.onSubLanesChanged = [this] { lanesChanged(); };
     headers.onLaneSelected = [this](int lane)
     {
         canvas.setSelectedLaneOnly(lane);
         canvas.grabKeyboardFocus();
+        if (auto* l = engine.getLane(lane))
+        {
+            const auto clips = l->getClips();
+            const int targetClipId = (clips != nullptr && !clips->empty()) ? clips->front().id : -1;
+            if (l->type == LaneType::audio)
+            {
+                if (onOpenAudioClip)
+                    onOpenAudioClip(lane, targetClipId);
+            }
+            else if (l->type == LaneType::midi || l->type == LaneType::vst)
+            {
+                if (onOpenMidiClip)
+                    onOpenMidiClip(lane, targetClipId);
+            }
+        }
     };
     headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
     headers.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };

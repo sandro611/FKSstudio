@@ -216,7 +216,8 @@ enum class AutomationParamKind
     lanePan,
     laneMute,
     pluginParam,
-    trackerIteration
+    trackerIteration,
+    masterBpm
 };
 
 struct AutomationParamDesc
@@ -340,6 +341,7 @@ public:
     std::atomic<int> activeSeqSlot { -1 };  // -1 = follow arranger timeline, 0..maxSequenceSlots-1 = looping slot
     std::atomic<int> pendingSeqSlot { -2 }; // -2 = none pending, -1 = queued stop, >= 0 = queued launch
     std::atomic<double> seqSwitchBeat { -1.0 };
+    std::atomic<double> seqStartBeat { 0.0 };
     std::atomic<int> recSeqSlot { -1 }; // >= 0 when quick-recording directly into a SEQ slot
 
     // MixerCore live patch-bay routing buffers (pre-allocated off audio thread).

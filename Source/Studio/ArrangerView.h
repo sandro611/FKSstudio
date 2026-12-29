@@ -21,6 +21,7 @@ class TimelineCanvas final : public juce::Component,
 public:
     static constexpr int rulerHeight = 28;
     static constexpr int laneHeight = 80;
+    static constexpr int subLaneHeight = 30;
 
     explicit TimelineCanvas(StudioEngine& engineToUse);
     ~TimelineCanvas() override { stopTimer(); }
@@ -55,6 +56,7 @@ public:
     std::function<void(int lane, int pattern, int iteration)> onOpenClip;
     std::function<void(int lane, int clipId)> onOpenMidiClip;
     std::function<void(int lane, int clipId)> onOpenAudioClip;
+    std::function<void()> onSubLanesChanged;
 
 private:
     struct Hit
@@ -119,6 +121,7 @@ private:
     int shownTheme = -1;
     juce::Colour shownAccent;
     int shownLaneCount = -1;
+    uint64_t shownSubTrackSig = 0;
     std::unique_ptr<juce::FileChooser> audioChooser;
 
     bool fileDragActive = false;
@@ -163,8 +166,17 @@ private:
         SymbolButton vstUiBtn   { "UI",   SymbolButton::Symbol::pluginUi, true };
     };
 
+    struct SubHeader
+    {
+        int laneIndex = -1;
+        int subTrack = -1;
+        juce::Label name;
+        LetterToggle mute, solo;
+    };
+
     StudioEngine& engine;
     std::vector<std::unique_ptr<Header>> headers;
+    std::vector<std::unique_ptr<SubHeader>> subHeaders;
     int selectedLane = -1;
     // addButton moved to ArrangerView::pinnedAddButton so it never scrolls off-screen.
     std::unique_ptr<juce::FileChooser> audioChooser;

@@ -1384,6 +1384,7 @@ static void queueLaneSequenceSwitch(Lane& lane, int targetSlot, bool isPlaying, 
         lane.pendingSeqSlot.store(-2);
         lane.seqSwitchBeat.store(-1.0);
         lane.activeSeqSlot.store(targetSlot);
+        lane.seqStartBeat.store(targetSlot >= 0 ? juce::jmax(0.0, currentBeat) : 0.0);
         return;
     }
     const double nextBoundary = std::ceil((juce::jmax(0.0, currentBeat) + 1.0e-6) / qBeats) * qBeats;
@@ -2043,6 +2044,13 @@ void StudioEngine::play()
             recording.store(true);
         }
     }
+    {
+        const double startPos = juce::jmax(0.0, position.load());
+        const juce::ScopedLock lock(lanesLock);
+        for (auto& lane : lanes)
+            if (lane != nullptr && lane->activeSeqSlot.load() >= 0)
+                lane->seqStartBeat.store(startPos);
+    }
     if (!followingClock.load())
         pendingMidiTransport.store(position.load() < 1.0e-6 ? 1 : 2);
     playing.store(true);
@@ -2068,6 +2076,7 @@ void StudioEngine::stop()
                 lane->activeSeqSlot.store(pend);
                 lane->pendingSeqSlot.store(-2);
                 lane->seqSwitchBeat.store(-1.0);
+                lane->seqStartBeat.store(pend >= 0 ? juce::jmax(0.0, stopBeat) : 0.0);
             }
             lane->pendingAllNotesOff.store(true, std::memory_order_relaxed);
         }
@@ -2930,6 +2939,7 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
                         lane->activeSeqSlot.store(pend);
                         lane->pendingSeqSlot.store(-2);
                         lane->seqSwitchBeat.store(-1.0);
+                        lane->seqStartBeat.store(pend >= 0 ? juce::jmax(0.0, beat) : 0.0);
                     }
                 }
             }
@@ -2943,7 +2953,12 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
                 const double ls = loopStartBeat.load();
                 const double le = loopEndBeat.load();
                 if (le > ls + 0.25 && beat >= le)
+                {
                     beat = ls + std::fmod(beat - ls, le - ls);
+                    for (auto& lane : lanes)
+                        if (lane != nullptr && lane->activeSeqSlot.load() >= 0)
+                            lane->seqStartBeat.store(ls);
+                }
             }
         }
         done += count;
@@ -3158,6 +3173,9 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     case AutomationParamKind::masterGain:
                         masterGain.store(juce::jlimit(0.0f, 2.0f, val * 2.0f));
                         break;
+                    case AutomationParamKind::masterBpm:
+                        tempo.store(juce::jlimit(20.0, 300.0, 20.0 + static_cast<double>(val) * 280.0));
+                        break;
                     case AutomationParamKind::laneGain:
                         if (al.target.laneIndex >= 0 && al.target.laneIndex < static_cast<int>(lanes.size()))
                             if (auto* l = lanes[static_cast<size_t>(al.target.laneIndex)].get())
@@ -3231,11 +3249,12 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     const double srcDurSec = static_cast<double>(srcLen) / juce::jmax(1.0, seqSlot->audioSampleRate);
                     const double ratio = seqSlot->syncToTempo && clipLenSec > 0.001
                                            ? (srcDurSec / clipLenSec) : 1.0;
+                    const double seqOrigin = lane->seqStartBeat.load(std::memory_order_relaxed);
 
                     for (int i = 0; i < count; ++i)
                     {
                         const double b = startBeat + beatsPerSample * i;
-                        const double relBeat = std::fmod(juce::jmax(0.0, b), loopLen);
+                        const double relBeat = std::fmod(juce::jmax(0.0, b - seqOrigin), loopLen);
                         const double relSec = relBeat * secPerBeat;
                         double srcPos = relSec * ratio * seqSlot->audioSampleRate;
                         if (seqSlot->reverse)
@@ -3488,12 +3507,15 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 const auto seqSlot = activeSeqIdx >= 0 ? lane->getSequenceSlot(activeSeqIdx) : nullptr;
                 if (seqSlot != nullptr && seqSlot->hasContent)
                 {
+                    const double seqOrigin = lane->seqStartBeat.load(std::memory_order_relaxed);
+                    const double relStart = juce::jmax(0.0, startBeat - seqOrigin);
+                    const double relEnd = relStart + beatsPerSample * count;
                     const double loopLen = juce::jmax(1.0, seqSlot->lengthBeats);
-                    const double baseCycle = std::floor(juce::jmax(0.0, startBeat) / loopLen);
+                    const double baseCycle = std::floor(relStart / loopLen);
                     for (int cyc = 0; cyc < 2; ++cyc)
                     {
                         const double cycleOffset = (baseCycle + static_cast<double>(cyc)) * loopLen;
-                        if (cycleOffset >= endBeat + 1.0e-9)
+                        if (cycleOffset >= relEnd + 1.0e-9)
                             break;
                         for (const auto& mn : seqSlot->midiNotes)
                         {
@@ -3501,10 +3523,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                 continue;
                             const double noteOn = cycleOffset + mn.startBeat;
                             const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
-                            if (noteOn >= startBeat - 1.0e-9 && noteOn < endBeat - 1.0e-9 && noteOn < cycleOffset + loopLen)
+                            if (noteOn >= relStart - 1.0e-9 && noteOn < relEnd - 1.0e-9 && noteOn < cycleOffset + loopLen)
                             {
                                 const int evtOffset = juce::jlimit(0, count - 1,
-                                    static_cast<int>(std::round((noteOn - startBeat) / beatsPerSample)));
+                                    static_cast<int>(std::round((noteOn - relStart) / beatsPerSample)));
                                 if (mn.pitchBend != 0)
                                     lane->midi.addEvent(juce::MidiMessage::pitchWheel(1,
                                         juce::jlimit(0, 16383, 8192 + mn.pitchBend)), evtOffset);
@@ -3517,10 +3539,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                 trackLaneActiveNote(*lane, nNum, true);
                             }
                             const double clampedOff = juce::jmin(noteOff, cycleOffset + loopLen);
-                            if (clampedOff >= startBeat - 1.0e-9 && clampedOff < endBeat - 1.0e-9)
+                            if (clampedOff >= relStart - 1.0e-9 && clampedOff < relEnd - 1.0e-9)
                             {
                                 const int evtOffset = juce::jlimit(0, count - 1,
-                                    static_cast<int>(std::round((clampedOff - startBeat) / beatsPerSample)));
+                                    static_cast<int>(std::round((clampedOff - relStart) / beatsPerSample)));
                                 const int nNum = juce::jlimit(0, 127, mn.note);
                                 lane->midi.addEvent(juce::MidiMessage::noteOff(1, nNum), evtOffset);
                                 trackLaneActiveNote(*lane, nNum, false);
@@ -3605,12 +3627,15 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     const auto extClips = lane->getClips();
                     if (extSeqSlot != nullptr && extSeqSlot->hasContent)
                     {
+                        const double seqOrigin = lane->seqStartBeat.load(std::memory_order_relaxed);
+                        const double relExtStart = juce::jmax(0.0, extStart - seqOrigin);
+                        const double relExtEnd = relExtStart + beatsPerSample * static_cast<double>(count);
                         const double loopLen = juce::jmax(1.0, extSeqSlot->lengthBeats);
-                        const double baseCycle = std::floor(juce::jmax(0.0, extStart) / loopLen);
+                        const double baseCycle = std::floor(relExtStart / loopLen);
                         for (int cyc = 0; cyc < 2; ++cyc)
                         {
                             const double cycleOffset = (baseCycle + static_cast<double>(cyc)) * loopLen;
-                            if (cycleOffset >= extEnd + 1.0e-9)
+                            if (cycleOffset >= relExtEnd + 1.0e-9)
                                 break;
                             for (const auto& mn : extSeqSlot->midiNotes)
                             {
@@ -3618,10 +3643,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                     continue;
                                 const double noteOn = cycleOffset + mn.startBeat;
                                 const double noteOff = noteOn + juce::jmax(0.01, mn.lengthBeats);
-                                if (noteOn >= extStart - 1.0e-9 && noteOn < extEnd - 1.0e-9 && noteOn < cycleOffset + loopLen)
+                                if (noteOn >= relExtStart - 1.0e-9 && noteOn < relExtEnd - 1.0e-9 && noteOn < cycleOffset + loopLen)
                                 {
                                     const int evtOffset = juce::jlimit(0, count - 1,
-                                        static_cast<int>(std::round((noteOn - extStart) / beatsPerSample)));
+                                        static_cast<int>(std::round((noteOn - relExtStart) / beatsPerSample)));
                                     if (mn.pitchBend != 0)
                                         lane->outgoingMidi.addEvent(juce::MidiMessage::pitchWheel(outCh,
                                             juce::jlimit(0, 16383, 8192 + mn.pitchBend)), evtOffset);
@@ -3633,10 +3658,10 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                         static_cast<juce::uint8>(juce::jlimit(1, 127, mn.velocity))), evtOffset);
                                 }
                                 const double clampedOff = juce::jmin(noteOff, cycleOffset + loopLen);
-                                if (clampedOff >= extStart - 1.0e-9 && clampedOff < extEnd - 1.0e-9)
+                                if (clampedOff >= relExtStart - 1.0e-9 && clampedOff < relExtEnd - 1.0e-9)
                                 {
                                     const int evtOffset = juce::jlimit(0, count - 1,
-                                        static_cast<int>(std::round((clampedOff - extStart) / beatsPerSample)));
+                                        static_cast<int>(std::round((clampedOff - relExtStart) / beatsPerSample)));
                                     lane->outgoingMidi.addEvent(juce::MidiMessage::noteOff(outCh,
                                         juce::jlimit(0, 127, mn.note)), evtOffset);
                                     if (mn.pitchBend != 0)
@@ -3922,13 +3947,14 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
 
             if (activeSeqSlot != nullptr && activeSeqSlot->hasContent)
             {
+                const double seqOrigin = lane->seqStartBeat.load(std::memory_order_relaxed);
                 const double loopLen = juce::jmax(1.0, activeSeqSlot->lengthBeats);
                 lane->processor->setArrangerPattern(activeSeqSlot->pattern);
                 lane->processor->setArrangerIteration(0);
                 auto& info = lane->playHead.info;
                 info.setIsPlaying(isPlaying);
                 info.setBpm(bpm);
-                info.setPpqPosition(isPlaying ? std::fmod(juce::jmax(0.0, beat), loopLen) : 0.0);
+                info.setPpqPosition(isPlaying ? std::fmod(juce::jmax(0.0, beat - seqOrigin), loopLen) : 0.0);
             }
             else
             {
@@ -5201,6 +5227,12 @@ std::vector<AutomationParamDesc> StudioEngine::listAutomatableParameters() const
     mg.label = "Master: Gain";
     out.push_back(std::move(mg));
 
+    AutomationParamDesc mb;
+    mb.kind = AutomationParamKind::masterBpm;
+    mb.laneIndex = -1;
+    mb.label = "Master: BPM";
+    out.push_back(std::move(mb));
+
     const int masterSlots = masterRack.getNumSlots();
     for (int s = 0; s < masterSlots; ++s)
     {
@@ -5437,6 +5469,8 @@ float StudioEngine::readAutomationTargetValue(const AutomationParamDesc& target)
     {
         case AutomationParamKind::masterGain:
             return juce::jlimit(0.0f, 1.0f, masterGain.load() * 0.5f);
+        case AutomationParamKind::masterBpm:
+            return static_cast<float>(juce::jlimit(0.0, 1.0, (tempo.load() - 20.0) / 280.0));
         case AutomationParamKind::laneGain:
             if (auto* l = getLane(target.laneIndex))
                 return juce::jlimit(0.0f, 1.0f, l->gain.load() * 0.5f);

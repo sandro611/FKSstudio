@@ -1086,10 +1086,11 @@ void SequencesView::paint(juce::Graphics& g)
 
         // Pinned lane header
         const auto lh = getLaneHeaderBounds(i);
-        g.setColour(panel);
+        const bool isLaneSelected = hasSelection && selectedLane == i;
+        g.setColour(isLaneSelected ? col.withAlpha(0.14f) : panel);
         g.fillRoundedRectangle(lh.toFloat(), 4.0f);
-        g.setColour(lineColour);
-        g.drawRoundedRectangle(lh.toFloat(), 4.0f, 1.0f);
+        g.setColour(isLaneSelected ? col : lineColour);
+        g.drawRoundedRectangle(lh.toFloat(), 4.0f, isLaneSelected ? 1.5f : 1.0f);
         g.setColour(col);
         g.fillRoundedRectangle(static_cast<float>(lh.getX()), static_cast<float>(lh.getY()),
                                5.0f, static_cast<float>(lh.getHeight()), 2.0f);
@@ -1750,6 +1751,17 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
         {
             lane->solo.store(!lane->solo.load());
             engine.markDirty();
+            repaint();
+            return;
+        }
+        if (getLaneHeaderBounds(i).contains(e.getPosition()))
+        {
+            const int targetSlot = (selectedLane == i && hasSelection && selectedSlot >= 0 && selectedSlot < nScenes)
+                                       ? selectedSlot
+                                       : juce::jmax(0, engine.getActiveSequenceSlot(i));
+            selectSlot(i, targetSlot);
+            if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+                openFullPianoRoll(i, targetSlot);
             repaint();
             return;
         }
