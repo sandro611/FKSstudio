@@ -266,7 +266,8 @@ private:
 class TrackerFaderLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
-    void setCapColour(juce::Colour c) noexcept { capColour = c; }
+    void setCapColour(juce::Colour c) noexcept { capColour = c; useAccentColour = false; }
+    void setUseAccentColour(bool b) noexcept { useAccentColour = b; }
 
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPos, float, float,
@@ -304,7 +305,7 @@ public:
         const float capH = juce::jmin(static_cast<float>(height) - 2.0f, 14.0f);
         const float clampedPos = juce::jlimit(trackLeft, trackRight, sliderPos);
         const juce::Rectangle<float> cap(clampedPos - capW * 0.5f, cy - capH * 0.5f, capW, capH);
-        g.setColour(capColour);
+        g.setColour(useAccentColour ? accent : capColour);
         g.fillRoundedRectangle(cap, 2.2f);
         g.setColour(juce::Colour(0xff0d1014));
         g.drawLine(clampedPos, cap.getY() + 2.2f, clampedPos, cap.getBottom() - 2.2f, 1.3f);
@@ -312,6 +313,7 @@ public:
 
 private:
     juce::Colour capColour { 0xff7ae51f };
+    bool useAccentColour = false;
 };
 
 class DustyPadLookAndFeel final : public juce::LookAndFeel_V4
@@ -417,7 +419,10 @@ class MiniTrackMeter final : public juce::Component
 public:
     void setLevel(float peak)
     {
-        const float next = juce::jmax(juce::jlimit(0.0f, 1.0f, peak), smoothed * 0.78f);
+        // Map linear peak to a smooth musical dB scale (-48 dB .. 0 dB)
+        const float db = (peak > 1.0e-5f) ? (20.0f * std::log10(peak)) : -96.0f;
+        const float norm = juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 48.0f);
+        const float next = juce::jmax(norm, smoothed * 0.84f);
         if (std::abs(next - smoothed) > 0.004f)
         {
             smoothed = next;
@@ -692,6 +697,8 @@ private:
 
     std::array<juce::Label, FrankensteinAudioProcessor::channelCount> trackLabels;
     std::array<WheelSlider, FrankensteinAudioProcessor::channelCount> trackGains;
+    TrackerFaderLookAndFeel accentFaderLnf;
+    std::vector<juce::Slider*> styledFaderSliders;
     std::array<TrackerFaderLookAndFeel, FrankensteinAudioProcessor::channelCount> trackFaderLnfs;
     std::array<MiniTrackMeter, FrankensteinAudioProcessor::channelCount> trackMeters;
     std::array<LetterToggle, FrankensteinAudioProcessor::channelCount> trackMutes;

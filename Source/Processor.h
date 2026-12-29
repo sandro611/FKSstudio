@@ -298,6 +298,7 @@ public:
 
     static constexpr int scopeSize = 4096;
     void copyScope(int channel, float* destination, int count) const;
+    float consumeTrackPeak(int channel);
 
     fx::TrackFxSettings getTrackFx(int channel) const;
     void setTrackFx(int channel, const fx::TrackFxSettings& settings);
@@ -549,6 +550,7 @@ private:
     std::array<std::array<float, scopeSize>, channelCount> scopeRing {};
     std::array<int, channelCount> scopeHead {};
     std::array<std::atomic<int>, channelCount> scopePublished {};
+    std::array<std::atomic<float>, channelCount> trackPeaks {};
     std::atomic<int> playingLine { -1 };
     std::atomic<bool> studioMode { false };
     std::atomic<int> arrangerPattern { -1 };

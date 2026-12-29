@@ -1599,13 +1599,9 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         {
             processor.requestTrackPlay(track);
             refreshTrackPlaybackButtons();
-    std::array<float, 256> meterSamples {};
     for (int track = 0; track < FrankensteinAudioProcessor::channelCount; ++track)
     {
-        processor.copyScope(track, meterSamples.data(), static_cast<int>(meterSamples.size()));
-        float peak = 0.0f;
-        for (float v : meterSamples)
-            peak = juce::jmax(peak, std::abs(v));
+        const float peak = processor.consumeTrackPeak(track);
         trackFaderLnfs[static_cast<size_t>(track)].setCapColour(trackColour(track));
         trackMeters[static_cast<size_t>(track)].setLevel(peak);
     }
@@ -1781,7 +1777,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     addAndMakeVisible(lineLcd);
     addAndMakeVisible(clipModeLabel);
-    startTimerHz(10);
+    startTimerHz(30);
 
     trackerViewport.setViewedComponent(&grid, false);
     trackerViewport.setScrollBarsShown(true, false);
@@ -2404,6 +2400,10 @@ void FrankensteinAudioProcessorEditor::remapColours()
 }
 FrankensteinAudioProcessorEditor::~FrankensteinAudioProcessorEditor()
 {
+    for (auto* s : styledFaderSliders)
+        if (s != nullptr)
+            s->setLookAndFeel(nullptr);
+    styledFaderSliders.clear();
     for (auto& s : trackGains)
         s.setLookAndFeel(nullptr);
     for (auto& c : clipButtons)
@@ -3091,13 +3091,16 @@ bool FrankensteinAudioProcessorEditor::keyStateChanged(bool) { if (heldEffectKey
 
 void FrankensteinAudioProcessorEditor::styleSlider(juce::Slider& slider, const juce::String& suffix)
 {
+    accentFaderLnf.setUseAccentColour(true);
     slider.setSliderStyle(juce::Slider::LinearHorizontal);
     slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     slider.setColour(juce::Slider::trackColourId, accent);
-    slider.setColour(juce::Slider::thumbColourId, textColour);
+    slider.setColour(juce::Slider::thumbColourId, accent);
     slider.setColour(juce::Slider::backgroundColourId, panelRaised);
     slider.setColour(juce::Slider::textBoxTextColourId, textColour);
     slider.setTextValueSuffix(suffix);
+    slider.setLookAndFeel(&accentFaderLnf);
+    styledFaderSliders.push_back(&slider);
 }
 void FrankensteinAudioProcessorEditor::styleCombo(juce::ComboBox& combo)
 {

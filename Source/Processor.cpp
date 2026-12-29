@@ -1329,6 +1329,13 @@ void FrankensteinAudioProcessor::copyScope(int channel, float* destination, int 
         destination[i] = scopeRing[index][static_cast<size_t>((end - count + i) & (scopeSize - 1))];
 }
 
+float FrankensteinAudioProcessor::consumeTrackPeak(int channel)
+{
+    if (channel < 0 || channel >= channelCount)
+        return 0.0f;
+    return trackPeaks[static_cast<size_t>(channel)].exchange(0.0f, std::memory_order_relaxed);
+}
+
 FrankensteinAudioProcessor::SampleView FrankensteinAudioProcessor::getSampleView(int channel) const
 {
     if (channel < 0 || channel >= channelCount)
@@ -2311,13 +2318,20 @@ void FrankensteinAudioProcessor::finishBlock(juce::AudioBuffer<float>& buffer, i
         }
 
         auto head = scopeHead[index];
+        float blkPeak = 0.0f;
         for (int i = 0; i < sampleCount; ++i)
         {
-            scopeRing[index][static_cast<size_t>(head)] = 0.5f * (left[i] + right[i]);
+            const float l = left[i];
+            const float r = right[i];
+            scopeRing[index][static_cast<size_t>(head)] = 0.5f * (l + r);
             head = (head + 1) & (scopeSize - 1);
+            blkPeak = juce::jmax(blkPeak, std::abs(l), std::abs(r));
         }
         scopeHead[index] = head;
         scopePublished[index].store(head, std::memory_order_release);
+        const float prevPeak = trackPeaks[index].load(std::memory_order_relaxed);
+        if (blkPeak > prevPeak)
+            trackPeaks[index].store(blkPeak, std::memory_order_relaxed);
 
         if (auto* bus = getBus(false, 1 + channel); bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() > 0)
         {
