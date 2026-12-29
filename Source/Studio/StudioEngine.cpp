@@ -404,7 +404,7 @@ int StudioEngine::runVst3ScanWorker(const juce::String& vst3Path, const juce::St
     for (int i = 0; i < formats.getNumFormats(); ++i)
     {
         auto* format = formats.getFormat(i);
-        if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
+        if (format == nullptr)
             continue;
 
         if (!format->fileMightContainThisPluginType(vst3Path))
@@ -515,7 +515,7 @@ int StudioEngine::scanDefaultVst3Plugins(std::function<void(const juce::String& 
     for (int i = 0; i < pluginFormatManager.getNumFormats(); ++i)
     {
         auto* format = pluginFormatManager.getFormat(i);
-        if (format == nullptr || !format->getName().containsIgnoreCase("VST3"))
+        if (format == nullptr)
             continue;
 
         auto searchPaths = format->getDefaultLocationsToSearch();
@@ -580,7 +580,7 @@ bool StudioEngine::addVst3File(const juce::File& file, juce::String& errorOut)
 {
     if (!file.exists())
     {
-        errorOut = "Selected VST3 file does not exist.";
+        errorOut = "Selected plugin file does not exist.";
         return false;
     }
 
@@ -603,7 +603,7 @@ bool StudioEngine::addVst3File(const juce::File& file, juce::String& errorOut)
     if (added)
         saveKnownPlugins();
     else
-        errorOut = "No VST3 plugin found in " + file.getFileName();
+        errorOut = "No supported plugin found in " + file.getFileName();
     return added;
 }
 

@@ -341,7 +341,9 @@ private:
         }
 
         juce::Colour badgeCol = dimText;
-        const char* badgeText = "VST3";
+        juce::String badgeText = e.vstDesc.pluginFormatName.containsIgnoreCase("AudioUnit")
+            ? "AU"
+            : (e.vstDesc.pluginFormatName.isNotEmpty() ? e.vstDesc.pluginFormatName.toUpperCase() : juce::String("VST3"));
         if (e.kind == FxPickerEntry::Kind::CoreInstrument)
         {
             badgeCol = accent;
@@ -1038,7 +1040,13 @@ void ChannelStrip::browseVst3AndAdd(int replaceSlotIndex)
 {
     fileChooser = std::make_unique<juce::FileChooser>(
         replaceSlotIndex >= 0 ? "Swap with VST3 Effect" : "Select VST3 Effect",
-        juce::File(), "*.vst3");
+        juce::File(),
+#if JUCE_MAC
+        "*.vst3;*.component"
+#else
+        "*.vst3"
+#endif
+    );
     juce::Component::SafePointer<ChannelStrip> safe(this);
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode
                                  | juce::FileBrowserComponent::canSelectFiles

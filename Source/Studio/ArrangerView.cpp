@@ -4,6 +4,21 @@ namespace studio
 {
 namespace
 {
+juce::Colour laneTypeColour(LaneType type)
+{
+    switch (type)
+    {
+        case LaneType::tracker: return juce::Colour(0xff4caf50); // Green
+        case LaneType::audio:   return juce::Colour(0xffe6c229); // Yellow
+        case LaneType::midi:    return juce::Colour(0xff64b5f6); // Blue
+        case LaneType::vst:     return juce::Colour(0xffba68c8); // Purple
+    }
+    return accent;
+}
+} // namespace
+
+namespace
+{
 juce::String patternText(int pattern)
 {
     return juce::String(pattern + 1).paddedLeft('0', 2);
@@ -198,7 +213,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
         if (laneObject == nullptr)
             continue;
 
-        const auto colour = trackColour(lane);
+        const auto colour = laneTypeColour(laneObject->type);
         for (const auto& c : *laneObject->getClips())
         {
             const auto x = xForBeat(c.startBeat);
@@ -1839,7 +1854,7 @@ void LaneHeaders::rebuild()
         header->name.setText(lane->name, juce::dontSendNotification);
         header->name.setEditable(false, true, false);
         header->name.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        header->name.setColour(juce::Label::textColourId, trackColour(i));
+        header->name.setColour(juce::Label::textColourId, laneTypeColour(lane->type));
         header->name.setColour(juce::Label::backgroundWhenEditingColourId, panelRaised);
         header->name.setColour(juce::Label::textWhenEditingColourId, textColour);
         header->name.onTextChange = [this, i, h = header.get()]
@@ -2242,7 +2257,8 @@ void LaneHeaders::paint(juce::Graphics& g)
         }
         g.setColour(lineColour);
         g.drawHorizontalLine(y + TimelineCanvas::laneHeight - 1, 0.0f, static_cast<float>(getWidth()));
-        g.setColour(trackColour(static_cast<int>(i)));
+        const auto* laneObj = engine.getLane(static_cast<int>(i));
+        g.setColour(laneObj != nullptr ? laneTypeColour(laneObj->type) : trackColour(static_cast<int>(i)));
         g.fillRect(0, y + 4, 3, TimelineCanvas::laneHeight - 9);
 
     }

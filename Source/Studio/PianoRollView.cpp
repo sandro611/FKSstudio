@@ -2692,7 +2692,13 @@ void PianoRollView::showInstrumentMenu()
     {
         if (safe == nullptr) return;
         safe->vstChooser = std::make_unique<juce::FileChooser>(
-            "Select VST3 Instrument", juce::File(), "*.vst3");
+            "Select Instrument Plugin", juce::File(),
+#if JUCE_MAC
+            "*.vst3;*.component"
+#else
+            "*.vst3"
+#endif
+        );
         safe->vstChooser->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                 | juce::FileBrowserComponent::canSelectDirectories,
