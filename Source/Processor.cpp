@@ -1072,6 +1072,7 @@ void FrankensteinAudioProcessor::setCell(int pattern, int channel, int line, Cel
         const juce::SpinLock::ScopedLockType lock(patternLock);
         if (auto& customPat = clipIterationPatterns[static_cast<size_t>(pattern)][static_cast<size_t>(iter)])
             (*customPat)[static_cast<size_t>(channel)][static_cast<size_t>(line)] = cell;
+        refreshTrackDataMaskLocked(pattern, channel);
         return;
     }
 
@@ -1079,6 +1080,7 @@ void FrankensteinAudioProcessor::setCell(int pattern, int channel, int line, Cel
 
     const juce::SpinLock::ScopedLockType lock(patternLock);
     patternBank[static_cast<size_t>(pattern)][static_cast<size_t>(channel)][static_cast<size_t>(line)] = cell;
+    refreshTrackDataMaskLocked(pattern, channel);
 }
 
 std::shared_ptr<FrankensteinAudioProcessor::Pattern> FrankensteinAudioProcessor::snapshotPattern(int pattern) const
@@ -1343,17 +1345,60 @@ float FrankensteinAudioProcessor::getTrackPeakLevel(int channel) const
     return trackPeaks[static_cast<size_t>(channel)].load(std::memory_order_relaxed);
 }
 
+void FrankensteinAudioProcessor::refreshTrackDataMaskLocked(int pattern, int channel)
+{
+    if (pattern < 0 || pattern >= patternCount || channel < 0 || channel >= channelCount)
+        return;
+    const auto p = static_cast<size_t>(pattern);
+    const auto ch = static_cast<size_t>(channel);
+    bool hasAny = false;
+    for (int line = 0; line < lineCount; ++line)
+    {
+        const auto& cell = patternBank[p][ch][static_cast<size_t>(line)];
+        if (cell.note >= 0 || cell.command.command != CmdNone)
+        {
+            hasAny = true;
+            break;
+        }
+    }
+    if (!hasAny)
+    {
+        for (int iter = 0; iter < iterationCount && !hasAny; ++iter)
+        {
+            if (const auto& customPat = clipIterationPatterns[p][static_cast<size_t>(iter)])
+            {
+                for (int line = 0; line < lineCount; ++line)
+                {
+                    const auto& cell = (*customPat)[ch][static_cast<size_t>(line)];
+                    if (cell.note >= 0 || cell.command.command != CmdNone)
+                    {
+                        hasAny = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    const uint16_t bit = static_cast<uint16_t>(1u << pattern);
+    uint16_t cur = trackPatternDataMask[ch].load(std::memory_order_relaxed);
+    const uint16_t next = hasAny ? static_cast<uint16_t>(cur | bit) : static_cast<uint16_t>(cur & ~bit);
+    trackPatternDataMask[ch].store(next, std::memory_order_relaxed);
+}
+
+void FrankensteinAudioProcessor::refreshAllTrackDataMasks()
+{
+    const juce::SpinLock::ScopedLockType lock(patternLock);
+    for (int p = 0; p < patternCount; ++p)
+        for (int ch = 0; ch < channelCount; ++ch)
+            refreshTrackDataMaskLocked(p, ch);
+}
+
 bool FrankensteinAudioProcessor::trackHasDataInPattern(int pattern, int channel) const
 {
     if (pattern < 0 || pattern >= patternCount || channel < 0 || channel >= channelCount)
         return false;
-    for (int line = 0; line < lineCount; ++line)
-    {
-        const auto cell = getCell(pattern, channel, line);
-        if (cell.note >= 0 || cell.command.command != CmdNone)
-            return true;
-    }
-    return false;
+    const uint16_t bit = static_cast<uint16_t>(1u << pattern);
+    return (trackPatternDataMask[static_cast<size_t>(channel)].load(std::memory_order_relaxed) & bit) != 0;
 }
 
 bool FrankensteinAudioProcessor::trackHasData(int channel) const
@@ -1362,10 +1407,7 @@ bool FrankensteinAudioProcessor::trackHasData(int channel) const
         return false;
     if (currentSamples[static_cast<size_t>(channel)].load(std::memory_order_acquire) != nullptr)
         return true;
-    for (int p = 0; p < patternCount; ++p)
-        if (trackHasDataInPattern(p, channel))
-            return true;
-    return false;
+    return trackPatternDataMask[static_cast<size_t>(channel)].load(std::memory_order_relaxed) != 0;
 }
 
 bool FrankensteinAudioProcessor::isTrackMuted(int channel) const
@@ -3405,6 +3447,7 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         }
     }
 
+    refreshAllTrackDataMasks();
     if (onStateRestored)
         onStateRestored();
 }

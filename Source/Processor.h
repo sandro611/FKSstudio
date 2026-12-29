@@ -300,6 +300,7 @@ public:
     void copyScope(int channel, float* destination, int count) const;
     float consumeTrackPeak(int channel);
     float getTrackPeakLevel(int channel) const;
+    void refreshAllTrackDataMasks();
     bool trackHasData(int channel) const;
     bool trackHasDataInPattern(int pattern, int channel) const;
     bool isTrackMuted(int channel) const;
@@ -547,6 +548,8 @@ private:
     std::array<std::array<std::atomic<float>, fx::kCompBands>, channelCount> gainReduction {};
     void syncTrackFx(int channel);
     std::array<std::atomic<bool>, channelCount> outputTestRequested {};
+    std::array<std::atomic<uint16_t>, channelCount> trackPatternDataMask {};
+    void refreshTrackDataMaskLocked(int pattern, int channel);
     std::array<int, channelCount> testToneLeft {};
     std::array<double, channelCount> testTonePhase {};
     void finishBlock(juce::AudioBuffer<float>& buffer, int sampleCount, float master);
