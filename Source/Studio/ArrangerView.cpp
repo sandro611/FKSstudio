@@ -2409,7 +2409,8 @@ void LaneHeaders::rebuild()
                         l->processor->setTrackMuted(ch, s->mute.getToggleState());
                     repaint();
                 };
-                sub->mute.setColours(panelRaised, juce::Colour(0xffe09f3e), dimText, textColour);
+                sub->mute.setColour(juce::ToggleButton::textColourId, dimText);
+                sub->mute.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffe09f3e));
                 addAndMakeVisible(sub->mute);
 
                 sub->solo.setButtonText("S");
@@ -2421,7 +2422,8 @@ void LaneHeaders::rebuild()
                         l->processor->setTrackSoloed(ch, s->solo.getToggleState());
                     repaint();
                 };
-                sub->solo.setColours(panelRaised, accent, dimText, textColour);
+                sub->solo.setColour(juce::ToggleButton::textColourId, dimText);
+                sub->solo.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffe8c547));
                 addAndMakeVisible(sub->solo);
 
                 subHeaders.push_back(std::move(sub));
