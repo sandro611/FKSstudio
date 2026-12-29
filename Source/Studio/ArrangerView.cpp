@@ -148,6 +148,9 @@ void TimelineCanvas::refreshSize()
 
 void TimelineCanvas::timerCallback()
 {
+    if (!isShowing())
+        return;
+
     const uint64_t curSubSig = computeSubTrackSignature(engine);
     if (curSubSig != shownSubTrackSig)
     {
@@ -544,7 +547,10 @@ void TimelineCanvas::paint(juce::Graphics& g)
         const bool muted = laneObject->processor->isTrackMuted(r.subTrack);
         const auto subCol = trackColour(r.subTrack).withAlpha(muted ? 0.35f : 1.0f);
         const int patLen = juce::jmax(1, laneObject->processor->getPatternLength());
-        for (const auto& c : *laneObject->getClips())
+        const auto subClips = laneObject->getClips();
+        if (subClips == nullptr)
+            continue;
+        for (const auto& c : *subClips)
         {
             if (!laneObject->processor->trackHasDataInPattern(c.pattern, r.subTrack))
                 continue;

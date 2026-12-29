@@ -2468,7 +2468,22 @@ private:
             sequencesView.lanesChanged();
 
         if (isTracker && trackerEditor == nullptr && engine.getNumLanes() > 0)
-            openLane(juce::jlimit(0, engine.getNumLanes() - 1, currentLane), -1);
+        {
+            int target = juce::jlimit(0, engine.getNumLanes() - 1, currentLane);
+            auto* candidate = engine.getLane(target);
+            if (candidate == nullptr || candidate->processor == nullptr)
+            {
+                for (int i = 0; i < engine.getNumLanes(); ++i)
+                {
+                    if (auto* l = engine.getLane(i); l != nullptr && l->processor != nullptr)
+                    {
+                        target = i;
+                        break;
+                    }
+                }
+            }
+            openLane(target, -1);
+        }
         if (isBake)
             bakeView.refreshInfo();
         plasticGenView.refreshLanes();
