@@ -126,6 +126,15 @@ target_compile_definitions(FKStrackerStudio PUBLIC
     JUCE_PLUGINHOST_VST3=1
 )
 
+# Audio Unit (AU) hosting is natively supported by JUCE 8 on macOS.
+# Note: AAX cannot be hosted in third-party DAWs via JUCE (Avid's SDK is plugin-export only),
+# and CLAP hosting requires an external third-party JUCE format wrapper (e.g. clap-juce-extensions).
+if(APPLE)
+    target_compile_definitions(FKStrackerStudio PUBLIC
+        JUCE_PLUGINHOST_AU=1
+    )
+endif()
+
 #  ASIO (Windows). Steinberg's ASIO SDK is dual-licensed under GNU GPLv3 for open-source projects.
 #  On Windows, enable it automatically via FetchContent unless FKS_ENABLE_ASIO=OFF or a local
 #  FKS_ASIO_SDK_DIR is supplied (e.g. -DFKS_ASIO_SDK_DIR=C:/SDKs/asiosdk).
