@@ -347,6 +347,8 @@ FKSstudio/
 │       ├── BeatToMidiEditor.h / BeatToMidiEditor.cpp
 │       ├── MachineDrumProcessor.h / MachineDrumProcessor.cpp
 │       ├── MachineDrumEditor.h / MachineDrumEditor.cpp
+│       ├── MetastasynthProcessor.h / MetastasynthProcessor.cpp
+│       ├── MetastasynthEditor.h / MetastasynthEditor.cpp
 │       ├── AudioClipPanel.h / AudioClipPanel.cpp
 │       ├── AutomationPanel.h / AutomationPanel.cpp
 │       ├── SampleBrowserPanel.h / SampleBrowserPanel.cpp
@@ -379,6 +381,18 @@ The JUCE-linked **FKSstudio** and **FKStracker** source code is licensed under t
 **Ownership of Music:** All music, audio, MIDI patterns, and other creative works created with FKSstudio belong solely to the **Musician/Creator** who made them. FKSstudio claims no ownership, copyright, or royalties over your original output (subject to the terms of any third-party samples, instruments, or plugins you choose to use).
 
 ## Recent Updates
+
+- **Tracker Sub-Lanes on Arranger**: Active Tracker tracks (`T1`–`T8`) automatically appear as indented sub-lanes beneath their parent Tracker lane (empty tracks stay hidden). Each sub-lane displays the loaded sample name, track colour, live mini peak meter, working **M**/**S** toggles routed to that track's APVTS parameters, and clip step-activity previews.
+- **Master BPM Automation**: Added **Master: BPM** (`20–300 BPM`) to the Automation tab alongside **Master: Gain**, supporting manual points, LFOs, waveform presets, recording, and live top-bar BPM readout sync.
+- **Arranger & Sequences Lane Selection**: Clicking anywhere on an Arranger lane's name bar or empty header gap selects the lane and opens its bottom editor tab (`AudioClipPanel` for Audio lanes, `Piano Roll` for MIDI/VST lanes) while keeping double-click-to-rename intact. Sequence lane headers are now selectable with accent highlighting and open the full Piano Roll on MIDI/VST lanes.
+- **Sequence Cells Restart from Beat 0**: Stopping and re-triggering a sequence cell (or pressing global Play) now restarts playback cleanly from beat 0 across audio, internal MIDI/VST, external MIDI, and Tracker sequence slots instead of resuming mid-loop from the global transport position.
+- **Automation Ready-to-Apply Waveforms**: Added 6 one-click preset buttons (**Saw Down**, **Sine**, **Square**, **Bounce**, **Exp Up**, **Exp Down**) to fill the selected or active automation lane with undo support.
+- **DustyDeck Monitor Mode (`HP` / `SP+H`)**: Added a monitor mode selector on the headphone level card in both FKSstudio and DustyDeck standalone to toggle between **Headphones Only** (master + cue mix) and **Speaker + Headphones** (clean master on speakers, PFL cue on headphones), persisted in project/app XML.
+- **Tracker Visual Polish, Mixer Faders & Live LED Meters**: Added DustyDeck-inspired recessed faders with 5 tick marks and track/accent caps across the Tracker, 16-segment `MiniTrackMeter` LED strips under each track fader polled at 30 Hz, matte `DustyPadLookAndFeel` clip pads with top LED indicators, and subtle panel bezels without changing the existing layout.
+- **Audio Editor In-Place Split, Normalize & Fades**: Splitting now slices the actual audio buffer using selection bounds, cursor, playhead, or center. Added **Divide in place** (`2/3/4/8` equal slices), **NORM** (`-0.4 dB`), and raised-cosine **F-IN** / **F-OUT** buttons and context menu actions.
+- **Piano Roll Divide in Place & Tab Navigation**: Added a **Divide in place** note submenu (`Into 2/3/4/6/8 equal`, `By snap grid`). **Tab** cycles `Tracker -> Arranger -> Sequences`; **Shift+Tab** cycles `Mixer -> Piano Roll / Audio Editor -> Automation`.
+- **Arranger Lane Colours & Plugin Format Support**: Unified lane accent colours (`Tracker` green, `Audio` yellow, `MIDI` blue, `VST` purple) across Arranger and Sequences. Enabled `JUCE_PLUGINHOST_AU=1` on macOS and generalized plugin scanning/badges beyond VST3.
+- **Metastasynth Core Instrument & MIDI Hot-Plug**: Added **Metastasynth** (`core.metastasynth`), a native 12-voice dual-oscillator synth with TPT SVF filter, dual ADSRs, LFO, stereo chorus, reverb, and 6 presets. Added automatic external MIDI device hot-plug detection and auto-reconnect.
 
 - **Sequences External MIDI & I/O Routing**: Active sequence MIDI cells send directly to the lane's configured external MIDI Out (including loop wrap-around, pitch bend, CC1 modulation, and round-trip latency compensation). Every sequence lane header now includes an **I/O** button for MIDI In/Out, channels, target lane, Audio In (mono/stereo), and Input Monitor.
 - **Sequences Cell Drag-and-Drop**: Grab and drag any populated sequence cell to move it to an empty slot or swap with an occupied slot (hold **Ctrl/Cmd** to copy).
