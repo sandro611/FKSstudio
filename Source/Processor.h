@@ -299,6 +299,13 @@ public:
     static constexpr int scopeSize = 4096;
     void copyScope(int channel, float* destination, int count) const;
     float consumeTrackPeak(int channel);
+    float getTrackPeakLevel(int channel) const;
+    bool trackHasData(int channel) const;
+    bool trackHasDataInPattern(int pattern, int channel) const;
+    bool isTrackMuted(int channel) const;
+    void setTrackMuted(int channel, bool muted);
+    bool isTrackSoloed(int channel) const;
+    void setTrackSoloed(int channel, bool soloed);
 
     fx::TrackFxSettings getTrackFx(int channel) const;
     void setTrackFx(int channel, const fx::TrackFxSettings& settings);

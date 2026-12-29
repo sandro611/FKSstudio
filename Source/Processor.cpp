@@ -1336,6 +1336,72 @@ float FrankensteinAudioProcessor::consumeTrackPeak(int channel)
     return trackPeaks[static_cast<size_t>(channel)].exchange(0.0f, std::memory_order_relaxed);
 }
 
+float FrankensteinAudioProcessor::getTrackPeakLevel(int channel) const
+{
+    if (channel < 0 || channel >= channelCount)
+        return 0.0f;
+    return trackPeaks[static_cast<size_t>(channel)].load(std::memory_order_relaxed);
+}
+
+bool FrankensteinAudioProcessor::trackHasDataInPattern(int pattern, int channel) const
+{
+    if (pattern < 0 || pattern >= patternCount || channel < 0 || channel >= channelCount)
+        return false;
+    for (int line = 0; line < lineCount; ++line)
+    {
+        const auto cell = getCell(pattern, channel, line);
+        if (cell.note >= 0 || cell.command.command != CmdNone)
+            return true;
+    }
+    return false;
+}
+
+bool FrankensteinAudioProcessor::trackHasData(int channel) const
+{
+    if (channel < 0 || channel >= channelCount)
+        return false;
+    if (currentSamples[static_cast<size_t>(channel)].load(std::memory_order_acquire) != nullptr)
+        return true;
+    for (int p = 0; p < patternCount; ++p)
+        if (trackHasDataInPattern(p, channel))
+            return true;
+    return false;
+}
+
+bool FrankensteinAudioProcessor::isTrackMuted(int channel) const
+{
+    if (channel < 0 || channel >= channelCount)
+        return false;
+    if (auto* p = parameters.getRawParameterValue(parameterId("mute", channel)))
+        return p->load() >= 0.5f;
+    return false;
+}
+
+void FrankensteinAudioProcessor::setTrackMuted(int channel, bool muted)
+{
+    if (channel < 0 || channel >= channelCount)
+        return;
+    if (auto* p = parameters.getParameter(parameterId("mute", channel)))
+        p->setValueNotifyingHost(muted ? 1.0f : 0.0f);
+}
+
+bool FrankensteinAudioProcessor::isTrackSoloed(int channel) const
+{
+    if (channel < 0 || channel >= channelCount)
+        return false;
+    if (auto* p = parameters.getRawParameterValue(parameterId("solo", channel)))
+        return p->load() >= 0.5f;
+    return false;
+}
+
+void FrankensteinAudioProcessor::setTrackSoloed(int channel, bool soloed)
+{
+    if (channel < 0 || channel >= channelCount)
+        return;
+    if (auto* p = parameters.getParameter(parameterId("solo", channel)))
+        p->setValueNotifyingHost(soloed ? 1.0f : 0.0f);
+}
+
 FrankensteinAudioProcessor::SampleView FrankensteinAudioProcessor::getSampleView(int channel) const
 {
     if (channel < 0 || channel >= channelCount)
