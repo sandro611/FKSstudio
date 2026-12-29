@@ -2375,24 +2375,24 @@ private:
         if (activePage != ActivePage::arranger && activePage != ActivePage::sequences)
             showPage(ActivePage::arranger);
 
-        enum class BottomMode { mixer, editor, automation };
-        BottomMode current = BottomMode::mixer;
+        enum class BottomMode { mixerTab, editor, automation };
+        BottomMode current = BottomMode::mixerTab;
         if (showingPianoRoll || showingAudioControls)
             current = BottomMode::editor;
         else if (showingAutomation)
             current = BottomMode::automation;
         else if (showingMixer)
-            current = BottomMode::mixer;
+            current = BottomMode::mixerTab;
 
-        const BottomMode next = (current == BottomMode::mixer)
+        const BottomMode next = (current == BottomMode::mixerTab)
                                     ? BottomMode::editor
-                                    : (current == BottomMode::editor ? BottomMode::automation : BottomMode::mixer);
+                                    : (current == BottomMode::editor ? BottomMode::automation : BottomMode::mixerTab);
 
         // If cycling to Piano Roll / Audio Settings while on Sequences, switch to Arranger so the dock shows
         if (next == BottomMode::editor && activePage != ActivePage::arranger)
             showPage(ActivePage::arranger);
 
-        showingMixer = (next == BottomMode::mixer);
+        showingMixer = (next == BottomMode::mixerTab);
         showingAutomation = (next == BottomMode::automation);
         showingPianoRoll = (next == BottomMode::editor && !lastEditorWasAudio);
         showingAudioControls = (next == BottomMode::editor && lastEditorWasAudio);

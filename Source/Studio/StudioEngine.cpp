@@ -941,10 +941,10 @@ Lane* StudioEngine::addLane(LaneType type)
                     const int numSlots = tl->fxRack.getNumSlots();
                     if (tl->type != LaneType::midi && tl->type != LaneType::vst && numSlots <= 0)
                         continue;
-                    const juce::String prefix = (tl->type == LaneType::vst) ? "VST: "
-                                              : (tl->type == LaneType::midi) ? "MIDI: "
-                                              : "FX: ";
-                    juce::String label = prefix + tl->name;
+                    const juce::String targetPrefix = (tl->type == LaneType::vst) ? "VST: "
+                                                    : (tl->type == LaneType::midi) ? "MIDI: "
+                                                    : "FX: ";
+                    juce::String label = targetPrefix + tl->name;
                     if (numSlots > 0)
                     {
                         const auto pName = tl->fxRack.getPluginName(0);
@@ -2363,9 +2363,9 @@ void StudioEngine::setClockInput(const juce::String& deviceIdentifier)
 void StudioEngine::sendAuditionNoteOn(int laneIndex, int noteNumber, int velocity)
 {
     const juce::ScopedLock scoped(lanesLock);
-    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()) || lanes[laneIndex] == nullptr)
+    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()) || lanes[static_cast<size_t>(laneIndex)] == nullptr)
         return;
-    auto& lane = *lanes[laneIndex];
+    auto& lane = *lanes[static_cast<size_t>(laneIndex)];
     const int n = juce::jlimit(0, 127, noteNumber);
     const int v = juce::jlimit(1, 127, velocity);
     const int ch = juce::jlimit(1, 16, lane.midiOutChannel.load(std::memory_order_relaxed));
@@ -2380,9 +2380,9 @@ void StudioEngine::sendAuditionNoteOn(int laneIndex, int noteNumber, int velocit
 void StudioEngine::sendAuditionNoteOff(int laneIndex, int noteNumber)
 {
     const juce::ScopedLock scoped(lanesLock);
-    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()) || lanes[laneIndex] == nullptr)
+    if (laneIndex < 0 || laneIndex >= static_cast<int>(lanes.size()) || lanes[static_cast<size_t>(laneIndex)] == nullptr)
         return;
-    auto& lane = *lanes[laneIndex];
+    auto& lane = *lanes[static_cast<size_t>(laneIndex)];
     const int n = juce::jlimit(0, 127, noteNumber);
     const int ch = juce::jlimit(1, 16, lane.midiOutChannel.load(std::memory_order_relaxed));
     const auto msg = juce::MidiMessage::noteOff(ch, n);
@@ -3076,7 +3076,7 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
 
     // Apply master gain and update master peak meters.
     const float mGain = juce::jlimit(0.0f, 2.0f, masterGain.load());
-    if (mGain != 1.0f)
+    if (std::abs(mGain - 1.0f) > 1.0e-5f)
     {
         for (int ch = 0; ch < numOut; ++ch)
             juce::FloatVectorOperations::multiply(out[ch], mGain, numSamples);
@@ -5057,7 +5057,7 @@ BakeResult StudioEngine::bakeArrangement(const BakeOptions& options, const juce:
                 }
             }
 
-            if (mGain != 1.0f)
+            if (std::abs(mGain - 1.0f) > 1.0e-5f)
             {
                 juce::FloatVectorOperations::multiply(outPtrs[0], mGain, count);
                 juce::FloatVectorOperations::multiply(outPtrs[1], mGain, count);

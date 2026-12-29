@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -68,6 +69,7 @@ private:
     };
 
     void timerCallback() override;
+    using juce::Component::hitTest;
     Hit hitTest(juce::Point<int> position) const;
     int laneAtY(int y) const;
     double beatAtX(int x) const { return static_cast<double>(x) / pixelsPerBeat; }

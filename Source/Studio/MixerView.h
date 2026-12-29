@@ -70,6 +70,7 @@ private:
     juce::Component fxListContent;
     std::vector<std::unique_ptr<SlotRow>> slotRows;
 
+    std::unique_ptr<juce::LookAndFeel> faderLnf;
     juce::Slider fader;
     juce::Label gainLabel;
     LevelMeter meter;

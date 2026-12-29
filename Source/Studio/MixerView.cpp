@@ -22,6 +22,84 @@ juce::String formatDb(float linearGain)
     return juce::String(db, 1) + "dB";
 }
 
+// DustyDeck-matched vertical & horizontal fader LookAndFeel.
+class MixerFaderLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float /*minSliderPos*/, float /*maxSliderPos*/,
+                          const juce::Slider::SliderStyle style, juce::Slider& slider) override
+    {
+        const auto thumbCol = slider.findColour(juce::Slider::thumbColourId);
+        const auto grooveCol = juce::Colour(0xff232830);
+        const auto borderCol = juce::Colour(0xff38404d);
+
+        if (style == juce::Slider::LinearVertical)
+        {
+            const float cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
+            const float trackW = 4.0f;
+            const float topY = static_cast<float>(y);
+            const float trackH = static_cast<float>(height);
+
+            // Neutral dark grey groove (no coloured fill below thumb)
+            g.setColour(grooveCol);
+            g.fillRoundedRectangle(cx - trackW * 0.5f, topY, trackW, trackH, 2.0f);
+            g.setColour(borderCol.withAlpha(0.6f));
+            g.drawRoundedRectangle(cx - trackW * 0.5f, topY, trackW, trackH, 2.0f, 0.8f);
+
+            // Subtle scale tick marks
+            g.setColour(juce::Colour(0xff525c6b).withAlpha(0.55f));
+            for (int t = 0; t <= 4; ++t)
+            {
+                const float ty = topY + (trackH * static_cast<float>(t)) / 4.0f;
+                const float tw = (t == 2) ? 11.0f : 6.0f;
+                g.drawHorizontalLine(static_cast<int>(ty), cx - tw - 5.0f, cx - 5.0f);
+                g.drawHorizontalLine(static_cast<int>(ty), cx + 5.0f, cx + tw + 5.0f);
+            }
+
+            // Rectangular theme-coloured fader cap
+            const float capW = juce::jlimit(18.0f, 34.0f, static_cast<float>(width) * 0.72f);
+            const float capH = 12.0f;
+            const float capY = juce::jlimit(topY, topY + trackH - capH, sliderPos - capH * 0.5f);
+            const juce::Rectangle<float> cap(cx - capW * 0.5f, capY, capW, capH);
+            g.setColour(thumbCol);
+            g.fillRoundedRectangle(cap, 2.5f);
+            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.drawRoundedRectangle(cap, 2.5f, 1.0f);
+            g.setColour(thumbCol.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
+            g.drawHorizontalLine(static_cast<int>(cap.getCentreY()), cap.getX() + 3.0f, cap.getRight() - 3.0f);
+            return;
+        }
+
+        if (style == juce::Slider::LinearHorizontal)
+        {
+            const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+            const float trackH = 4.0f;
+            const float leftX = static_cast<float>(x);
+            const float trackW = static_cast<float>(width);
+
+            g.setColour(grooveCol);
+            g.fillRoundedRectangle(leftX, cy - trackH * 0.5f, trackW, trackH, 2.0f);
+            g.setColour(borderCol.withAlpha(0.6f));
+            g.drawRoundedRectangle(leftX, cy - trackH * 0.5f, trackW, trackH, 2.0f, 0.8f);
+
+            const float capW = 12.0f;
+            const float capH = juce::jlimit(14.0f, 22.0f, static_cast<float>(height) * 0.80f);
+            const float capX = juce::jlimit(leftX, leftX + trackW - capW, sliderPos - capW * 0.5f);
+            const juce::Rectangle<float> cap(capX, cy - capH * 0.5f, capW, capH);
+            g.setColour(thumbCol);
+            g.fillRoundedRectangle(cap, 2.5f);
+            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.drawRoundedRectangle(cap, 2.5f, 1.0f);
+            g.setColour(thumbCol.getPerceivedBrightness() > 0.6f ? juce::Colours::black : juce::Colours::white);
+            g.drawVerticalLine(static_cast<int>(cap.getCentreX()), cap.getY() + 3.0f, cap.getBottom() - 3.0f);
+            return;
+        }
+
+        juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
+    }
+};
+
 // Isolated compact PopupMenu LookAndFeel synced live to the active FKSstudio theme.
 class FxPopupLookAndFeel final : public juce::LookAndFeel_V4
 {
@@ -423,20 +501,25 @@ void LevelMeter::pushPeaks(float newL, float newR)
 {
     const float prevL = levelL;
     const float prevR = levelR;
+    const float prevHoldL = holdL;
+    const float prevHoldR = holdR;
 
     levelL = juce::jmax(newL, levelL * 0.86f);
     levelR = juce::jmax(newR, levelR * 0.86f);
+    if (levelL < 0.0005f) levelL = 0.0f;
+    if (levelR < 0.0005f) levelR = 0.0f;
 
     if (levelL >= holdL) { holdL = levelL; holdTicksL = 18; }
     else if (holdTicksL > 0) { --holdTicksL; }
-    else { holdL *= 0.92f; }
+    else { holdL *= 0.92f; if (holdL < 0.0005f) holdL = 0.0f; }
 
     if (levelR >= holdR) { holdR = levelR; holdTicksR = 18; }
     else if (holdTicksR > 0) { --holdTicksR; }
-    else { holdR *= 0.92f; }
+    else { holdR *= 0.92f; if (holdR < 0.0005f) holdR = 0.0f; }
 
     if (std::abs(levelL - prevL) > 0.001f || std::abs(levelR - prevR) > 0.001f
-        || holdTicksL == 17 || holdTicksR == 17 || holdL > 0.002f || holdR > 0.002f)
+        || std::abs(holdL - prevHoldL) > 0.001f || std::abs(holdR - prevHoldR) > 0.001f
+        || holdTicksL == 17 || holdTicksR == 17)
     {
         repaint();
     }
@@ -450,36 +533,37 @@ void LevelMeter::paint(juce::Graphics& g)
     g.setColour(lineColour);
     g.drawRoundedRectangle(bounds, 2.0f, 1.0f);
 
-    const auto inner = bounds.reduced(2.0f);
+    const auto inner = bounds.reduced(1.5f);
     const float barGap = 2.0f;
     const float barW = (inner.getWidth() - barGap) * 0.5f;
+    const int numSegs = juce::jlimit(8, 24, static_cast<int>(inner.getHeight() / 8.0f));
+    const float gap = 2.0f;
+    const float segH = (inner.getHeight() - gap * static_cast<float>(numSegs - 1)) / static_cast<float>(numSegs);
+    const juce::Colour warnCol(0xffe8b339);
+    const juce::Colour clipCol(0xffe04f4f);
 
-    juce::ColourGradient grad(juce::Colour::fromRGB(56, 176, 0), inner.getX(), inner.getBottom(),
-                              juce::Colour::fromRGB(224, 60, 40), inner.getX(), inner.getY(), false);
-    grad.addColour(0.76, juce::Colour::fromRGB(240, 190, 90));
-    grad.addColour(0.91, juce::Colour::fromRGB(224, 60, 40));
-
-    auto drawBar = [&](float x, float lvl, float hold)
+    auto drawColumn = [&](float x, float lvl, float hold)
     {
         const float norm = toNormalisedDb(lvl);
-        const float h = inner.getHeight() * norm;
-        if (h > 0.5f)
-        {
-            g.setGradientFill(grad);
-            g.fillRect(x, inner.getBottom() - h, barW, h);
-        }
-
         const float holdNorm = toNormalisedDb(hold);
-        if (holdNorm > 0.01f)
+        const int holdIdx = holdNorm > 0.01f
+            ? juce::jlimit(0, numSegs - 1, static_cast<int>(std::floor(holdNorm * static_cast<float>(numSegs))))
+            : -1;
+        for (int i = 0; i < numSegs; ++i)
         {
-            const float y = inner.getBottom() - inner.getHeight() * holdNorm;
-            g.setColour(holdNorm > 0.91f ? juce::Colour::fromRGB(255, 90, 70) : textColour.withAlpha(0.85f));
-            g.fillRect(x, juce::jmax(inner.getY(), y - 1.5f), barW, 1.5f);
+            const float frac = static_cast<float>(i + 1) / static_cast<float>(numSegs);
+            const float y = inner.getBottom() - static_cast<float>(i + 1) * segH - static_cast<float>(i) * gap;
+            const juce::Rectangle<float> seg(x, y, barW, juce::jmax(1.5f, segH));
+            const bool lit = norm >= (frac - 0.5f / static_cast<float>(numSegs));
+            const bool isHold = (i == holdIdx);
+            const juce::Colour c = frac > 0.90f ? clipCol : (frac > 0.72f ? warnCol : accent);
+            g.setColour((lit || isHold) ? (isHold && !lit ? c.withAlpha(0.85f) : c) : lineColour.withAlpha(0.32f));
+            g.fillRoundedRectangle(seg, 1.0f);
         }
     };
 
-    drawBar(inner.getX(), levelL, holdL);
-    drawBar(inner.getX() + barW + barGap, levelR, holdR);
+    drawColumn(inner.getX(), levelL, holdL);
+    drawColumn(inner.getX() + barW + barGap, levelR, holdR);
 }
 
 //  ---- ChannelStrip ------------------------------------------------------------------------------
@@ -498,6 +582,8 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
     fxViewport.setViewedComponent(&fxListContent, false);
     addAndMakeVisible(fxViewport);
 
+    faderLnf = std::make_unique<MixerFaderLookAndFeel>();
+    fader.setLookAndFeel(faderLnf.get());
     fader.setSliderStyle(juce::Slider::LinearVertical);
     fader.setRange(0.0, 2.0, 0.005);
     fader.setSkewFactorFromMidPoint(0.75);
@@ -589,6 +675,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
 
 ChannelStrip::~ChannelStrip()
 {
+    fader.setLookAndFeel(nullptr);
     fxViewport.setViewedComponent(nullptr, false);
 }
 
@@ -1099,7 +1186,7 @@ void ChannelStrip::refreshTheme()
     addFxBtn.setColour(juce::TextButton::textColourOffId, accent);
 
     fader.setColour(juce::Slider::trackColourId, accent);
-    fader.setColour(juce::Slider::thumbColourId, textColour);
+    fader.setColour(juce::Slider::thumbColourId, accent);
     fader.setColour(juce::Slider::backgroundColourId, background.darker(0.25f));
 
     monoBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
