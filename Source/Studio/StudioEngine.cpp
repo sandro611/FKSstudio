@@ -1377,19 +1377,23 @@ void StudioEngine::setSequenceQuantizeBeats(double beats)
     dirty.store(true);
 }
 
-static void queueLaneSequenceSwitch(Lane& lane, int targetSlot, bool isPlaying, double currentBeat, double qBeats)
+static void queueLaneSequenceSwitch(Lane& lane, int targetSlot, bool isPlaying, double currentBeat, double qBeats, double forcedBoundary = -1.0)
 {
-    if (!isPlaying || qBeats <= 0.0)
+    if (!isPlaying || (qBeats <= 0.0 && forcedBoundary < 0.0))
     {
-        lane.pendingSeqSlot.store(-2);
-        lane.seqSwitchBeat.store(-1.0);
-        lane.activeSeqSlot.store(targetSlot);
-        lane.seqStartBeat.store(targetSlot >= 0 ? juce::jmax(0.0, currentBeat) : 0.0);
+        lane.pendingSeqSlot.store(-2, std::memory_order_release);
+        lane.seqSwitchBeat.store(-1.0, std::memory_order_release);
+        lane.activeSeqSlot.store(targetSlot, std::memory_order_release);
+        lane.seqStartBeat.store(targetSlot >= 0 ? juce::jmax(0.0, currentBeat) : 0.0, std::memory_order_release);
+        lane.pendingAllNotesOff.store(true, std::memory_order_relaxed);
         return;
     }
-    const double nextBoundary = std::ceil((juce::jmax(0.0, currentBeat) + 1.0e-6) / qBeats) * qBeats;
-    lane.pendingSeqSlot.store(targetSlot);
-    lane.seqSwitchBeat.store(nextBoundary);
+    const double nextBoundary = forcedBoundary >= 0.0
+        ? forcedBoundary
+        : std::ceil((juce::jmax(0.0, currentBeat) + 1.0e-6) / qBeats) * qBeats;
+    // Publish switch beat BEFORE pendingSeqSlot so the audio thread never sees a stale boundary.
+    lane.seqSwitchBeat.store(nextBoundary, std::memory_order_release);
+    lane.pendingSeqSlot.store(targetSlot, std::memory_order_release);
 }
 
 void StudioEngine::triggerSequence(int laneIndex, int slotIndex)
@@ -1399,19 +1403,25 @@ void StudioEngine::triggerSequence(int laneIndex, int slotIndex)
         return;
     if (lane->getSequenceSlot(slotIndex) == nullptr)
         return;
-    const int activeSlot = lane->activeSeqSlot.load();
+    const int activeSlot = lane->activeSeqSlot.load(std::memory_order_acquire);
     const int target = (activeSlot == slotIndex) ? -1 : slotIndex;
+    const bool isPlay = playing.load();
+    const double curBeat = position.load();
 
     double qBeats = seqQuantizeBeats.load();
-    // Single-click quantised switch: if global quantize is OFF, wait until the active cell finishes.
-    if (qBeats <= 0.0 && playing.load() && activeSlot >= 0)
+    double forcedBoundary = -1.0;
+    // When global quantize is OFF, align switches to the active cell's own end boundary
+    // (relative to seqStartBeat) so cells always finish cleanly and switch on beat 0.
+    if (qBeats <= 0.0 && isPlay && activeSlot >= 0)
     {
+        double cellLen = 4.0;
         if (const auto cur = lane->getSequenceSlot(activeSlot))
-            qBeats = cur->lengthBeats > 0.0 ? cur->lengthBeats : 4.0;
-        else
-            qBeats = 4.0;
+            cellLen = cur->lengthBeats > 0.0 ? cur->lengthBeats : 4.0;
+        const double origin = lane->seqStartBeat.load(std::memory_order_acquire);
+        const double elapsed = juce::jmax(0.0, curBeat - origin);
+        forcedBoundary = origin + std::ceil((elapsed + 1.0e-6) / cellLen) * cellLen;
     }
-    queueLaneSequenceSwitch(*lane, target, playing.load(), position.load(), qBeats);
+    queueLaneSequenceSwitch(*lane, target, isPlay, curBeat, qBeats, forcedBoundary);
 }
 
 void StudioEngine::triggerSequenceImmediate(int laneIndex, int slotIndex)
@@ -2930,16 +2940,17 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
             {
                 if (lane == nullptr)
                     continue;
-                const int pend = lane->pendingSeqSlot.load();
+                const int pend = lane->pendingSeqSlot.load(std::memory_order_acquire);
                 if (pend != -2)
                 {
-                    const double sw = lane->seqSwitchBeat.load();
+                    const double sw = lane->seqSwitchBeat.load(std::memory_order_acquire);
                     if (sw < 0.0 || beat >= sw - 1.0e-6)
                     {
-                        lane->activeSeqSlot.store(pend);
-                        lane->pendingSeqSlot.store(-2);
-                        lane->seqSwitchBeat.store(-1.0);
-                        lane->seqStartBeat.store(pend >= 0 ? juce::jmax(0.0, beat) : 0.0);
+                        lane->activeSeqSlot.store(pend, std::memory_order_release);
+                        lane->pendingSeqSlot.store(-2, std::memory_order_release);
+                        lane->seqSwitchBeat.store(-1.0, std::memory_order_release);
+                        lane->seqStartBeat.store(pend >= 0 ? juce::jmax(0.0, beat) : 0.0, std::memory_order_release);
+                        lane->pendingAllNotesOff.store(true, std::memory_order_relaxed);
                     }
                 }
             }
@@ -2956,8 +2967,24 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
                 {
                     beat = ls + std::fmod(beat - ls, le - ls);
                     for (auto& lane : lanes)
-                        if (lane != nullptr && lane->activeSeqSlot.load() >= 0)
-                            lane->seqStartBeat.store(ls);
+                    {
+                        if (lane == nullptr)
+                            continue;
+                        // Fire any pending cell switch queued at or past the loop end so it never gets stranded.
+                        const int pend = lane->pendingSeqSlot.load(std::memory_order_acquire);
+                        if (pend != -2 && lane->seqSwitchBeat.load(std::memory_order_acquire) >= le - 1.0e-5)
+                        {
+                            lane->activeSeqSlot.store(pend, std::memory_order_release);
+                            lane->pendingSeqSlot.store(-2, std::memory_order_release);
+                            lane->seqSwitchBeat.store(-1.0, std::memory_order_release);
+                            lane->seqStartBeat.store(pend >= 0 ? ls : 0.0, std::memory_order_release);
+                            lane->pendingAllNotesOff.store(true, std::memory_order_relaxed);
+                        }
+                        else if (lane->activeSeqSlot.load(std::memory_order_acquire) >= 0)
+                        {
+                            lane->seqStartBeat.store(ls, std::memory_order_release);
+                        }
+                    }
                 }
             }
         }
