@@ -1278,6 +1278,7 @@ bool FrankensteinAudioProcessor::loadSample(int channel, const juce::File& file,
             settings.fadeInFrames = 0.0f;
             settings.fadeOutFrames = 0.0f;
             settings.reverse = false;
+            settings.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, settings.stretchAlgo);
             buildEqualSlicePoints(settings, sliceCount);
             sliceCounts[static_cast<size_t>(channel)].store(sliceCount, std::memory_order_relaxed);
             copy = settings;
@@ -1285,6 +1286,7 @@ bool FrankensteinAudioProcessor::loadSample(int channel, const juce::File& file,
         pushSampleSettingsToParameters(channel, copy, numSamples);
     }
 
+    engineResetRequested[static_cast<size_t>(channel)].store(true);
     errorMessage.clear();
     return true;
 }
