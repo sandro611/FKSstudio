@@ -9,8 +9,83 @@ namespace
 {
 constexpr int stripWidth = 152;
 constexpr int masterStripWidth = 156;
-constexpr int slotRowHeight = 19;
+constexpr int slotRowHeight = 18;
 constexpr int slotRowGap = 2;
+
+// Compact rectangular button LookAndFeel so FX slot controls and ST/M/S buttons
+// stay crisp and legible without rounded-pill padding clipping text.
+class CompactRectButtonLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    explicit CompactRectButtonLookAndFeel(bool alignLeftIn = false)
+        : alignLeft(alignLeftIn) {}
+
+    void drawButtonBackground(juce::Graphics& g, juce::Button& button,
+                              const juce::Colour& backgroundColour,
+                              bool shouldDrawButtonAsHighlighted,
+                              bool shouldDrawButtonAsDown) override
+    {
+        auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+        auto base = backgroundColour;
+        if (shouldDrawButtonAsDown)
+            base = base.brighter(0.14f);
+        else if (shouldDrawButtonAsHighlighted)
+            base = base.brighter(0.08f);
+
+        if (!button.isEnabled())
+            base = base.withAlpha(0.5f);
+
+        g.setColour(base);
+        g.fillRoundedRectangle(bounds, 2.0f);
+
+        auto outline = button.findColour(juce::ComboBox::outlineColourId);
+        if (outline.isTransparent())
+            outline = juce::Colour(0xff38404d);
+        if (button.getToggleState())
+            outline = button.findColour(juce::TextButton::textColourOnId).withAlpha(0.65f);
+        else if (shouldDrawButtonAsHighlighted)
+            outline = outline.brighter(0.25f);
+
+        g.setColour(outline.withAlpha(button.isEnabled() ? outline.getFloatAlpha() : 0.35f));
+        g.drawRoundedRectangle(bounds, 2.0f, 1.0f);
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& button,
+                        bool /*shouldDrawButtonAsHighlighted*/,
+                        bool /*shouldDrawButtonAsDown*/) override
+    {
+        const auto textCol = button.findColour(button.getToggleState()
+                                                   ? juce::TextButton::textColourOnId
+                                                   : juce::TextButton::textColourOffId)
+                                 .withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.45f);
+        g.setColour(textCol);
+
+        const float fontSize = alignLeft ? 10.0f : (button.getWidth() <= 18 ? 9.5f : 10.0f);
+        g.setFont(juce::Font(juce::FontOptions(fontSize, alignLeft ? juce::Font::plain : juce::Font::bold)));
+
+        const auto bounds = alignLeft
+            ? button.getLocalBounds().reduced(4, 0)
+            : button.getLocalBounds().reduced(1, 0);
+        g.drawFittedText(button.getButtonText(), bounds,
+                         alignLeft ? juce::Justification::centredLeft : juce::Justification::centred,
+                         1, 0.85f);
+    }
+
+private:
+    bool alignLeft = false;
+};
+
+CompactRectButtonLookAndFeel& compactRectLnf()
+{
+    static CompactRectButtonLookAndFeel inst(false);
+    return inst;
+}
+
+CompactRectButtonLookAndFeel& compactRectLeftLnf()
+{
+    static CompactRectButtonLookAndFeel inst(true);
+    return inst;
+}
 
 juce::String formatDb(float linearGain)
 {
@@ -576,6 +651,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
     addAndMakeVisible(nameLabel);
 
     addFxBtn.onClick = [this] { showAddEffectMenu(); };
+    addFxBtn.setLookAndFeel(&compactRectLnf());
     addAndMakeVisible(addFxBtn);
 
     fxViewport.setScrollBarsShown(true, false);
@@ -617,6 +693,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
         else if (auto* lane = engine.getLane(laneIndex))
             lane->mono.store(isMono);
     };
+    monoBtn.setLookAndFeel(&compactRectLnf());
     addAndMakeVisible(monoBtn);
 
     if (!isMaster())
@@ -639,6 +716,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
             if (auto* lane = engine.getLane(laneIndex))
                 lane->mute.store(muteBtn.getToggleState());
         };
+        muteBtn.setLookAndFeel(&compactRectLnf());
         addAndMakeVisible(muteBtn);
 
         soloBtn.setClickingTogglesState(true);
@@ -647,6 +725,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
             if (auto* lane = engine.getLane(laneIndex))
                 lane->solo.store(soloBtn.getToggleState());
         };
+        soloBtn.setLookAndFeel(&compactRectLnf());
         addAndMakeVisible(soloBtn);
 
         inDeviceBox.setTooltip("Input device / audio interface channel");
@@ -675,6 +754,20 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
 
 ChannelStrip::~ChannelStrip()
 {
+    addFxBtn.setLookAndFeel(nullptr);
+    monoBtn.setLookAndFeel(nullptr);
+    muteBtn.setLookAndFeel(nullptr);
+    soloBtn.setLookAndFeel(nullptr);
+    for (auto& r : slotRows)
+    {
+        if (r == nullptr) continue;
+        r->bypassBtn.setLookAndFeel(nullptr);
+        r->nameBtn.setLookAndFeel(nullptr);
+        r->swapBtn.setLookAndFeel(nullptr);
+        r->upBtn.setLookAndFeel(nullptr);
+        r->downBtn.setLookAndFeel(nullptr);
+        r->removeBtn.setLookAndFeel(nullptr);
+    }
     fader.setLookAndFeel(nullptr);
     fxViewport.setViewedComponent(nullptr, false);
 }
@@ -869,6 +962,16 @@ void ChannelStrip::updateGainLabel()
 void ChannelStrip::rebuildSlots()
 {
     fxListContent.removeAllChildren();
+    for (auto& r : slotRows)
+    {
+        if (r == nullptr) continue;
+        r->bypassBtn.setLookAndFeel(nullptr);
+        r->nameBtn.setLookAndFeel(nullptr);
+        r->swapBtn.setLookAndFeel(nullptr);
+        r->upBtn.setLookAndFeel(nullptr);
+        r->downBtn.setLookAndFeel(nullptr);
+        r->removeBtn.setLookAndFeel(nullptr);
+    }
     slotRows.clear();
 
     auto* rack = getRack();
@@ -876,7 +979,10 @@ void ChannelStrip::rebuildSlots()
         return;
 
     const int count = rack->getNumSlots();
-    const int contentW = juce::jmax(60, fxViewport.getWidth() - (count > 3 ? 10 : 0));
+    const int totalH = count * (slotRowHeight + slotRowGap);
+    const int vpH = juce::jmax(1, fxViewport.getHeight());
+    const int sbPad = (totalH > vpH) ? (fxViewport.getScrollBarThickness() + 2) : 0;
+    const int contentW = juce::jmax(80, fxViewport.getWidth() - sbPad);
 
     for (int i = 0; i < count; ++i)
     {
@@ -957,13 +1063,34 @@ void ChannelStrip::rebuildSlots()
             }
         };
 
+        row->bypassBtn.setLookAndFeel(&compactRectLnf());
+        row->nameBtn.setLookAndFeel(&compactRectLeftLnf());
+        row->swapBtn.setLookAndFeel(&compactRectLnf());
+        row->upBtn.setLookAndFeel(&compactRectLnf());
+        row->downBtn.setLookAndFeel(&compactRectLnf());
+        row->removeBtn.setLookAndFeel(&compactRectLnf());
+
         const int y = i * (slotRowHeight + slotRowGap);
-        row->bypassBtn.setBounds(0, y, 16, slotRowHeight);
-        row->removeBtn.setBounds(contentW - 15, y, 15, slotRowHeight);
-        row->downBtn.setBounds(contentW - 29, y, 13, slotRowHeight);
-        row->upBtn.setBounds(contentW - 43, y, 13, slotRowHeight);
-        row->swapBtn.setBounds(contentW - 62, y, 18, slotRowHeight);
-        row->nameBtn.setBounds(17, y, juce::jmax(20, contentW - 80), slotRowHeight);
+        const int bypassW = 14;
+        const int removeW = 13;
+        const int downW   = 12;
+        const int upW     = 12;
+        const int swapW   = 16;
+        const int gap     = 1;
+
+        int rx = contentW;
+        rx -= removeW;
+        row->removeBtn.setBounds(rx, y, removeW, slotRowHeight);
+        rx -= (gap + downW);
+        row->downBtn.setBounds(rx, y, downW, slotRowHeight);
+        rx -= (gap + upW);
+        row->upBtn.setBounds(rx, y, upW, slotRowHeight);
+        rx -= (gap + swapW);
+        row->swapBtn.setBounds(rx, y, swapW, slotRowHeight);
+
+        row->bypassBtn.setBounds(0, y, bypassW, slotRowHeight);
+        const int nameX = bypassW + gap;
+        row->nameBtn.setBounds(nameX, y, juce::jmax(20, rx - gap - nameX), slotRowHeight);
 
         fxListContent.addAndMakeVisible(row->bypassBtn);
         fxListContent.addAndMakeVisible(row->nameBtn);
@@ -1189,6 +1316,7 @@ void ChannelStrip::refreshTheme()
     fader.setColour(juce::Slider::thumbColourId, accent);
     fader.setColour(juce::Slider::backgroundColourId, background.darker(0.25f));
 
+    monoBtn.setColour(juce::ComboBox::outlineColourId, lineColour);
     monoBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
     monoBtn.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     monoBtn.setColour(juce::TextButton::textColourOffId, dimText);
@@ -1200,11 +1328,13 @@ void ChannelStrip::refreshTheme()
         panKnob.setColour(juce::Slider::rotarySliderOutlineColourId, lineColour);
         panKnob.setColour(juce::Slider::thumbColourId, textColour);
 
+        muteBtn.setColour(juce::ComboBox::outlineColourId, lineColour);
         muteBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         muteBtn.setColour(juce::TextButton::buttonOnColourId, commandColour.darker(0.35f));
         muteBtn.setColour(juce::TextButton::textColourOffId, textColour);
         muteBtn.setColour(juce::TextButton::textColourOnId, commandColour);
 
+        soloBtn.setColour(juce::ComboBox::outlineColourId, lineColour);
         soloBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         soloBtn.setColour(juce::TextButton::buttonOnColourId, warnColour.darker(0.4f));
         soloBtn.setColour(juce::TextButton::textColourOffId, textColour);
@@ -1253,7 +1383,7 @@ void ChannelStrip::resized()
     addFxBtn.setBounds(area.removeFromTop(19));
     area.removeFromTop(3);
 
-    fxViewport.setBounds(area.removeFromTop(54));
+    fxViewport.setBounds(area.removeFromTop(78));
     area.removeFromTop(3);
 
     if (!isMaster())
@@ -1287,23 +1417,9 @@ void ChannelStrip::resized()
     }
 
     gainLabel.setBounds(area.removeFromBottom(14));
-    area.removeFromBottom(3);
+    area.removeFromBottom(2);
 
-    // Compact bottom row: M / S buttons (on lanes) and ST / MO mode toggle (on every channel).
-    if (!isMaster())
-    {
-        auto msRow = area.removeFromBottom(18);
-        const int halfW = (msRow.getWidth() - 4) / 2;
-        muteBtn.setBounds(msRow.removeFromLeft(halfW));
-        msRow.removeFromLeft(4);
-        soloBtn.setBounds(msRow);
-        area.removeFromBottom(3);
-    }
-
-    auto modeRow = area.removeFromBottom(17);
-    monoBtn.setBounds(modeRow);
-    area.removeFromBottom(5);
-
+    // Fader and LED meter extend all the way down to the dB readout.
     auto faderCol = area.removeFromLeft(28);
     fader.setBounds(faderCol);
 
@@ -1311,10 +1427,28 @@ void ChannelStrip::resized()
     auto meterCol = area.removeFromLeft(22);
     meter.setBounds(meterCol);
 
+    area.removeFromLeft(8);
+    auto sideCol = area;
+
     if (!isMaster())
     {
-        area.removeFromLeft(8);
-        panKnob.setBounds(area.removeFromTop(40).withSizeKeepingCentre(40, 40));
+        panKnob.setBounds(sideCol.removeFromTop(40).withSizeKeepingCentre(40, 40));
+        sideCol.removeFromTop(8);
+
+        auto stRow = sideCol.removeFromTop(18);
+        monoBtn.setBounds(stRow.withSizeKeepingCentre(juce::jmin(48, stRow.getWidth()), 18));
+        sideCol.removeFromTop(4);
+
+        auto msRow = sideCol.removeFromTop(18);
+        const int halfW = (msRow.getWidth() - 3) / 2;
+        muteBtn.setBounds(msRow.removeFromLeft(halfW));
+        msRow.removeFromLeft(3);
+        soloBtn.setBounds(msRow);
+    }
+    else
+    {
+        auto stRow = sideCol.removeFromTop(20);
+        monoBtn.setBounds(stRow.withSizeKeepingCentre(juce::jmin(48, stRow.getWidth()), 18));
     }
 
     rebuildSlots();
