@@ -3,6 +3,7 @@
 #include "BeatToMidiProcessor.h"
 #include "MachineDrumProcessor.h"
 #include "MetastasynthProcessor.h"
+#include "NeverSamplerProcessor.h"
 
 namespace studio
 {
@@ -36,6 +37,13 @@ const std::vector<CoreInstrumentInfo>& getCoreInstrumentCatalog()
             "Synths",
             "12-voice polyphonic dual-oscillator synth with TPT filter, LFO, Chorus, and Reverb",
             0x464B5304
+        },
+        {
+            "core.neversampler",
+            "NeverSampler",
+            "Sampler",
+            "16-pad MPC-style sampler with per-pad ADSR, resonant filter, and 3-band EQ",
+            0x464B5305
         }
     };
     return catalog;
@@ -99,6 +107,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreInstrumentInstance(const ju
         return std::make_unique<machinedrum::MachineDrumProcessor>();
     if (juce::String(info->id) == "core.metastasynth")
         return std::make_unique<metastasynth::MetastasynthProcessor>();
+    if (juce::String(info->id) == "core.neversampler")
+        return std::make_unique<neversampler::NeverSamplerProcessor>();
 
     return nullptr;
 }
