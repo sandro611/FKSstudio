@@ -513,6 +513,7 @@ enum StretchAlgorithm
     kAlgoPaulOriginal,
     kAlgoGranular,
     kAlgoEsola,
+    kAlgoWarper,
     kAlgoCount
 };
 
@@ -814,7 +815,7 @@ class Voice
 {
 public:
     Stretcher st;                                                       // algorithm 0
-    std::array<std::unique_ptr<StretchEngine>, kAlgoCount - 1> extra;   // the other algorithms
+    std::array<std::unique_ptr<StretchEngine>, kAlgoWarper - 1> extra;   // the other StretchEngine algorithms
     StretchEngine* eng = &st;
     int algo = 0;
     Warper warp;
@@ -862,8 +863,6 @@ public:
                         : static_cast<double>(p.sliceStart) + offset;
 
         directDone = false;
-        if (np.timeMode != 0)
-            restartWarp(pos);
         wS = 0.0f;
         wTarget = 0.0f;
         stretchValue = 0;
@@ -872,6 +871,8 @@ public:
         selectAlgo(np.stretchAlgo);
 
         updateRate();
+        if (np.timeMode != 0)
+            restartWarp(pos);
         if (ts.stretch.amount > 0)
             setStretch(ts.stretch, true);
     }
@@ -919,7 +920,15 @@ public:
         if (a == algo || eng->isRunning())
             return;
         algo = a;
-        StretchEngine* chosen = (a == 0) ? static_cast<StretchEngine*>(&st) : extra[static_cast<size_t>(a - 1)].get();
+        if (a == kAlgoPaulstretch || a == kAlgoWarper)
+        {
+            eng = &st;
+            return;
+        }
+        const int idx = a - 1;
+        StretchEngine* chosen = (idx >= 0 && idx < static_cast<int>(extra.size()))
+            ? extra[static_cast<size_t>(idx)].get()
+            : nullptr;
         eng = (chosen != nullptr && chosen->isAllocated()) ? chosen : &st;
     }
 
@@ -1150,7 +1159,8 @@ public:
         else if (wS > wTarget)
             wS = std::max(wTarget, wS - xfStep);
 
-        if (wTarget < 0.5f && wS <= 0.0f && eng->isRunning())
+        const bool warpUsesEng = (np.timeMode != 0 && np.stretchAlgo != kAlgoWarper);
+        if (!warpUsesEng && wTarget < 0.5f && wS <= 0.0f && eng->isRunning())
             eng->stop();
 
         const float outLeft = dl * (1.0f - wS) + sl * wS;
@@ -1254,9 +1264,21 @@ private:
 
     void restartWarp(double from)
     {
-        if (!warp.isAllocated())
+        if (np.stretchAlgo == kAlgoWarper)
+        {
+            if (!warp.isAllocated())
+                return;
+            warp.start(np.src, np.sliceStart, np.sliceEnd, loop, backwards, from);
             return;
-        warp.start(np.src, np.sliceStart, np.sliceEnd, loop, backwards, from);
+        }
+
+        eng->stop();
+        selectAlgo(np.stretchAlgo);
+        eng->start(tables, StretchTables::kMinLog2 + windowIndex + (np.hostSampleRate >= 88000.0 ? 1 : 0),
+                   np.src, np.sliceStart, np.sliceEnd, loop, backwards, from, rate, stretchSeed);
+        eng->setBlur(stretchBlur);
+        eng->setMono(stretchMono);
+        stretchSeed = stretchSeed * 1664525u + 1013904223u;
     }
 
     float trimFade(int idx) const
@@ -1286,15 +1308,28 @@ private:
         }
 
         const double speed = std::clamp(t / rate, 0.02, 32.0);
-        warp.render(l, r, rate, speed);
+        if (np.stretchAlgo == kAlgoWarper)
+        {
+            warp.render(l, r, rate, speed);
+            pos = warp.position();
+            if (warp.isFinished())
+                directDone = true;
+        }
+        else
+        {
+            eng->setRate(rate);
+            eng->setStretch(std::clamp(1.0 / speed, 0.05, 32.0), false);
+            eng->setBlur(stretchBlur);
+            eng->setMono(stretchMono);
+            eng->render(l, r);
+            pos = eng->currentPosition();
+            if (eng->isFinished())
+                directDone = true;
+        }
 
-        pos = warp.position();
         const float fade = trimFade(std::clamp(static_cast<int>(pos), np.sliceStart, np.sliceEnd - 1));
         l *= fade;
         r *= fade;
-
-        if (warp.isFinished())
-            directDone = true;
     }
 
     void renderDirect(float& l, float& r)

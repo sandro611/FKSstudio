@@ -53,8 +53,8 @@ juce::StringArray makeTimeModeNames()
 
 juce::StringArray makeStretchAlgorithmNames()
 {
-    return { "current (STFT paulstretch)", "WSOLA", "Paulstretch C++",
-             "HPSS", "SMS", "Granular Synthesis", "ESOLA" };
+    return { "Paulstretch", "WSOLA", "Signalsmith",
+             "Paulstretch+", "Granular", "ESOLA", "Warper" };
 }
 
 juce::StringArray makeSliceChoiceNames()
