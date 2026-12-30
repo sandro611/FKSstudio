@@ -9,6 +9,87 @@ namespace studio
 {
 struct DustyDeckView::DeckLookAndFeel final : public juce::LookAndFeel_V4
 {
+    void drawButtonBackground(juce::Graphics& g, juce::Button& btn,
+                              const juce::Colour& backgroundColour,
+                              bool highlighted, bool down) override
+    {
+        const auto b = btn.getLocalBounds().toFloat().reduced(0.5f);
+        if (b.isEmpty())
+            return;
+
+        const bool on = btn.getToggleState();
+        const float radius = 3.5f;
+        const auto baseCol = on ? btn.findColour(juce::TextButton::buttonOnColourId) : backgroundColour;
+        const bool isColoured = (baseCol.getSaturation() > 0.25f && baseCol.getBrightness() > 0.25f);
+        const auto fillBase = isColoured ? baseCol : (on ? accent : baseCol);
+        const float alpha = btn.isEnabled() ? 1.0f : 0.45f;
+
+        if (on || isColoured)
+        {
+            juce::ColourGradient grad(fillBase.brighter(down ? -0.10f : (highlighted ? 0.14f : 0.06f)).withMultipliedAlpha(alpha),
+                                      b.getX(), b.getY(),
+                                      fillBase.darker(down ? 0.28f : 0.16f).withMultipliedAlpha(alpha),
+                                      b.getX(), b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, radius);
+
+            // Top specular highlight
+            g.setColour(juce::Colours::white.withAlpha(0.20f * alpha));
+            g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
+
+            g.setColour(fillBase.brighter(0.28f).withMultipliedAlpha(alpha));
+            g.drawRoundedRectangle(b, radius, 1.0f);
+        }
+        else
+        {
+            const auto baseTop = panelRaised.brighter(down ? 0.16f : (highlighted ? 0.10f : 0.04f)).withMultipliedAlpha(alpha);
+            const auto baseBot = background.brighter(0.06f).withMultipliedAlpha(alpha);
+            juce::ColourGradient grad(baseTop, b.getX(), b.getY(), baseBot, b.getX(), b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, radius);
+
+            // Subtle hardware top bevel
+            g.setColour(juce::Colours::white.withAlpha((highlighted ? 0.10f : 0.05f) * alpha));
+            g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
+
+            g.setColour((highlighted ? lineColour.brighter(0.32f) : lineColour).withMultipliedAlpha(alpha));
+            g.drawRoundedRectangle(b, radius, 0.9f);
+        }
+
+        // Slim top LED slot (matching Tracker cell-pad buttons)
+        if (b.getHeight() >= 20.0f && b.getWidth() >= 34.0f)
+        {
+            const float ledW = juce::jmin(18.0f, b.getWidth() * 0.42f);
+            const juce::Rectangle<float> led(b.getCentreX() - ledW * 0.5f, b.getY() + 2.5f, ledW, 2.2f);
+            g.setColour(((on || isColoured) ? juce::Colour(0xff0d1014).withAlpha(0.75f)
+                                            : background.darker(0.30f)).withMultipliedAlpha(alpha));
+            g.fillRoundedRectangle(led, 1.1f);
+        }
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& btn, bool highlighted, bool /*down*/) override
+    {
+        const bool on = btn.getToggleState();
+        const auto baseCol = on ? btn.findColour(juce::TextButton::buttonOnColourId)
+                                : btn.findColour(juce::TextButton::buttonColourId);
+        const bool isColoured = (baseCol.getSaturation() > 0.25f && baseCol.getBrightness() > 0.25f);
+        const float alpha = btn.isEnabled() ? 1.0f : 0.45f;
+
+        const bool hasLed = (btn.getHeight() >= 20 && btn.getWidth() >= 34);
+        const float fontSize = (btn.getWidth() <= 26 || btn.getHeight() <= 18) ? 9.5f : 10.5f;
+        g.setFont(juce::Font(juce::FontOptions(fontSize, juce::Font::bold)));
+
+        const auto fg = (on || isColoured)
+            ? juce::Colour(0xff0d1014)
+            : (highlighted ? textColour.brighter(0.15f) : textColour);
+        g.setColour(fg.withMultipliedAlpha(alpha));
+
+        auto r = btn.getLocalBounds().reduced(2, 0);
+        if (hasLed)
+            r = r.withTrimmedTop(3);
+        g.drawFittedText(btn.getButtonText(), r, juce::Justification::centred, 1, 0.85f);
+    }
+
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPos, float /*minSliderPos*/, float /*maxSliderPos*/,
                           const juce::Slider::SliderStyle style, juce::Slider& slider) override
