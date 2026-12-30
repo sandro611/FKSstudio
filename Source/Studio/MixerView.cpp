@@ -656,8 +656,8 @@ void LevelMeter::paint(juce::Graphics& g)
 
 //  ---- ChannelStrip ------------------------------------------------------------------------------
 
-ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
-    : engine(engineToUse), laneIndex(laneIndexOrMaster)
+ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int subTrackIndexIn)
+    : engine(engineToUse), laneIndex(laneIndexOrMaster), subTrackIndex(subTrackIndexIn)
 {
     nameLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     nameLabel.setJustificationType(juce::Justification::centred);
@@ -684,7 +684,12 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
         if (isMaster())
             engine.setMasterGain(g);
         else if (auto* lane = engine.getLane(laneIndex))
-            lane->gain.store(g);
+        {
+            if (isSubTrack())
+                lane->subTrackGain[static_cast<size_t>(subTrackIndex)].store(g, std::memory_order_relaxed);
+            else
+                lane->gain.store(g);
+        }
         updateGainLabel();
     };
     addAndMakeVisible(fader);
@@ -704,7 +709,12 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
         if (isMaster())
             engine.setMasterMono(isMono);
         else if (auto* lane = engine.getLane(laneIndex))
-            lane->mono.store(isMono);
+        {
+            if (isSubTrack())
+                lane->subTrackMono[static_cast<size_t>(subTrackIndex)].store(isMono, std::memory_order_relaxed);
+            else
+                lane->mono.store(isMono);
+        }
     };
     monoBtn.setLookAndFeel(&compactRectLnf());
     addAndMakeVisible(monoBtn);
@@ -719,7 +729,13 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
         panKnob.onValueChange = [this]
         {
             if (auto* lane = engine.getLane(laneIndex))
-                lane->pan.store(static_cast<float>(panKnob.getValue()));
+            {
+                const float p = static_cast<float>(panKnob.getValue());
+                if (isSubTrack())
+                    lane->subTrackPan[static_cast<size_t>(subTrackIndex)].store(p, std::memory_order_relaxed);
+                else
+                    lane->pan.store(p);
+            }
         };
         addAndMakeVisible(panKnob);
 
@@ -727,7 +743,12 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
         muteBtn.onClick = [this]
         {
             if (auto* lane = engine.getLane(laneIndex))
-                lane->mute.store(muteBtn.getToggleState());
+            {
+                if (isSubTrack() && lane->processor != nullptr)
+                    lane->processor->setTrackMuted(subTrackIndex, muteBtn.getToggleState());
+                else if (!isSubTrack())
+                    lane->mute.store(muteBtn.getToggleState());
+            }
         };
         muteBtn.setLookAndFeel(&compactRectLnf());
         addAndMakeVisible(muteBtn);
@@ -736,7 +757,12 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster)
         soloBtn.onClick = [this]
         {
             if (auto* lane = engine.getLane(laneIndex))
-                lane->solo.store(soloBtn.getToggleState());
+            {
+                if (isSubTrack() && lane->processor != nullptr)
+                    lane->processor->setTrackSoloed(subTrackIndex, soloBtn.getToggleState());
+                else if (!isSubTrack())
+                    lane->solo.store(soloBtn.getToggleState());
+            }
         };
         soloBtn.setLookAndFeel(&compactRectLnf());
         addAndMakeVisible(soloBtn);
@@ -785,12 +811,25 @@ ChannelStrip::~ChannelStrip()
     fxViewport.setViewedComponent(nullptr, false);
 }
 
+void ChannelStrip::setHighlighted(bool on)
+{
+    if (highlighted != on)
+    {
+        highlighted = on;
+        repaint();
+    }
+}
+
 PluginRack* ChannelStrip::getRack() const
 {
     if (isMaster())
         return &engine.getMasterRack();
     if (auto* lane = engine.getLane(laneIndex))
+    {
+        if (isSubTrack())
+            return &lane->subTrackRacks[static_cast<size_t>(subTrackIndex)];
         return &lane->fxRack;
+    }
     return nullptr;
 }
 
@@ -810,6 +849,30 @@ void ChannelStrip::syncFromEngine()
 
     if (auto* lane = engine.getLane(laneIndex))
     {
+        if (isSubTrack())
+        {
+            const auto idx = static_cast<size_t>(subTrackIndex);
+            juce::String title = "T" + juce::String(subTrackIndex + 1);
+            if (lane->processor != nullptr)
+            {
+                const auto samplePath = lane->processor->getSamplePath(subTrackIndex);
+                if (samplePath.isNotEmpty())
+                    title << " " << juce::File(samplePath).getFileNameWithoutExtension();
+                muteBtn.setToggleState(lane->processor->isTrackMuted(subTrackIndex), juce::dontSendNotification);
+                soloBtn.setToggleState(lane->processor->isTrackSoloed(subTrackIndex), juce::dontSendNotification);
+            }
+            nameLabel.setText(title, juce::dontSendNotification);
+            if (!fader.isMouseButtonDown())
+                fader.setValue(lane->subTrackGain[idx].load(std::memory_order_relaxed), juce::dontSendNotification);
+            if (!panKnob.isMouseButtonDown())
+                panKnob.setValue(lane->subTrackPan[idx].load(std::memory_order_relaxed), juce::dontSendNotification);
+            const bool sMono = lane->subTrackMono[idx].load(std::memory_order_relaxed);
+            monoBtn.setToggleState(sMono, juce::dontSendNotification);
+            monoBtn.setButtonText(sMono ? "MO" : "ST");
+            updateGainLabel();
+            return;
+        }
+
         nameLabel.setText(lane->name, juce::dontSendNotification);
         if (!fader.isMouseButtonDown())
             fader.setValue(lane->gain.load(), juce::dontSendNotification);
@@ -838,14 +901,30 @@ void ChannelStrip::updateMeters()
     }
     else if (auto* lane = engine.getLane(laneIndex))
     {
-        meter.pushPeaks(lane->peakL.exchange(0.0f), lane->peakR.exchange(0.0f));
+        if (isSubTrack())
+        {
+            const auto idx = static_cast<size_t>(subTrackIndex);
+            meter.pushPeaks(lane->subTrackPeakL[idx].exchange(0.0f, std::memory_order_relaxed),
+                            lane->subTrackPeakR[idx].exchange(0.0f, std::memory_order_relaxed));
+        }
+        else
+        {
+            meter.pushPeaks(lane->peakL.exchange(0.0f), lane->peakR.exchange(0.0f));
+        }
     }
 }
 
 void ChannelStrip::rebuildIoControls()
 {
-    if (isMaster())
+    if (isMaster() || isSubTrack())
+    {
+        inDeviceBox.setVisible(false);
+        inChannelBox.setVisible(false);
+        outDeviceBox.setVisible(false);
+        outChannelBox.setVisible(false);
+        monitorBtn.setVisible(false);
         return;
+    }
     auto* lane = engine.getLane(laneIndex);
     if (lane == nullptr)
         return;
@@ -1320,7 +1399,9 @@ void ChannelStrip::browseVst3AndAdd(int replaceSlotIndex)
 void ChannelStrip::refreshTheme()
 {
     juce::Colour stripCol = accent;
-    if (!isMaster())
+    if (isSubTrack())
+        stripCol = trackColour(subTrackIndex);
+    else if (!isMaster())
     {
         if (auto* lane = engine.getLane(laneIndex))
             stripCol = mixerLaneTypeColour(lane->type);
@@ -1381,17 +1462,40 @@ void ChannelStrip::refreshTheme()
 void ChannelStrip::paint(juce::Graphics& g)
 {
     const auto bounds = getLocalBounds();
-    g.setColour(isMaster() ? panelRaised.darker(0.2f) : panel);
-    g.fillRect(bounds);
-
-    juce::Colour stripCol = accent;
-    if (!isMaster())
+    if (isSubTrack())
     {
-        if (auto* lane = engine.getLane(laneIndex))
-            stripCol = mixerLaneTypeColour(lane->type);
+        g.setColour(highlighted ? panelRaised.brighter(0.05f) : panel.darker(0.24f));
+        g.fillRect(bounds);
+
+        const auto subCol = trackColour(subTrackIndex);
+        // Subtle tinted header wash + dashed-feel double top bar to distinguish from main mixer.
+        g.setColour(subCol.withAlpha(highlighted ? 0.14f : 0.07f));
+        g.fillRect(0, 0, bounds.getWidth(), 24);
+        g.setColour(subCol);
+        g.fillRect(0, 0, bounds.getWidth(), 2);
+        g.setColour(subCol.withAlpha(0.35f));
+        g.fillRect(0, 4, bounds.getWidth(), 1);
+
+        if (highlighted)
+        {
+            g.setColour(subCol.withAlpha(0.65f));
+            g.drawRect(bounds.reduced(0, 0), 1);
+        }
     }
-    g.setColour(stripCol);
-    g.fillRect(0, 0, bounds.getWidth(), 3);
+    else
+    {
+        g.setColour(isMaster() ? panelRaised.darker(0.2f) : panel);
+        g.fillRect(bounds);
+
+        juce::Colour stripCol = accent;
+        if (!isMaster())
+        {
+            if (auto* lane = engine.getLane(laneIndex))
+                stripCol = mixerLaneTypeColour(lane->type);
+        }
+        g.setColour(stripCol);
+        g.fillRect(0, 0, bounds.getWidth(), 3);
+    }
 
     g.setColour(lineColour);
     g.drawVerticalLine(bounds.getWidth() - 1, 0.0f, static_cast<float>(bounds.getHeight()));
@@ -1411,7 +1515,7 @@ void ChannelStrip::resized()
     fxViewport.setBounds(area.removeFromTop(78));
     area.removeFromTop(3);
 
-    if (!isMaster())
+    if (!isMaster() && !isSubTrack())
     {
         if (auto* lane = engine.getLane(laneIndex))
         {
@@ -1569,5 +1673,200 @@ void MixerView::resized()
 
     for (size_t i = 0; i < laneStrips.size(); ++i)
         laneStrips[i]->setBounds(static_cast<int>(i) * stripWidth, 0, stripWidth, h);
+}
+
+//  ---- SubMixerView ------------------------------------------------------------------------------
+
+SubMixerView::SubMixerView(StudioEngine& engineToUse)
+    : engine(engineToUse)
+{
+    badgeLabel.setText("SUB", juce::dontSendNotification);
+    badgeLabel.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    badgeLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(badgeLabel);
+
+    titleLabel.setText("SUB-MIXER", juce::dontSendNotification);
+    titleLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    titleLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(titleLabel);
+
+    openTrackerBtn.setLookAndFeel(&compactRectLnf());
+    openTrackerBtn.setTooltip("Open this lane in the Tracker view");
+    openTrackerBtn.onClick = [this]
+    {
+        if (onOpenTrackerRequested && laneIndex >= 0)
+            onOpenTrackerRequested(laneIndex);
+    };
+    addAndMakeVisible(openTrackerBtn);
+
+    closeBtn.setLookAndFeel(&compactRectLnf());
+    closeBtn.setTooltip("Close sub-mixer");
+    closeBtn.onClick = [this]
+    {
+        if (onCloseRequested)
+            onCloseRequested();
+    };
+    addAndMakeVisible(closeBtn);
+
+    stripsViewport.setScrollBarsShown(false, true);
+    stripsViewport.setViewedComponent(&stripsContainer, false);
+    addAndMakeVisible(stripsViewport);
+
+    refreshTheme();
+}
+
+SubMixerView::~SubMixerView()
+{
+    stopTimer();
+    openTrackerBtn.setLookAndFeel(nullptr);
+    closeBtn.setLookAndFeel(nullptr);
+    stripsViewport.setViewedComponent(nullptr, false);
+}
+
+void SubMixerView::visibilityChanged()
+{
+    if (isVisible())
+        startTimerHz(30);
+    else
+        stopTimer();
+}
+
+void SubMixerView::setLane(int newLaneIndex, int focusSubTrack)
+{
+    const bool laneChanged = (newLaneIndex != laneIndex);
+    laneIndex = newLaneIndex;
+    focusedSubTrack = focusSubTrack;
+
+    if (laneChanged || subStrips.empty())
+        rebuildStrips();
+    else
+    {
+        for (auto& strip : subStrips)
+            strip->setHighlighted(strip->getSubTrackIndex() == focusedSubTrack);
+    }
+
+    if (auto* lane = engine.getLane(laneIndex))
+    {
+        const juce::String ln = lane->name.trim().isNotEmpty() ? lane->name.trim() : ("LANE " + juce::String(laneIndex + 1));
+        titleLabel.setText("SUB-MIXER  -  " + ln.toUpperCase() + "  (T1-T8)", juce::dontSendNotification);
+    }
+    else
+    {
+        titleLabel.setText("SUB-MIXER", juce::dontSendNotification);
+    }
+
+    if (focusedSubTrack >= 0)
+    {
+        const int targetX = focusedSubTrack * stripWidth;
+        const int viewW = stripsViewport.getWidth();
+        if (viewW > 0)
+        {
+            const int curX = stripsViewport.getViewPositionX();
+            if (targetX < curX)
+                stripsViewport.setViewPosition(targetX, 0);
+            else if (targetX + stripWidth > curX + viewW)
+                stripsViewport.setViewPosition(juce::jmax(0, targetX + stripWidth - viewW), 0);
+        }
+    }
+
+    repaint();
+}
+
+void SubMixerView::rebuildStrips()
+{
+    stripsContainer.removeAllChildren();
+    subStrips.clear();
+
+    auto* lane = engine.getLane(laneIndex);
+    if (lane == nullptr || lane->type != LaneType::tracker || lane->processor == nullptr)
+    {
+        resized();
+        return;
+    }
+
+    for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+    {
+        auto strip = std::make_unique<ChannelStrip>(engine, laneIndex, ch);
+        strip->setHighlighted(ch == focusedSubTrack);
+        stripsContainer.addAndMakeVisible(*strip);
+        subStrips.push_back(std::move(strip));
+    }
+
+    resized();
+}
+
+void SubMixerView::refreshTheme()
+{
+    badgeLabel.setColour(juce::Label::backgroundColourId, accent.withAlpha(0.22f));
+    badgeLabel.setColour(juce::Label::textColourId, accent);
+    badgeLabel.setColour(juce::Label::outlineColourId, accent.withAlpha(0.55f));
+    titleLabel.setColour(juce::Label::textColourId, textColour);
+
+    for (auto* btn : { &openTrackerBtn, &closeBtn })
+    {
+        btn->setColour(juce::TextButton::buttonColourId, panelRaised);
+        btn->setColour(juce::TextButton::textColourOffId, textColour);
+        btn->setColour(juce::ComboBox::outlineColourId, lineColour);
+    }
+
+    for (auto& strip : subStrips)
+        strip->refreshTheme();
+
+    repaint();
+}
+
+void SubMixerView::timerCallback()
+{
+    if (!isVisible())
+        return;
+    for (auto& strip : subStrips)
+    {
+        strip->syncFromEngine();
+        strip->updateMeters();
+    }
+}
+
+void SubMixerView::paint(juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds();
+    g.fillAll(background.darker(0.32f));
+
+    // Header bar background
+    g.setColour(panelRaised.darker(0.25f));
+    g.fillRect(0, 0, bounds.getWidth(), 26);
+
+    // Accent double-line divider at the top to separate from Arranger canvas
+    g.setColour(accent.withAlpha(0.85f));
+    g.fillRect(0, 0, bounds.getWidth(), 2);
+    g.setColour(lineColour);
+    g.drawHorizontalLine(26, 0.0f, static_cast<float>(bounds.getWidth()));
+}
+
+void SubMixerView::resized()
+{
+    auto area = getLocalBounds();
+    auto header = area.removeFromTop(26).reduced(8, 3);
+
+    badgeLabel.setBounds(header.removeFromLeft(36));
+    header.removeFromLeft(8);
+
+    closeBtn.setBounds(header.removeFromRight(24));
+    header.removeFromRight(6);
+    openTrackerBtn.setBounds(header.removeFromRight(98));
+    header.removeFromRight(8);
+
+    titleLabel.setBounds(header);
+
+    area.removeFromTop(1);
+    stripsViewport.setBounds(area);
+
+    const int numStrips = static_cast<int>(subStrips.size());
+    const int contentW = juce::jmax(area.getWidth(), numStrips * stripWidth);
+    const int sbH = (numStrips * stripWidth > area.getWidth()) ? stripsViewport.getScrollBarThickness() : 0;
+    const int stripH = juce::jmax(100, area.getHeight() - sbH);
+
+    stripsContainer.setSize(contentW, stripH);
+    for (int i = 0; i < numStrips; ++i)
+        subStrips[static_cast<size_t>(i)]->setBounds(i * stripWidth, 0, stripWidth, stripH);
 }
 } // namespace studio

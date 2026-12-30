@@ -9,6 +9,7 @@
 
 #include "../Shared.h"
 #include "StudioEngine.h"
+#include "MixerView.h"
 
 namespace studio
 {
@@ -144,6 +145,7 @@ public:
     void setSelectedLane(int lane) { selectedLane = lane; repaint(); }
     int getSelectedLane() const { return selectedLane; }
     std::function<void(int lane)> onLaneSelected;
+    std::function<void(int lane, int subTrack)> onSubLaneSelected;
     std::function<void(int lane)> onEditLane;
     std::function<void(int lane, int clipId)> onOpenMidiClip;
     std::function<void(int lane, int clipId)> onOpenAudioClip;
@@ -215,5 +217,6 @@ private:
         }
     };
     SyncedViewport viewport;
+    SubMixerView subMixer;
 };
 }

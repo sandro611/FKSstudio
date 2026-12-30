@@ -29,6 +29,8 @@ private:
 
 Lane::~Lane()
 {
+    if (processor != nullptr)
+        processor->setTrackPostFxCallback(nullptr, nullptr);
     if (midiIn != nullptr)
         midiIn->stop();
     midiIn.reset();
@@ -41,6 +43,16 @@ Lane::Lane(LaneType laneType) : type(laneType)
     clips = std::make_shared<const ClipList>();
     fxRack.setPlayHead(&playHead);
     for (auto& k : liveKeysHeld) k.store(false, std::memory_order_relaxed);
+    for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+    {
+        const auto idx = static_cast<size_t>(ch);
+        subTrackGain[idx].store(1.0f, std::memory_order_relaxed);
+        subTrackPan[idx].store(0.0f, std::memory_order_relaxed);
+        subTrackMono[idx].store(false, std::memory_order_relaxed);
+        subTrackPeakL[idx].store(0.0f, std::memory_order_relaxed);
+        subTrackPeakR[idx].store(0.0f, std::memory_order_relaxed);
+        subTrackRacks[idx].setPlayHead(&playHead);
+    }
     if (type == LaneType::tracker)
     {
         processor = std::make_unique<FrankensteinAudioProcessor>();
@@ -48,7 +60,68 @@ Lane::Lane(LaneType laneType) : type(laneType)
         // The arranger is the host here: the lane follows its transport.
         if (auto* sync = processor->parameters.getParameter("hostSync"))
             sync->setValueNotifyingHost(1.0f);
+        processor->setTrackPostFxCallback(&Lane::processSubTrackPostFx, this);
     }
+}
+
+void Lane::processSubTrackPostFx(void* userData, int channel, float* left, float* right, int numSamples)
+{
+    auto* lane = static_cast<Lane*>(userData);
+    if (lane == nullptr || left == nullptr || right == nullptr || numSamples <= 0)
+        return;
+    if (channel < 0 || channel >= FrankensteinAudioProcessor::channelCount)
+        return;
+
+    const auto idx = static_cast<size_t>(channel);
+
+    // Apply per-sub-lane FX insert chain (Core Effects / Core Instruments / VST3).
+    if (lane->subTrackRacks[idx].getNumSlots() > 0)
+    {
+        float* ptrs[2] = { left, right };
+        juce::AudioBuffer<float> slice(ptrs, 2, numSamples);
+        lane->subTrackRacks[idx].process(slice);
+    }
+
+    // Apply ST / MO mode.
+    if (lane->subTrackMono[idx].load(std::memory_order_relaxed))
+    {
+        for (int s = 0; s < numSamples; ++s)
+        {
+            const float m = (left[s] + right[s]) * 0.5f;
+            left[s] = m;
+            right[s] = m;
+        }
+    }
+
+    // Apply sub-lane fader gain and constant-power pan.
+    const float g = juce::jlimit(0.0f, 2.0f, lane->subTrackGain[idx].load(std::memory_order_relaxed));
+    const float pan = juce::jlimit(-1.0f, 1.0f, lane->subTrackPan[idx].load(std::memory_order_relaxed));
+    const float angle = (pan + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+    const float gL = g * std::cos(angle) * juce::MathConstants<float>::sqrt2;
+    const float gR = g * std::sin(angle) * juce::MathConstants<float>::sqrt2;
+
+    float pkL = 0.0f;
+    float pkR = 0.0f;
+    const bool applyGainPan = (std::abs(g - 1.0f) > 1.0e-5f || std::abs(pan) > 1.0e-5f);
+    for (int s = 0; s < numSamples; ++s)
+    {
+        float l = left[s];
+        float r = right[s];
+        if (applyGainPan)
+        {
+            l *= gL;
+            r *= gR;
+            left[s] = l;
+            right[s] = r;
+        }
+        pkL = juce::jmax(pkL, std::abs(l));
+        pkR = juce::jmax(pkR, std::abs(r));
+    }
+
+    if (pkL > lane->subTrackPeakL[idx].load(std::memory_order_relaxed))
+        lane->subTrackPeakL[idx].store(pkL, std::memory_order_relaxed);
+    if (pkR > lane->subTrackPeakR[idx].load(std::memory_order_relaxed))
+        lane->subTrackPeakR[idx].store(pkR, std::memory_order_relaxed);
 }
 
 std::shared_ptr<const ClipList> Lane::getClips() const
@@ -909,6 +982,13 @@ void StudioEngine::prepareLane(Lane& lane) const
     lane.fxRack.setEditorsAlwaysOnTop(pluginsAlwaysOnTop);
     if (globalKeyHandler)
         lane.fxRack.setGlobalKeyHandler(globalKeyHandler);
+    for (auto& rack : lane.subTrackRacks)
+    {
+        rack.prepare(sampleRate, maxChunk);
+        rack.setEditorsAlwaysOnTop(pluginsAlwaysOnTop);
+        if (globalKeyHandler)
+            rack.setGlobalKeyHandler(globalKeyHandler);
+    }
     lane.buffer.setSize(ch, maxChunk, false, true, false);
     lane.sendInBuffer.setSize(2, maxChunk, false, true, false);
     lane.hasSendIn.store(false, std::memory_order_relaxed);

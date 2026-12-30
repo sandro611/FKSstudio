@@ -2513,8 +2513,8 @@ void LaneHeaders::mouseDown(const juce::MouseEvent& event)
             selectedLane = r.laneIndex;
             if (r.subTrack >= 0)
             {
-                if (onEditLane)
-                    onEditLane(r.laneIndex);
+                if (onSubLaneSelected)
+                    onSubLaneSelected(r.laneIndex, r.subTrack);
             }
             else if (onLaneSelected)
             {
@@ -2596,7 +2596,7 @@ void LaneHeaders::resized()
 //  ---- Both -------------------------------------------------------------------------------------
 
 ArrangerView::ArrangerView(StudioEngine& engineToUse)
-    : engine(engineToUse), headers(engineToUse), canvas(engineToUse)
+    : engine(engineToUse), headers(engineToUse), canvas(engineToUse), subMixer(engineToUse)
 {
     addAndMakeVisible(headers);
 
@@ -2628,10 +2628,24 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
     viewport.onScrolled = [this]
     {
         constexpr int headerWidth = 214;
+        const int subMixerH = subMixer.isVisible() ? juce::jlimit(210, juce::jmax(210, getHeight() / 2), 255) : 0;
+        const int mainH = juce::jmax(80, getHeight() - subMixerH);
         const int viewY = viewport.getViewPositionY();
-        headers.setBounds(0, -viewY, headerWidth, juce::jmax(getHeight(), canvas.getHeight()) + viewY);
+        headers.setBounds(0, -viewY, headerWidth, juce::jmax(mainH, canvas.getHeight()) + viewY);
     };
     addAndMakeVisible(viewport);
+
+    subMixer.onCloseRequested = [this]
+    {
+        subMixer.setVisible(false);
+        resized();
+    };
+    subMixer.onOpenTrackerRequested = [this](int lane)
+    {
+        if (onEditLane)
+            onEditLane(lane);
+    };
+    addChildComponent(subMixer);
 
     canvas.onOpenClip = [this](int lane, int pattern, int iter) { if (onOpenClip) onOpenClip(lane, pattern, iter); };
     canvas.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
@@ -2657,6 +2671,13 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
             }
         }
     };
+    headers.onSubLaneSelected = [this](int lane, int subTrack)
+    {
+        canvas.setSelectedLaneOnly(lane);
+        subMixer.setLane(lane, subTrack);
+        subMixer.setVisible(true);
+        resized();
+    };
     headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
     headers.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
     headers.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };
@@ -2671,6 +2692,15 @@ void ArrangerView::lanesChanged()
     headers.rebuild();
     canvas.refreshSize();
     pinnedAddButton.setEnabled(engine.getNumLanes() < maxLanes);
+    subMixer.refreshTheme();
+    if (subMixer.isVisible())
+    {
+        auto* subLane = engine.getLane(subMixer.getLaneIndex());
+        if (subLane == nullptr || subLane->type != LaneType::tracker)
+            subMixer.setVisible(false);
+        else
+            subMixer.setLane(subMixer.getLaneIndex());
+    }
     resized();
 }
 
@@ -2682,13 +2712,21 @@ void ArrangerView::paint(juce::Graphics& g)
 void ArrangerView::resized()
 {
     constexpr int headerWidth = 214;
+    const int subMixerH = subMixer.isVisible() ? juce::jlimit(210, juce::jmax(210, getHeight() / 2), 255) : 0;
+    const int mainH = juce::jmax(80, getHeight() - subMixerH);
     const int viewY = viewport.getViewPositionY();
-    headers.setBounds(0, -viewY, headerWidth, juce::jmax(getHeight(), canvas.getHeight()) + viewY);
+    headers.setBounds(0, -viewY, headerWidth, juce::jmax(mainH, canvas.getHeight()) + viewY);
     pinnedAddButton.setColour(juce::TextButton::buttonColourId, panelRaised);
     pinnedAddButton.setColour(juce::TextButton::textColourOffId, textColour);
     pinnedAddButton.setBounds(8, 3, headerWidth - 16, TimelineCanvas::rulerHeight - 6);
     pinnedAddButton.toFront(false);
-    viewport.setBounds(headerWidth, 0, getWidth() - headerWidth, getHeight());
+    viewport.setBounds(headerWidth, 0, getWidth() - headerWidth, mainH);
     headers.resized();
+
+    if (subMixer.isVisible())
+    {
+        subMixer.setBounds(0, mainH, getWidth(), subMixerH);
+        subMixer.toFront(false);
+    }
 }
 }

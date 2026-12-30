@@ -29,7 +29,7 @@ private:
 class ChannelStrip final : public juce::Component
 {
 public:
-    ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster); // -1 = Master
+    ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int subTrackIndexIn = -1); // -1 = Master
     ~ChannelStrip() override;
 
     void syncFromEngine();
@@ -41,7 +41,10 @@ public:
     void resized() override;
 
     bool isMaster() const { return laneIndex < 0; }
+    bool isSubTrack() const { return subTrackIndex >= 0 && laneIndex >= 0; }
     int getLaneIndex() const { return laneIndex; }
+    int getSubTrackIndex() const { return subTrackIndex; }
+    void setHighlighted(bool on);
 
 private:
     PluginRack* getRack() const;
@@ -63,6 +66,8 @@ private:
 
     StudioEngine& engine;
     int laneIndex = -1;
+    int subTrackIndex = -1;
+    bool highlighted = false;
 
     juce::Label nameLabel;
     juce::TextButton addFxBtn { "+ FX" };
@@ -111,5 +116,40 @@ private:
     juce::Component lanesContainer;
     std::vector<std::unique_ptr<ChannelStrip>> laneStrips;
     std::unique_ptr<ChannelStrip> masterStrip;
+};
+
+class SubMixerView final : public juce::Component, private juce::Timer
+{
+public:
+    explicit SubMixerView(StudioEngine& engineToUse);
+    ~SubMixerView() override;
+
+    void setLane(int newLaneIndex, int focusSubTrack = -1);
+    int getLaneIndex() const { return laneIndex; }
+    void refreshTheme();
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void visibilityChanged() override;
+
+    std::function<void()> onCloseRequested;
+    std::function<void(int laneIndex)> onOpenTrackerRequested;
+
+private:
+    void timerCallback() override;
+    void rebuildStrips();
+
+    StudioEngine& engine;
+    int laneIndex = -1;
+    int focusedSubTrack = -1;
+
+    juce::Label badgeLabel;
+    juce::Label titleLabel;
+    juce::TextButton openTrackerBtn { "OPEN TRACKER" };
+    juce::TextButton closeBtn { "X" };
+
+    juce::Viewport stripsViewport;
+    juce::Component stripsContainer;
+    std::vector<std::unique_ptr<ChannelStrip>> subStrips;
 };
 } // namespace studio

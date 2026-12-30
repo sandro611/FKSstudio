@@ -283,6 +283,13 @@ public:
     std::atomic<float> peakL { 0.0f };       // audio thread writes max; UI consumes via exchange(0)
     std::atomic<float> peakR { 0.0f };
     PluginRack fxRack;
+    std::array<PluginRack, FrankensteinAudioProcessor::channelCount> subTrackRacks;
+    std::array<std::atomic<float>, FrankensteinAudioProcessor::channelCount> subTrackGain {};
+    std::array<std::atomic<float>, FrankensteinAudioProcessor::channelCount> subTrackPan {};
+    std::array<std::atomic<bool>, FrankensteinAudioProcessor::channelCount> subTrackMono {};
+    std::array<std::atomic<float>, FrankensteinAudioProcessor::channelCount> subTrackPeakL {};
+    std::array<std::atomic<float>, FrankensteinAudioProcessor::channelCount> subTrackPeakR {};
+    static void processSubTrackPostFx(void* userData, int channel, float* left, float* right, int numSamples);
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     int nextClipId = 1;
