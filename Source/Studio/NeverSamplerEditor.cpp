@@ -630,7 +630,6 @@ public:
           masterGainKnob("MASTER")
     {
         setLookAndFeel(&lnf);
-        setSize(840, 524);
 
         // Kit save / load buttons
         saveKitBtn.setButtonText("SAVE KIT");
@@ -765,6 +764,7 @@ public:
         selectedPad = proc.getSelectedPad();
         refreshTheme();
         selectPad(selectedPad);
+        setSize(840, 524);
         startTimerHz(30);
     }
 
@@ -849,7 +849,8 @@ public:
                 const int padIdx = mpcRow * cols + col;
                 const int px = padArea.getX() + col * (padW + gap);
                 const int py = padArea.getY() + visualRow * (padH + gap);
-                pads[static_cast<size_t>(padIdx)]->setBounds(px, py, padW, padH);
+                if (pads[static_cast<size_t>(padIdx)] != nullptr)
+                    pads[static_cast<size_t>(padIdx)]->setBounds(px, py, padW, padH);
             }
         }
 
@@ -1102,13 +1103,16 @@ private:
             "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
 
         auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-        fileChooser->launchAsync(flags, [this, targetPad](const juce::FileChooser& chooser)
+        juce::Component::SafePointer<NeverSamplerEditor> safeThis(this);
+        fileChooser->launchAsync(flags, [safeThis, targetPad](const juce::FileChooser& chooser)
         {
+            if (safeThis == nullptr) return;
+            auto* self = safeThis.getComponent();
             const juce::File f = chooser.getResult();
-            if (f.existsAsFile() && proc.loadSampleForPad(targetPad, f))
+            if (f.existsAsFile() && self->proc.loadSampleForPad(targetPad, f))
             {
-                selectPad(targetPad);
-                proc.triggerPadFromUi(targetPad, 0.9f);
+                self->selectPad(targetPad);
+                self->proc.triggerPadFromUi(targetPad, 0.9f);
             }
         });
     }
@@ -1129,17 +1133,19 @@ private:
         auto flags = juce::FileBrowserComponent::saveMode
                    | juce::FileBrowserComponent::canSelectFiles
                    | juce::FileBrowserComponent::warnAboutOverwriting;
-        fileChooser->launchAsync(flags, [this](const juce::FileChooser& chooser)
+        juce::Component::SafePointer<NeverSamplerEditor> safeThis(this);
+        fileChooser->launchAsync(flags, [safeThis](const juce::FileChooser& chooser)
         {
+            if (safeThis == nullptr) return;
             const juce::File f = chooser.getResult();
             if (f == juce::File())
                 return;
 
             int savedCount = 0;
-            if (proc.saveKitToFile(f, savedCount))
-                setKitStatus("Saved " + juce::String(savedCount) + " sample(s)");
+            if (safeThis->proc.saveKitToFile(f, savedCount))
+                safeThis->setKitStatus("Saved " + juce::String(savedCount) + " sample(s)");
             else
-                setKitStatus("Save failed");
+                safeThis->setKitStatus("Save failed");
         });
     }
 
@@ -1152,24 +1158,27 @@ private:
 
         auto flags = juce::FileBrowserComponent::openMode
                    | juce::FileBrowserComponent::canSelectFiles;
-        fileChooser->launchAsync(flags, [this](const juce::FileChooser& chooser)
+        juce::Component::SafePointer<NeverSamplerEditor> safeThis(this);
+        fileChooser->launchAsync(flags, [safeThis](const juce::FileChooser& chooser)
         {
+            if (safeThis == nullptr) return;
             const juce::File f = chooser.getResult();
             if (!f.existsAsFile())
                 return;
 
             int loadedCount = 0;
-            if (proc.loadKitFromFile(f, loadedCount))
+            if (safeThis->proc.loadKitFromFile(f, loadedCount))
             {
-                masterGainKnob.slider.setValue(static_cast<double>(proc.getMasterGain()), juce::dontSendNotification);
-                selectPad(proc.getSelectedPad());
+                safeThis->masterGainKnob.slider.setValue(static_cast<double>(safeThis->proc.getMasterGain()), juce::dontSendNotification);
+                safeThis->selectPad(safeThis->proc.getSelectedPad());
                 for (int i = 0; i < NeverSamplerProcessor::numPads; ++i)
-                    pads[static_cast<size_t>(i)]->repaint();
-                setKitStatus("Loaded " + juce::String(loadedCount) + " sample(s)");
+                    if (safeThis->pads[static_cast<size_t>(i)] != nullptr)
+                        safeThis->pads[static_cast<size_t>(i)]->repaint();
+                safeThis->setKitStatus("Loaded " + juce::String(loadedCount) + " sample(s)");
             }
             else
             {
-                setKitStatus("Load failed");
+                safeThis->setKitStatus("Load failed");
             }
         });
     }
