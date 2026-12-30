@@ -1427,7 +1427,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     setupLabel(stretchAlgoLabel, "STRETCH");
     stretchAlgoBox.addItemList(FrankensteinAudioProcessor::stretchAlgorithmNames(), 1);
     styleCombo(stretchAlgoBox);
-    stretchAlgoBox.setTooltip("Per-track time-stretching algorithm used by the S command and the TIME modes");
+    stretchAlgoBox.setTooltip("Per-track time-stretching algorithm used by the S command");
     stretchAlgoBox.setSelectedId(1, juce::dontSendNotification);
     addAndMakeVisible(stretchAlgoBox);
 
