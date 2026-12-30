@@ -585,7 +585,7 @@ void PlasticGenEngine::prepare(double sampleRate, int maxBlockSize)
 
 void PlasticGenEngine::processLane(int laneIndex, juce::AudioBuffer<float>& buffer,
                                    const juce::MidiBuffer& midi, double startBeat,
-                                   double beatsPerBar, bool isPlaying)
+                                   double barBeats, bool isPlaying)
 {
     if (laneIndex < 0 || laneIndex >= kMaxLanes)
         return;
@@ -652,9 +652,9 @@ void PlasticGenEngine::processLane(int laneIndex, juce::AudioBuffer<float>& buff
     slot.bandHighMidDb.store(highMidDb);
     slot.bandHighDb.store(highDb);
 
-    if (isPlaying && beatsPerBar > 0.1 && startBeat >= 0.0)
+    if (isPlaying && barBeats > 0.1 && startBeat >= 0.0)
     {
-        const double bar = startBeat / beatsPerBar;
+        const double bar = startBeat / barBeats;
         const int secIdx = juce::jlimit(0, kMaxSections - 1, static_cast<int>(bar / 4.0));
         const float energyLin = dbToLin(rmsDb);
         const auto sIdx = static_cast<size_t>(secIdx);
@@ -810,7 +810,7 @@ void PlasticGenEngine::recomputePlanStartBars(std::vector<ComposeSectionInfo>& p
     }
 }
 
-void PlasticGenEngine::rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int beatsPerBar)
+void PlasticGenEngine::rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int barBeats)
 {
     std::vector<ComposeSectionInfo> plan;
     {
@@ -861,7 +861,7 @@ void PlasticGenEngine::rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int
     }
 
     const int durSec = targetDurationSec.load();
-    const int bpb = juce::jmax(1, beatsPerBar);
+    const int bpb = juce::jmax(1, barBeats);
     if (durSec > 0 && !plan.empty())
     {
         const double safeBpm = juce::jmax(40.0, bpm);
@@ -1303,8 +1303,17 @@ bool PlasticGenEngine::applySuggestion(StudioEngine& engine, size_t suggestionIn
                 ClipList next = *clips;
                 const int st = static_cast<int>(std::round(item.actionValue));
                 for (auto& c : next)
+                {
                     for (auto& n : c.midiNotes)
                         n.note = juce::jlimit(0, 127, n.note + st);
+                    for (int it = 0; it < Clip::iterationCount; ++it)
+                    {
+                        if (!c.iterationCustom[static_cast<size_t>(it)])
+                            continue;
+                        for (auto& n : c.iterationNotes[static_cast<size_t>(it)])
+                            n.note = juce::jlimit(0, 127, n.note + st);
+                    }
+                }
                 lane->setClips(std::move(next));
                 engine.markDirty();
                 return true;
@@ -1896,6 +1905,25 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
             for (int v = 0; v < numVars; ++v)
             {
                 Clip starter = buildStarterCell(role, genre, mood, lane->type, bpb, v, variation01, seedNonce);
+                if (lane->type != LaneType::tracker && !starter.midiNotes.empty())
+                {
+                    starter.selectedIteration = -1; // Main cell
+                    starter.iterationAutoCycle = false;
+                    starter.iterationCycleMode = (role == TrackRole::Drums || role == TrackRole::Bass) ? 1 : 0;
+                    if (variation01 >= 0.20f)
+                    {
+                        for (int it = 0; it < Clip::iterationCount; ++it)
+                        {
+                            Clip iterCell = buildStarterCell(role, genre, mood, lane->type, bpb,
+                                                             v * 4 + it + 1, variation01, seedNonce + (it + 1) * 97);
+                            if (!iterCell.midiNotes.empty())
+                            {
+                                starter.iterationNotes[static_cast<size_t>(it)] = std::move(iterCell.midiNotes);
+                                starter.iterationCustom[static_cast<size_t>(it)] = true;
+                            }
+                        }
+                    }
+                }
                 if (lane->type == LaneType::tracker || !starter.midiNotes.empty())
                     sources.push_back(std::move(starter));
             }
@@ -1917,6 +1945,11 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     c.pattern = slot->pattern;
                     c.midiNotes = slot->midiNotes;
                     c.nextNoteId = slot->nextNoteId;
+                    c.iterationNotes = slot->iterationNotes;
+                    c.iterationCustom = slot->iterationCustom;
+                    c.selectedIteration = slot->selectedIteration;
+                    c.iterationAutoCycle = slot->iterationAutoCycle;
+                    c.iterationCycleMode = slot->iterationCycleMode;
                     c.audioFile = slot->audioFile;
                     c.audioSampleRate = slot->audioSampleRate;
                     c.gain = slot->gain;
@@ -2111,39 +2144,37 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     c.startBeat = beat;
                     c.lengthBeats = juce::jmin(srcLen, secEndBeat - beat);
 
-                    // Trim any MIDI notes that fall outside the shortened cell length.
-                    if (!c.midiNotes.empty())
+                    // Trim, transpose, and velocity-ramp both main and custom iteration MIDI notes.
+                    const double maxLen = static_cast<double>(c.lengthBeats);
+                    const bool isBuildRamp = (allowAutomation && spec.type == ComposeSectionType::Build);
+                    const double totalSpan = juce::jmax(1.0, static_cast<double>(secEndBeat - secStartBeat));
+                    auto transformNotes = [&](std::vector<MidiNote>& notes)
                     {
-                        const double maxLen = static_cast<double>(c.lengthBeats);
-                        c.midiNotes.erase(
-                            std::remove_if(c.midiNotes.begin(), c.midiNotes.end(),
+                        if (notes.empty())
+                            return;
+                        notes.erase(
+                            std::remove_if(notes.begin(), notes.end(),
                                            [maxLen](const MidiNote& mn) { return mn.startBeat >= maxLen; }),
-                            c.midiNotes.end());
-                        for (auto& mn : c.midiNotes)
+                            notes.end());
+                        for (auto& mn : notes)
                         {
                             if (mn.startBeat + mn.lengthBeats > maxLen)
                                 mn.lengthBeats = juce::jmax(0.05, maxLen - mn.startBeat);
-                        }
-                    }
-
-                    // Velocity ramp during Build sections when automation is enabled (> 50%)
-                    const bool isBuildRamp = (allowAutomation && spec.type == ComposeSectionType::Build && !c.midiNotes.empty());
-                    if (pitchOffset != 0 || isBuildRamp)
-                    {
-                        const double totalSpan = juce::jmax(1.0, static_cast<double>(secEndBeat - secStartBeat));
-                        for (auto& n : c.midiNotes)
-                        {
                             if (pitchOffset != 0)
-                                n.note = juce::jlimit(0, 127, n.note + pitchOffset);
+                                mn.note = juce::jlimit(0, 127, mn.note + pitchOffset);
                             if (isBuildRamp)
                             {
                                 const double frac = juce::jlimit(0.0, 1.0,
-                                    (static_cast<double>(beat) + n.startBeat - secStartBeat) / totalSpan);
-                                n.velocity = juce::jlimit(1, 127,
-                                    static_cast<int>(std::round(n.velocity * (1.0 - 0.40 * autoScale * (1.0 - frac)))));
+                                    (static_cast<double>(beat) + mn.startBeat - secStartBeat) / totalSpan);
+                                mn.velocity = juce::jlimit(1, 127,
+                                    static_cast<int>(std::round(mn.velocity * (1.0 - 0.40 * autoScale * (1.0 - frac)))));
                             }
                         }
-                    }
+                    };
+                    transformNotes(c.midiNotes);
+                    for (int it = 0; it < Clip::iterationCount; ++it)
+                        if (c.iterationCustom[static_cast<size_t>(it)])
+                            transformNotes(c.iterationNotes[static_cast<size_t>(it)]);
 
                     // Gentle gain ramp on repeated audio cells during Intro/Outro/Build
                     if (allowAutomation && (flags & SectionFlags::BuildHPF) != 0 && lane->type == LaneType::audio)

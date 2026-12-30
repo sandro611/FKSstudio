@@ -221,7 +221,7 @@ public:
     //  Audio thread hooks (lock-free, zero allocations).
     void processLane(int laneIndex, juce::AudioBuffer<float>& buffer,
                      const juce::MidiBuffer& midi, double startBeat,
-                     double beatsPerBar, bool isPlaying);
+                     double barBeats, bool isPlaying);
     void processMaster(juce::AudioBuffer<float>& buffer);
 
     //  Controls (message thread safe via atomics).
@@ -264,7 +264,7 @@ public:
     bool applySuggestion(StudioEngine& engine, size_t suggestionIndex);
 
     //  Editable section blueprint (message thread).
-    void rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int beatsPerBar);
+    void rebuildEditablePlan(ComposeTemplate tmpl, double bpm, int barBeats);
     void cyclePlanSectionType(int index);
     void adjustPlanSectionBars(int index, int deltaBars);
     std::vector<ComposeSectionInfo> getEditablePlan() const;
