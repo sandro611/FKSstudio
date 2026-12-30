@@ -2427,6 +2427,9 @@ void FrankensteinAudioProcessor::finishBlock(juce::AudioBuffer<float>& buffer, i
                 meter.store(0.0f, std::memory_order_relaxed);
         }
 
+        if (auto* postCb = trackPostFxCallback.load(std::memory_order_acquire))
+            postCb(trackPostFxUserData.load(std::memory_order_acquire), channel, left, right, sampleCount);
+
         auto head = scopeHead[index];
         float blkPeak = 0.0f;
         for (int i = 0; i < sampleCount; ++i)

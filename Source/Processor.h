@@ -311,6 +311,13 @@ public:
     fx::TrackFxSettings getTrackFx(int channel) const;
     void setTrackFx(int channel, const fx::TrackFxSettings& settings);
 
+    using TrackPostFxCallback = void (*)(void* userData, int channel, float* left, float* right, int numSamples);
+    void setTrackPostFxCallback(TrackPostFxCallback cb, void* userData) noexcept
+    {
+        trackPostFxCallback.store(cb, std::memory_order_release);
+        trackPostFxUserData.store(userData, std::memory_order_release);
+    }
+
     void beginTrackGesture(int channel, const juce::String& suffix);
     void endTrackGesture(int channel, const juce::String& suffix);
     bool consumeFxUiDirty(int channel);
@@ -561,6 +568,8 @@ private:
     std::array<int, channelCount> scopeHead {};
     std::array<std::atomic<int>, channelCount> scopePublished {};
     std::array<std::atomic<float>, channelCount> trackPeaks {};
+    std::atomic<TrackPostFxCallback> trackPostFxCallback { nullptr };
+    std::atomic<void*> trackPostFxUserData { nullptr };
     std::atomic<int> playingLine { -1 };
     std::atomic<bool> studioMode { false };
     std::atomic<int> arrangerPattern { -1 };
