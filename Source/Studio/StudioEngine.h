@@ -535,6 +535,12 @@ public:
     bool replaceLaneCoreEffect(int laneIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut);
     bool replaceMasterCoreEffect(int slotIndex, const juce::String& nameOrId, juce::String& errorOut);
     bool replaceLaneCoreInstrument(int laneIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut);
+    bool addSubTrackEffect(int laneIndex, int subTrackIndex, const juce::PluginDescription& desc, juce::String& errorOut);
+    bool addSubTrackCoreEffect(int laneIndex, int subTrackIndex, const juce::String& nameOrId, juce::String& errorOut);
+    bool addSubTrackCoreInstrument(int laneIndex, int subTrackIndex, const juce::String& nameOrId, juce::String& errorOut);
+    bool replaceSubTrackEffect(int laneIndex, int subTrackIndex, int slotIndex, const juce::PluginDescription& desc, juce::String& errorOut);
+    bool replaceSubTrackCoreEffect(int laneIndex, int subTrackIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut);
+    bool replaceSubTrackCoreInstrument(int laneIndex, int subTrackIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut);
 
     //  ---- MIDI sync --------------------------------------------------------------------------
     //  Follow the clock, start, stop and song position of another device ...

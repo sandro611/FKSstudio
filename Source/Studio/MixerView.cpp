@@ -1274,16 +1274,25 @@ void ChannelStrip::showPluginMenu(juce::Component& target, int replaceSlotIndex)
         bool ok = false;
         if (chosen.kind == FxPickerEntry::Kind::CoreInstrument)
         {
-            ok = isSwap
-                ? safe->engine.replaceLaneCoreInstrument(safe->laneIndex, replaceSlotIndex, chosen.id, err)
-                : safe->engine.addLaneCoreInstrument(safe->laneIndex, chosen.id, err);
+            if (safe->isSubTrack())
+                ok = isSwap
+                    ? safe->engine.replaceSubTrackCoreInstrument(safe->laneIndex, safe->subTrackIndex, replaceSlotIndex, chosen.id, err)
+                    : safe->engine.addSubTrackCoreInstrument(safe->laneIndex, safe->subTrackIndex, chosen.id, err);
+            else
+                ok = isSwap
+                    ? safe->engine.replaceLaneCoreInstrument(safe->laneIndex, replaceSlotIndex, chosen.id, err)
+                    : safe->engine.addLaneCoreInstrument(safe->laneIndex, chosen.id, err);
             if (!ok)
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                        isSwap ? "Core Instrument Swap Failed" : "Core Instrument Load Failed", err);
         }
         else if (chosen.kind == FxPickerEntry::Kind::CoreEffect)
         {
-            if (isSwap)
+            if (safe->isSubTrack())
+                ok = isSwap
+                    ? safe->engine.replaceSubTrackCoreEffect(safe->laneIndex, safe->subTrackIndex, replaceSlotIndex, chosen.id, err)
+                    : safe->engine.addSubTrackCoreEffect(safe->laneIndex, safe->subTrackIndex, chosen.id, err);
+            else if (isSwap)
                 ok = safe->isMaster()
                     ? safe->engine.replaceMasterCoreEffect(replaceSlotIndex, chosen.id, err)
                     : safe->engine.replaceLaneCoreEffect(safe->laneIndex, replaceSlotIndex, chosen.id, err);
@@ -1297,7 +1306,11 @@ void ChannelStrip::showPluginMenu(juce::Component& target, int replaceSlotIndex)
         }
         else
         {
-            if (isSwap)
+            if (safe->isSubTrack())
+                ok = isSwap
+                    ? safe->engine.replaceSubTrackEffect(safe->laneIndex, safe->subTrackIndex, replaceSlotIndex, chosen.vstDesc, err)
+                    : safe->engine.addSubTrackEffect(safe->laneIndex, safe->subTrackIndex, chosen.vstDesc, err);
+            else if (isSwap)
                 ok = safe->isMaster()
                     ? safe->engine.replaceMasterEffect(replaceSlotIndex, chosen.vstDesc, err)
                     : safe->engine.replaceLaneEffect(safe->laneIndex, replaceSlotIndex, chosen.vstDesc, err);
@@ -1379,13 +1392,19 @@ void ChannelStrip::browseVst3AndAdd(int replaceSlotIndex)
             if (types[i].fileOrIdentifier == file.getFullPathName())
             {
                 juce::String loadErr;
-                const bool ok = (replaceSlotIndex >= 0)
-                    ? (safe->isMaster()
-                        ? safe->engine.replaceMasterEffect(replaceSlotIndex, types[i], loadErr)
-                        : safe->engine.replaceLaneEffect(safe->laneIndex, replaceSlotIndex, types[i], loadErr))
-                    : (safe->isMaster()
-                        ? safe->engine.addMasterEffect(types[i], loadErr)
-                        : safe->engine.addLaneEffect(safe->laneIndex, types[i], loadErr));
+                bool ok = false;
+                if (safe->isSubTrack())
+                    ok = (replaceSlotIndex >= 0)
+                        ? safe->engine.replaceSubTrackEffect(safe->laneIndex, safe->subTrackIndex, replaceSlotIndex, types[i], loadErr)
+                        : safe->engine.addSubTrackEffect(safe->laneIndex, safe->subTrackIndex, types[i], loadErr);
+                else
+                    ok = (replaceSlotIndex >= 0)
+                        ? (safe->isMaster()
+                            ? safe->engine.replaceMasterEffect(replaceSlotIndex, types[i], loadErr)
+                            : safe->engine.replaceLaneEffect(safe->laneIndex, replaceSlotIndex, types[i], loadErr))
+                        : (safe->isMaster()
+                            ? safe->engine.addMasterEffect(types[i], loadErr)
+                            : safe->engine.addLaneEffect(safe->laneIndex, types[i], loadErr));
                 if (!ok)
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                            "VST3 Load Failed", loadErr);

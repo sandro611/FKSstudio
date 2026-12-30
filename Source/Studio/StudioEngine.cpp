@@ -812,6 +812,72 @@ bool StudioEngine::replaceLaneCoreInstrument(int laneIndex, int slotIndex, const
     return lane->fxRack.replaceCoreInstrument(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
 }
 
+bool StudioEngine::addSubTrackEffect(int laneIndex, int subTrackIndex, const juce::PluginDescription& desc, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || subTrackIndex < 0 || subTrackIndex >= FrankensteinAudioProcessor::channelCount)
+    {
+        errorOut = "Sub-lane not found.";
+        return false;
+    }
+    return lane->subTrackRacks[static_cast<size_t>(subTrackIndex)].addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::addSubTrackCoreEffect(int laneIndex, int subTrackIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || subTrackIndex < 0 || subTrackIndex >= FrankensteinAudioProcessor::channelCount)
+    {
+        errorOut = "Sub-lane not found.";
+        return false;
+    }
+    return lane->subTrackRacks[static_cast<size_t>(subTrackIndex)].addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::addSubTrackCoreInstrument(int laneIndex, int subTrackIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || subTrackIndex < 0 || subTrackIndex >= FrankensteinAudioProcessor::channelCount)
+    {
+        errorOut = "Sub-lane not found.";
+        return false;
+    }
+    return lane->subTrackRacks[static_cast<size_t>(subTrackIndex)].addCoreInstrument(nameOrId, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceSubTrackEffect(int laneIndex, int subTrackIndex, int slotIndex, const juce::PluginDescription& desc, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || subTrackIndex < 0 || subTrackIndex >= FrankensteinAudioProcessor::channelCount)
+    {
+        errorOut = "Sub-lane not found.";
+        return false;
+    }
+    return lane->subTrackRacks[static_cast<size_t>(subTrackIndex)].replacePlugin(slotIndex, desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceSubTrackCoreEffect(int laneIndex, int subTrackIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || subTrackIndex < 0 || subTrackIndex >= FrankensteinAudioProcessor::channelCount)
+    {
+        errorOut = "Sub-lane not found.";
+        return false;
+    }
+    return lane->subTrackRacks[static_cast<size_t>(subTrackIndex)].replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+}
+
+bool StudioEngine::replaceSubTrackCoreInstrument(int laneIndex, int subTrackIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
+{
+    auto* lane = getLane(laneIndex);
+    if (lane == nullptr || subTrackIndex < 0 || subTrackIndex >= FrankensteinAudioProcessor::channelCount)
+    {
+        errorOut = "Sub-lane not found.";
+        return false;
+    }
+    return lane->subTrackRacks[static_cast<size_t>(subTrackIndex)].replaceCoreInstrument(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+}
+
 void StudioEngine::loadSettings()
 {
     std::unique_ptr<juce::XmlElement> xml;
