@@ -613,7 +613,11 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 && playBeat >= static_cast<double>(c.startBeat) - 1.0e-9
                 && playBeat < static_cast<double>(c.endBeat()) - 1.0e-9;
             int activeIter = -1;
-            if (isPlayingClip)
+            if (laneObject->type == LaneType::midi || laneObject->type == LaneType::vst)
+            {
+                activeIter = c.selectedIteration;
+            }
+            else if (isPlayingClip)
             {
                 const double iterLen = static_cast<double>(c.lengthBeats) / static_cast<double>(Clip::iterationCount);
                 activeIter = juce::jlimit(0, Clip::iterationCount - 1,
@@ -1739,8 +1743,13 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
                 modifyClips(hit.lane, [&](ClipList& list)
                 {
                     for (auto& c : list)
+                    {
                         if (c.id == hit.clipId)
-                            c.selectedIteration = hit.iteration;
+                        {
+                            c.selectedIteration = (c.selectedIteration == hit.iteration && !c.iterationAutoCycle) ? -1 : hit.iteration;
+                            c.iterationAutoCycle = false;
+                        }
+                    }
                 });
                 if (onOpenMidiClip)
                     onOpenMidiClip(hit.lane, hit.clipId);

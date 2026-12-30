@@ -1399,7 +1399,9 @@ void SequencesView::paint(juce::Graphics& g)
             {
                 const int activeSeqIter = slot->iterationAutoCycle
                     ? (isActive && playing
-                        ? (static_cast<int>(std::floor(juce::jmax(0.0, posBeats - lane->seqStartBeat.load(std::memory_order_relaxed)) / juce::jmax(1.0, slot->lengthBeats))) % Clip::iterationCount)
+                        ? Clip::cycleIterationForLoop(
+                            static_cast<int>(std::floor(juce::jmax(0.0, posBeats - lane->seqStartBeat.load(std::memory_order_relaxed)) / juce::jmax(1.0, slot->lengthBeats))),
+                            slot->iterationCycleMode)
                         : slot->selectedIteration)
                     : slot->selectedIteration;
 
@@ -1426,7 +1428,9 @@ void SequencesView::paint(juce::Graphics& g)
                 g.setColour(cycOn ? accent : lineColour);
                 g.drawRoundedRectangle(cycR.reduced(0.5f), 2.0f, 1.0f);
                 g.setColour(cycOn ? juce::Colour(0xff0d1014) : dimText);
-                g.drawText("C", cycR.toNearestInt(), juce::Justification::centred, false);
+                const juce::String cycLabel = !cycOn ? "C" : (slot->iterationCycleMode == 1 ? "ALT" : "1-4");
+                g.setFont(juce::FontOptions(7.0f, juce::Font::bold));
+                g.drawText(cycLabel, cycR.toNearestInt(), juce::Justification::centred, false);
             }
 
             // Compact quick-record button (R) on Audio / MIDI / VST cells
@@ -1926,7 +1930,20 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
                         if (getCellCycleBounds(i, s).contains(e.getPosition()))
                         {
                             SequenceSlot updated = *slotPtr;
-                            updated.iterationAutoCycle = !updated.iterationAutoCycle;
+                            if (!updated.iterationAutoCycle)
+                            {
+                                updated.iterationAutoCycle = true;
+                                updated.iterationCycleMode = 0; // Main -> 1 -> 2 -> 3 -> 4
+                            }
+                            else if (updated.iterationCycleMode == 0)
+                            {
+                                updated.iterationCycleMode = 1; // Main -> 1 -> Main -> 2 -> Main -> 3 -> Main -> 4
+                            }
+                            else
+                            {
+                                updated.iterationAutoCycle = false;
+                                updated.iterationCycleMode = 0;
+                            }
                             engine.setSequenceSlot(i, s, std::move(updated));
                             selectSlot(i, s);
                             engine.markDirty();
@@ -1938,7 +1955,8 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
                             if (getCellIterBounds(i, s, it).contains(e.getPosition()))
                             {
                                 SequenceSlot updated = *slotPtr;
-                                updated.selectedIteration = it;
+                                updated.selectedIteration = (updated.selectedIteration == it && !updated.iterationAutoCycle) ? -1 : it;
+                                updated.iterationAutoCycle = false;
                                 engine.setSequenceSlot(i, s, std::move(updated));
                                 selectSlot(i, s);
                                 engine.markDirty();

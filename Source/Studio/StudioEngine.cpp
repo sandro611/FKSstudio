@@ -3692,8 +3692,8 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                             break;
                         const int cycIdx = static_cast<int>(baseCycle) + cyc;
                         const int activeIter = seqSlot->iterationAutoCycle
-                            ? (((cycIdx % Clip::iterationCount) + Clip::iterationCount) % Clip::iterationCount)
-                            : juce::jlimit(0, Clip::iterationCount - 1, seqSlot->selectedIteration);
+                            ? Clip::cycleIterationForLoop(cycIdx, seqSlot->iterationCycleMode)
+                            : juce::jlimit(-1, Clip::iterationCount - 1, seqSlot->selectedIteration);
                         for (const auto& mn : seqSlot->getIterationNotes(activeIter))
                         {
                             if (mn.muted)
@@ -3736,7 +3736,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                     if (clipEnd <= startBeat - 1.0e-9 || clipStart >= endBeat + 1.0e-9)
                         continue;
 
-                    const int clipIter = juce::jlimit(0, Clip::iterationCount - 1, clip.selectedIteration);
+                    const int clipIter = juce::jlimit(-1, Clip::iterationCount - 1, clip.selectedIteration);
                     for (const auto& mn : clip.getIterationNotes(clipIter))
                     {
                         if (mn.muted)
@@ -3817,8 +3817,8 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                                 break;
                             const int extCycIdx = static_cast<int>(baseCycle) + cyc;
                             const int extIter = extSeqSlot->iterationAutoCycle
-                                ? (((extCycIdx % Clip::iterationCount) + Clip::iterationCount) % Clip::iterationCount)
-                                : juce::jlimit(0, Clip::iterationCount - 1, extSeqSlot->selectedIteration);
+                                ? Clip::cycleIterationForLoop(extCycIdx, extSeqSlot->iterationCycleMode)
+                                : juce::jlimit(-1, Clip::iterationCount - 1, extSeqSlot->selectedIteration);
                             for (const auto& mn : extSeqSlot->getIterationNotes(extIter))
                             {
                                 if (mn.muted)
@@ -3860,7 +3860,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                             const double clipEnd = static_cast<double>(clip.endBeat());
                             if (clipEnd <= extStart - 1.0e-9 || clipStart >= extEnd + 1.0e-9)
                                 continue;
-                            const int extClipIter = juce::jlimit(0, Clip::iterationCount - 1, clip.selectedIteration);
+                            const int extClipIter = juce::jlimit(-1, Clip::iterationCount - 1, clip.selectedIteration);
                             for (const auto& mn : clip.getIterationNotes(extClipIter))
                             {
                                 if (mn.muted)

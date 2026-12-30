@@ -162,8 +162,20 @@ struct Clip
     int nextNoteId = 1;
     std::array<std::vector<MidiNote>, iterationCount> iterationNotes {};
     std::array<bool, iterationCount> iterationCustom {};
-    int selectedIteration = 0;      // 0..3
-    bool iterationAutoCycle = true; // true = cycle 1->2->3->4 automatically
+    int selectedIteration = -1;       // -1 = Main, 0..3 = Iteration 1..4
+    bool iterationAutoCycle = false;  // true = auto-cycle per iterationCycleMode
+    int iterationCycleMode = 0;       // 0 = Main->1->2->3->4, 1 = Main->1->Main->2->Main->3->Main->4
+
+    static int cycleIterationForLoop(int loopIndex, int mode) noexcept
+    {
+        if (mode == 1)
+        {
+            static constexpr int seqAlt[8] = { -1, 0, -1, 1, -1, 2, -1, 3 };
+            return seqAlt[((loopIndex % 8) + 8) % 8];
+        }
+        static constexpr int seqLinear[5] = { -1, 0, 1, 2, 3 };
+        return seqLinear[((loopIndex % 5) + 5) % 5];
+    }
 
     const std::vector<MidiNote>& getIterationNotes(int iter) const
     {
@@ -196,8 +208,9 @@ struct SequenceSlot
     int nextNoteId = 1;
     std::array<std::vector<MidiNote>, Clip::iterationCount> iterationNotes {};
     std::array<bool, Clip::iterationCount> iterationCustom {};
-    int selectedIteration = 0;      // 0..3
-    bool iterationAutoCycle = true; // true = cycle 1->2->3->4 automatically
+    int selectedIteration = -1;       // -1 = Main, 0..3 = Iteration 1..4
+    bool iterationAutoCycle = false;  // true = auto-cycle per iterationCycleMode
+    int iterationCycleMode = 0;       // 0 = Main->1->2->3->4, 1 = Main->1->Main->2->Main->3->Main->4
 
     const std::vector<MidiNote>& getIterationNotes(int iter) const
     {

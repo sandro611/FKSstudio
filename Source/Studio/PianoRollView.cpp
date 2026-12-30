@@ -1840,44 +1840,57 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
     };
     addAndMakeVisible(closeBtn);
 
+    auto selectIterationInEditor = [this](int it)
+    {
+        activeIteration = juce::jlimit(-1, Clip::iterationCount - 1, it);
+        if (auto* lane = engine.getLane(targetLane))
+        {
+            if (targetSeqSlot >= 0)
+            {
+                if (auto slot = lane->getSequenceSlot(targetSeqSlot))
+                {
+                    SequenceSlot updated = *slot;
+                    updated.selectedIteration = activeIteration;
+                    updated.iterationAutoCycle = false;
+                    engine.setSequenceSlot(targetLane, targetSeqSlot, std::move(updated));
+                }
+            }
+            else
+            {
+                ClipList copy = *lane->getClips();
+                for (auto& c : copy)
+                {
+                    if (c.id == targetClipId)
+                    {
+                        c.selectedIteration = activeIteration;
+                        c.iterationAutoCycle = false;
+                    }
+                }
+                lane->setClips(std::move(copy));
+            }
+        }
+        engine.markDirty();
+        updateIterationButtons();
+        grid.refreshSize();
+        grid.repaint();
+        velocityLane.repaint();
+    };
+
+    iterMainBtn.setTooltip("Main cell pattern");
+    iterMainBtn.onClick = [selectIterationInEditor] { selectIterationInEditor(-1); };
+    addAndMakeVisible(iterMainBtn);
+
     for (int it = 0; it < Clip::iterationCount; ++it)
     {
         auto& btn = iterBtns[static_cast<size_t>(it)];
         btn.setButtonText(juce::String(it + 1));
-        btn.setTooltip("Iteration " + juce::String(it + 1) + " (mirrors main cell until edited)");
-        btn.onClick = [this, it]
-        {
-            activeIteration = it;
-            if (auto* lane = engine.getLane(targetLane))
-            {
-                if (targetSeqSlot >= 0)
-                {
-                    if (auto slot = lane->getSequenceSlot(targetSeqSlot))
-                    {
-                        SequenceSlot updated = *slot;
-                        updated.selectedIteration = it;
-                        engine.setSequenceSlot(targetLane, targetSeqSlot, std::move(updated));
-                    }
-                }
-                else
-                {
-                    ClipList copy = *lane->getClips();
-                    for (auto& c : copy)
-                        if (c.id == targetClipId)
-                            c.selectedIteration = it;
-                    lane->setClips(std::move(copy));
-                }
-            }
-            updateIterationButtons();
-            grid.refreshSize();
-            grid.repaint();
-            velocityLane.repaint();
-        };
+        btn.setTooltip("Iteration " + juce::String(it + 1) + " (mirrors main cell until edited; stays independent once edited)");
+        btn.onClick = [selectIterationInEditor, it] { selectIterationInEditor(it); };
         addAndMakeVisible(btn);
     }
 
     iterCycleBtn.setClickingTogglesState(true);
-    iterCycleBtn.setTooltip("Cycle iterations 1-2-3-4 automatically during playback");
+    iterCycleBtn.setTooltip("Cellection: auto-cycle cell iterations during playback");
     iterCycleBtn.onClick = [this]
     {
         const bool cyc = iterCycleBtn.getToggleState();
@@ -1901,9 +1914,41 @@ PianoRollView::PianoRollView(StudioEngine& engineIn)
                 lane->setClips(std::move(copy));
             }
         }
+        engine.markDirty();
         updateIterationButtons();
     };
     addAndMakeVisible(iterCycleBtn);
+
+    iterCycleModeBox.addItem("M>1>2>3>4", 1);
+    iterCycleModeBox.addItem("M>1>M>2>M>3>M>4", 2);
+    iterCycleModeBox.setTooltip("Cellection cycle mode");
+    iterCycleModeBox.onChange = [this]
+    {
+        const int mode = juce::jlimit(0, 1, iterCycleModeBox.getSelectedId() - 1);
+        if (auto* lane = engine.getLane(targetLane))
+        {
+            if (targetSeqSlot >= 0)
+            {
+                if (auto slot = lane->getSequenceSlot(targetSeqSlot))
+                {
+                    SequenceSlot updated = *slot;
+                    updated.iterationCycleMode = mode;
+                    engine.setSequenceSlot(targetLane, targetSeqSlot, std::move(updated));
+                }
+            }
+            else
+            {
+                ClipList copy = *lane->getClips();
+                for (auto& c : copy)
+                    if (c.id == targetClipId)
+                        c.iterationCycleMode = mode;
+                lane->setClips(std::move(copy));
+            }
+        }
+        engine.markDirty();
+        updateIterationButtons();
+    };
+    addAndMakeVisible(iterCycleModeBox);
 
     // Right-hand MIDI controls & random notes generator panel
     sideToolsLabel.setText("TOOLS & ACTIONS", juce::dontSendNotification);
@@ -2192,12 +2237,15 @@ void PianoRollView::setTargetClip(int laneIndex, int clipId)
     targetLane = laneIndex;
     targetClipId = clipId;
     targetSeqSlot = -1;
+    activeIteration = -1;
     grid.selectedNoteId = -1;
     grid.selectedNoteIds.clear();
     if (auto* lane = engine.getLane(targetLane))
     {
         for (const auto& c : *lane->getClips())
         {
+            if (c.id == targetClipId)
+                activeIteration = juce::jlimit(-1, Clip::iterationCount - 1, c.selectedIteration);
             if (c.id == targetClipId && c.hasMidiSettings)
             {
                 engine.setLaneMidiInputChannel(targetLane, c.midiInChannel);
@@ -2226,10 +2274,13 @@ void PianoRollView::setTargetSequenceSlot(int laneIndex, int slotIndex)
     targetLane = laneIndex;
     targetClipId = -1;
     targetSeqSlot = slotIndex;
+    activeIteration = -1;
     grid.selectedNoteId = -1;
     grid.selectedNoteIds.clear();
     if (auto* lane = engine.getLane(targetLane))
     {
+        if (auto slot = lane->getSequenceSlot(targetSeqSlot))
+            activeIteration = juce::jlimit(-1, Clip::iterationCount - 1, slot->selectedIteration);
         if (auto slot = lane->getSequenceSlot(targetSeqSlot); slot != nullptr && slot->hasMidiSettings)
         {
             engine.setLaneMidiInputChannel(targetLane, slot->midiInChannel);
@@ -2354,7 +2405,8 @@ void PianoRollView::syncExpressionFromSelected()
 void PianoRollView::updateIterationButtons()
 {
     std::array<bool, Clip::iterationCount> customFlags {};
-    bool autoCycle = true;
+    bool autoCycle = false;
+    int cycleMode = 0;
 
     if (auto* lane = engine.getLane(targetLane))
     {
@@ -2364,6 +2416,7 @@ void PianoRollView::updateIterationButtons()
             {
                 customFlags = slot->iterationCustom;
                 autoCycle = slot->iterationAutoCycle;
+                cycleMode = juce::jlimit(0, 1, slot->iterationCycleMode);
             }
         }
         else if (auto clips = lane->getClips())
@@ -2374,11 +2427,18 @@ void PianoRollView::updateIterationButtons()
                 {
                     customFlags = c.iterationCustom;
                     autoCycle = c.iterationAutoCycle;
+                    cycleMode = juce::jlimit(0, 1, c.iterationCycleMode);
                     break;
                 }
             }
         }
     }
+
+    const bool mainSelected = (activeIteration < 0);
+    iterMainBtn.setColour(juce::TextButton::buttonColourId,
+                          mainSelected ? accentColour.darker(0.20f) : raisedColour);
+    iterMainBtn.setColour(juce::TextButton::textColourOffId,
+                          mainSelected ? juce::Colour(0xff0d1014) : textColour);
 
     for (int it = 0; it < Clip::iterationCount; ++it)
     {
@@ -2398,6 +2458,13 @@ void PianoRollView::updateIterationButtons()
     iterCycleBtn.setColour(juce::TextButton::buttonOnColourId, accentColour.darker(0.20f));
     iterCycleBtn.setColour(juce::TextButton::textColourOffId, dimColour);
     iterCycleBtn.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff0d1014));
+
+    iterCycleModeBox.setSelectedId(cycleMode + 1, juce::dontSendNotification);
+    iterCycleModeBox.setEnabled(autoCycle);
+    iterCycleModeBox.setColour(juce::ComboBox::backgroundColourId, raisedColour);
+    iterCycleModeBox.setColour(juce::ComboBox::textColourId, autoCycle ? textColour : dimColour);
+    iterCycleModeBox.setColour(juce::ComboBox::outlineColourId, lineColour);
+    iterCycleModeBox.setColour(juce::ComboBox::arrowColourId, accentColour);
 }
 
 void PianoRollView::refreshHeader()
@@ -2881,7 +2948,7 @@ const Clip* PianoRollView::findClipCopy(Clip& outClip) const
     auto* lane = engine.getLane(targetLane);
     if (lane == nullptr)
         return nullptr;
-    const int iter = juce::jlimit(0, Clip::iterationCount - 1, activeIteration);
+    const int iter = juce::jlimit(-1, Clip::iterationCount - 1, activeIteration);
     if (targetSeqSlot >= 0)
     {
         if (auto slot = lane->getSequenceSlot(targetSeqSlot))
@@ -2896,6 +2963,7 @@ const Clip* PianoRollView::findClipCopy(Clip& outClip) const
             outClip.iterationCustom = slot->iterationCustom;
             outClip.selectedIteration = slot->selectedIteration;
             outClip.iterationAutoCycle = slot->iterationAutoCycle;
+            outClip.iterationCycleMode = slot->iterationCycleMode;
             return &outClip;
         }
         return nullptr;
@@ -2918,7 +2986,7 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
     if (lane == nullptr)
         return;
 
-    const int iter = juce::jlimit(0, Clip::iterationCount - 1, activeIteration);
+    const int iter = juce::jlimit(-1, Clip::iterationCount - 1, activeIteration);
 
     if (targetSeqSlot >= 0)
     {
@@ -2941,7 +3009,7 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
         slot.hasContent = true;
         slot.lengthBeats = static_cast<double>(juce::jmax(1, temp.lengthBeats));
         slot.nextNoteId = temp.nextNoteId;
-        if (iter == 0 && !slot.iterationCustom[0])
+        if (iter < 0)
         {
             slot.midiNotes = std::move(temp.midiNotes);
         }
@@ -2963,7 +3031,7 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
     {
         if (c.id == targetClipId)
         {
-            if (iter == 0 && !c.iterationCustom[0])
+            if (iter < 0)
             {
                 fn(c);
             }
@@ -3061,13 +3129,16 @@ void PianoRollView::resized()
     bar.removeFromRight(4);
     instBtn.setBounds(bar.removeFromRight(140));
     bar.removeFromRight(8);
-    iterCycleBtn.setBounds(bar.removeFromRight(48));
-    bar.removeFromRight(4);
+    iterCycleModeBox.setBounds(bar.removeFromRight(92));
+    bar.removeFromRight(3);
+    iterCycleBtn.setBounds(bar.removeFromRight(42));
+    bar.removeFromRight(3);
     for (int it = Clip::iterationCount - 1; it >= 0; --it)
     {
-        iterBtns[static_cast<size_t>(it)].setBounds(bar.removeFromRight(22));
+        iterBtns[static_cast<size_t>(it)].setBounds(bar.removeFromRight(20));
         bar.removeFromRight(2);
     }
+    iterMainBtn.setBounds(bar.removeFromRight(20));
     bar.removeFromRight(6);
     titleLabel.setBounds(bar);
 
