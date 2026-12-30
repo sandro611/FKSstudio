@@ -104,6 +104,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/MachineDrumEditor.cpp
     Source/Studio/MetastasynthProcessor.cpp
     Source/Studio/MetastasynthEditor.cpp
+    Source/Studio/NeverSamplerProcessor.cpp
+    Source/Studio/NeverSamplerEditor.cpp
     Source/Studio/MixerView.cpp
     Source/Studio/PianoRollView.cpp
     Source/Studio/AudioClipPanel.cpp
