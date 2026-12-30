@@ -87,6 +87,18 @@ CompactRectButtonLookAndFeel& compactRectLeftLnf()
     return inst;
 }
 
+juce::Colour mixerLaneTypeColour(LaneType type)
+{
+    switch (type)
+    {
+        case LaneType::tracker: return juce::Colour(0xff4caf50); // Green
+        case LaneType::audio:   return juce::Colour(0xffe6c229); // Yellow
+        case LaneType::midi:    return juce::Colour(0xff64b5f6); // Blue
+        case LaneType::vst:     return juce::Colour(0xffba68c8); // Purple
+    }
+    return accent;
+}
+
 juce::String formatDb(float linearGain)
 {
     if (linearGain <= 0.0001f)
@@ -614,6 +626,7 @@ void LevelMeter::paint(juce::Graphics& g)
     const int numSegs = juce::jlimit(8, 24, static_cast<int>(inner.getHeight() / 8.0f));
     const float gap = 2.0f;
     const float segH = (inner.getHeight() - gap * static_cast<float>(numSegs - 1)) / static_cast<float>(numSegs);
+    const juce::Colour goodCol(0xff2ecc40);
     const juce::Colour warnCol(0xffe8b339);
     const juce::Colour clipCol(0xffe04f4f);
 
@@ -631,7 +644,7 @@ void LevelMeter::paint(juce::Graphics& g)
             const juce::Rectangle<float> seg(x, y, barW, juce::jmax(1.5f, segH));
             const bool lit = norm >= (frac - 0.5f / static_cast<float>(numSegs));
             const bool isHold = (i == holdIdx);
-            const juce::Colour c = frac > 0.90f ? clipCol : (frac > 0.72f ? warnCol : accent);
+            const juce::Colour c = frac > 0.90f ? clipCol : (frac > 0.72f ? warnCol : goodCol);
             g.setColour((lit || isHold) ? (isHold && !lit ? c.withAlpha(0.85f) : c) : lineColour.withAlpha(0.32f));
             g.fillRoundedRectangle(seg, 1.0f);
         }
@@ -1306,7 +1319,13 @@ void ChannelStrip::browseVst3AndAdd(int replaceSlotIndex)
 
 void ChannelStrip::refreshTheme()
 {
-    nameLabel.setColour(juce::Label::textColourId, isMaster() ? accent : textColour);
+    juce::Colour stripCol = accent;
+    if (!isMaster())
+    {
+        if (auto* lane = engine.getLane(laneIndex))
+            stripCol = mixerLaneTypeColour(lane->type);
+    }
+    nameLabel.setColour(juce::Label::textColourId, isMaster() ? accent : stripCol);
     gainLabel.setColour(juce::Label::textColourId, dimText);
 
     addFxBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
@@ -1365,7 +1384,13 @@ void ChannelStrip::paint(juce::Graphics& g)
     g.setColour(isMaster() ? panelRaised.darker(0.2f) : panel);
     g.fillRect(bounds);
 
-    g.setColour(isMaster() ? accent : trackColour(laneIndex));
+    juce::Colour stripCol = accent;
+    if (!isMaster())
+    {
+        if (auto* lane = engine.getLane(laneIndex))
+            stripCol = mixerLaneTypeColour(lane->type);
+    }
+    g.setColour(stripCol);
     g.fillRect(0, 0, bounds.getWidth(), 3);
 
     g.setColour(lineColour);
