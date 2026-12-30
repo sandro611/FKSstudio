@@ -236,7 +236,7 @@ public:
     void start(const StretchTables* t, int log2Size, const SampleSource& s, int regionStart, int regionEnd,
                bool loopRegion, bool backwards, double startPosition, double readRate, uint32_t seedValue) override
     {
-        if (t == nullptr || !t->isReady() || !isAllocated() || regionEnd - regionStart < 2)
+        if (t == nullptr || !t->isReady() || !isAllocated() || s.left == nullptr || s.right == nullptr || s.frames < 2 || regionEnd - regionStart < 2)
         {
             running = false;
             finished = true;
@@ -772,7 +772,7 @@ struct NoteParams
     int startTick = 0;
     double startFraction = 0.0;
     int timeMode = 0;
-    int stretchAlgo = 0;
+    int stretchAlgo = kAlgoWarper;
     int fitLines = 16;
     double sampleBpm = 0.0;
     double hostSampleRate = 44100.0;
@@ -1264,7 +1264,13 @@ private:
 
     void restartWarp(double from)
     {
-        if (np.stretchAlgo == kAlgoWarper)
+        if (np.src.left == nullptr || np.src.right == nullptr || np.src.frames < 2 || np.sliceEnd - np.sliceStart < 2)
+        {
+            directDone = true;
+            return;
+        }
+
+        if (np.stretchAlgo == kAlgoWarper || tables == nullptr || !tables->isReady())
         {
             if (!warp.isAllocated())
                 return;
@@ -1272,13 +1278,19 @@ private:
             return;
         }
 
+        if (eng == nullptr)
+            eng = &st;
         eng->stop();
         selectAlgo(np.stretchAlgo);
+        if (eng == nullptr || !eng->isAllocated())
+            eng = &st;
         eng->start(tables, StretchTables::kMinLog2 + windowIndex + (np.hostSampleRate >= 88000.0 ? 1 : 0),
                    np.src, np.sliceStart, np.sliceEnd, loop, backwards, from, rate, stretchSeed);
         eng->setBlur(stretchBlur);
         eng->setMono(stretchMono);
         stretchSeed = stretchSeed * 1664525u + 1013904223u;
+        if (!eng->isRunning() && warp.isAllocated())
+            warp.start(np.src, np.sliceStart, np.sliceEnd, loop, backwards, from);
     }
 
     float trimFade(int idx) const
@@ -1308,7 +1320,8 @@ private:
         }
 
         const double speed = std::clamp(t / rate, 0.02, 32.0);
-        if (np.stretchAlgo == kAlgoWarper)
+        const bool useEng = (np.stretchAlgo != kAlgoWarper && eng != nullptr && eng->isRunning());
+        if (!useEng)
         {
             warp.render(l, r, rate, speed);
             pos = warp.position();

@@ -167,7 +167,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
     layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { "run", 1 }, "Run", false));
     layout.push_back(std::make_unique<AudioParameterBool>(ParameterID { "hostSync", 1 }, "Host sync", true));
     layout.push_back(std::make_unique<AudioParameterChoice>(
-        ParameterID { "stretchAlgo", 1 }, "Stretch algorithm", makeStretchAlgorithmNames(), 0));
+        ParameterID { "stretchAlgo", 1 }, "Stretch algorithm", makeStretchAlgorithmNames(), ft::kAlgoWarper));
 
     const std::array<float, fx::kEqBands> eqDefaults { 60.0f, 150.0f, 350.0f, 800.0f, 1800.0f, 4000.0f, 8000.0f, 12000.0f };
     const std::array<float, fx::kCrossovers> xoverDefaults { 120.0f, 1000.0f, 6000.0f };
@@ -210,7 +210,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
         layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { trkParamId(channel, "timeMode"), 1 },
                                                                 tName + " Time Mode", makeTimeModeNames(), 0));
         layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { trkParamId(channel, "stretchAlgo"), 1 },
-                                                                tName + " Stretch Algorithm", makeStretchAlgorithmNames(), 0));
+                                                                tName + " Stretch Algorithm", makeStretchAlgorithmNames(), ft::kAlgoWarper));
         layout.push_back(std::make_unique<AudioParameterInt>(ParameterID { trkParamId(channel, "fitLines"), 1 },
                                                              tName + " Fit Lines", 0, 256, 0));
         layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { trkParamId(channel, "sampleBpm"), 1 },

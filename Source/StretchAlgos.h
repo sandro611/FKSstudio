@@ -30,6 +30,8 @@ public:
         for (size_t c = 0; c < 2; ++c)
             outBuf[c].assign(maxGrain / 2, 0.0f);
         win.assign(maxGrain, 0.0f);
+        prevTailL.assign(maxGrain / 2, 0.0f);
+        prevTailR.assign(maxGrain / 2, 0.0f);
         allocated = true;
     }
 
@@ -40,6 +42,12 @@ public:
     {
         if (!allocated)
             allocate();
+        if (s.left == nullptr || s.right == nullptr || s.frames < 2 || regionEnd - regionStart < 2)
+        {
+            running = false;
+            finished = true;
+            return;
+        }
         src = s;
         rStart = std::max(0, regionStart);
         rEnd = std::max(rStart + 1, std::min(regionEnd, src.frames));
@@ -58,8 +66,8 @@ public:
             win[static_cast<size_t>(i)] = static_cast<float>(0.5 * (1.0 - std::cos(2.0 * pi * i / grainSize)));
         std::fill(outBuf[0].begin(), outBuf[0].end(), 0.0f);
         std::fill(outBuf[1].begin(), outBuf[1].end(), 0.0f);
-        prevTailL.assign(static_cast<size_t>(hop), 0.0f);
-        prevTailR.assign(static_cast<size_t>(hop), 0.0f);
+        std::fill_n(prevTailL.begin(), static_cast<size_t>(hop), 0.0f);
+        std::fill_n(prevTailR.begin(), static_cast<size_t>(hop), 0.0f);
         readIdx = hop;
         running = true;
         finished = false;
@@ -128,7 +136,7 @@ private:
     {
         // Search around current pos for the offset that best matches the previous tail.
         double bestOffset = 0.0;
-        if (prevTailL.size() == static_cast<size_t>(hop))
+        if (static_cast<int>(prevTailL.size()) >= hop && static_cast<int>(prevTailR.size()) >= hop)
         {
             double bestScore = -1.0e30;
             const int step = 4; // coarse step keeps CPU ultra-low
@@ -233,6 +241,12 @@ public:
     {
         if (!allocated)
             allocate();
+        if (t == nullptr || !t->isReady() || s.left == nullptr || s.right == nullptr || s.frames < 2 || regionEnd - regionStart < 2)
+        {
+            running = false;
+            finished = true;
+            return;
+        }
         tables = t;
         size = (tables != nullptr) ? &tables->size(log2Size) : nullptr;
         src = s;
@@ -410,6 +424,14 @@ public:
     void start(const StretchTables*, int log2Size, const SampleSource& s, int regionStart, int regionEnd,
                bool loopRegion, bool backwards, double startPosition, double readRate, uint32_t seedValue) override
     {
+        if (!allocated)
+            allocate();
+        if (s.left == nullptr || s.right == nullptr || s.frames < 2 || regionEnd - regionStart < 2)
+        {
+            running = false;
+            finished = true;
+            return;
+        }
         src = s;
         rStart = std::max(0, regionStart);
         rEnd = std::max(rStart + 1, std::min(regionEnd, src.frames));
