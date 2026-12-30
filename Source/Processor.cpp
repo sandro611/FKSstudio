@@ -3284,7 +3284,7 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
                     s.tuneSemitones = tn.getProperty("semi", 0);
                     s.tuneCents = tn.getProperty("cents", 0);
                     s.timeMode = tn.getProperty("tmode", 0);
-                    s.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, static_cast<int>(tn.getProperty("salgo", 0)));
+                    s.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, static_cast<int>(tn.getProperty("salgo", ft::kAlgoWarper)));
                     s.fitLines = tn.getProperty("fit", 0);
                     s.sampleBpm = tn.getProperty("bpm", 0.0f);
                     s.slicePointCount = juce::jlimit(2, maxSlices + 1, static_cast<int>(tn.getProperty("sc", 2)));
@@ -3409,7 +3409,7 @@ void FrankensteinAudioProcessor::setStateInformation(const void* data, int sizeI
         settings.tuneSemitones = static_cast<int>(track.getProperty("tuneSemitones"));
         settings.tuneCents = static_cast<int>(track.getProperty("tuneCents"));
         settings.timeMode = static_cast<int>(track.getProperty("timeMode"));
-        settings.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, static_cast<int>(track.getProperty("stretchAlgo", 0)));
+        settings.stretchAlgo = juce::jlimit(0, ft::kNumStretchAlgorithms - 1, static_cast<int>(track.getProperty("stretchAlgo", ft::kAlgoWarper)));
         settings.fitLines = static_cast<int>(track.getProperty("fitLines"));
         settings.sampleBpm = static_cast<float>(static_cast<double>(track.getProperty("sampleBpm")));
 

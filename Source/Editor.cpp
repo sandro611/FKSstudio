@@ -1428,7 +1428,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     stretchAlgoBox.addItemList(FrankensteinAudioProcessor::stretchAlgorithmNames(), 1);
     styleCombo(stretchAlgoBox);
     stretchAlgoBox.setTooltip("Per-track time-stretching algorithm used by the S command");
-    stretchAlgoBox.setSelectedId(1, juce::dontSendNotification);
+    stretchAlgoBox.setSelectedId(ft::kAlgoWarper + 1, juce::dontSendNotification);
     addAndMakeVisible(stretchAlgoBox);
 
     for (size_t i = 0; i < commonTimeSignatures.size(); ++i)

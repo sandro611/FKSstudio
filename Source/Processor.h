@@ -82,7 +82,7 @@ public:
         int tuneSemitones = 0;
         int tuneCents = 0;
         int timeMode = 0;
-        int stretchAlgo = 0;
+        int stretchAlgo = ft::kAlgoWarper;
         int fitLines = 0;
         float sampleBpm = 0.0f;
 

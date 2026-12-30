@@ -289,9 +289,12 @@ public:
 
     void render(float& l, float& r) override
     {
-        if (!running || finished)
+        if (!running || finished || !isAllocated() || tables == nullptr || size == nullptr
+            || src.left == nullptr || src.right == nullptr || src.frames < 2)
         {
             l = r = 0.0f;
+            running = false;
+            finished = true;
             return;
         }
 
