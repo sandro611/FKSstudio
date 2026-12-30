@@ -2002,7 +2002,7 @@ void SequencesView::mouseUp(const juce::MouseEvent& e)
                                 }
                                 else if (dl->type == LaneType::tracker && dl->processor != nullptr)
                                 {
-                                    merged.trackerPattern = mergeSeqTrackerPatterns(*dl->processor, dstData->trackerPattern, srcData->trackerPattern);
+                                    merged.pattern = mergeSeqTrackerPatterns(*dl->processor, dstData->pattern, srcData->pattern);
                                     merged.lengthBeats = juce::jmax(dstData->lengthBeats, srcData->lengthBeats);
                                 }
                                 safe->engine.setSequenceSlot(dstL, dstS, merged);
