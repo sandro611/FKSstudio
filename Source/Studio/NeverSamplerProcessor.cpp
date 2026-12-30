@@ -650,7 +650,7 @@ void NeverSamplerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
         for (int s = 0; s < numSamples; ++s)
         {
-            if (v.position < v.startPosition || v.position >= v.endPosition)
+            if (v.position < v.startPosition || v.position > v.endPosition)
             {
                 v.active = false;
                 break;
