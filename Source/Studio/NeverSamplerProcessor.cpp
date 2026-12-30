@@ -245,7 +245,7 @@ bool NeverSamplerProcessor::loadSampleForPad(int padIndex, const juce::File& fil
         return false;
 
     const int numChannels = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
-    const int64_t maxLen = static_cast<int64_t>(reader->sampleRate * 60.0); // cap 60s per pad
+    const juce::int64 maxLen = static_cast<juce::int64>(reader->sampleRate * 60.0); // cap 60s per pad
     const int numSamples = static_cast<int>(juce::jmin(reader->lengthInSamples, maxLen));
 
     auto loaded = std::make_shared<PadSample>();
