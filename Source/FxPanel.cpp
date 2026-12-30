@@ -68,12 +68,66 @@ juce::String formatFreq(double f)
     return juce::String(juce::roundToInt(f)) + " Hz";
 }
 
+class FxFaderLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float, float,
+                          const juce::Slider::SliderStyle style, juce::Slider& slider) override
+    {
+        if (style != juce::Slider::LinearHorizontal)
+            return;
+
+        const float fx = static_cast<float>(x);
+        const float fw = static_cast<float>(width);
+        const float cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+        const float trackLeft = fx + 5.0f;
+        const float trackRight = fx + fw - 5.0f;
+        const float trackW = juce::jmax(4.0f, trackRight - trackLeft);
+
+        // Recessed tick marks above and below slot (matching Tracker & Mixer fader style)
+        g.setColour(lineColour.brighter(0.28f));
+        for (int i = 0; i <= 4; ++i)
+        {
+            const float tx = trackLeft + trackW * (static_cast<float>(i) / 4.0f);
+            const float tickLen = (i == 2) ? 4.2f : 2.6f;
+            g.drawVerticalLine(static_cast<int>(std::round(tx)), cy - 3.0f - tickLen, cy - 3.0f);
+            g.drawVerticalLine(static_cast<int>(std::round(tx)), cy + 3.0f, cy + 3.0f + tickLen);
+        }
+
+        // Dark recessed fader slot
+        const juce::Rectangle<float> slot(trackLeft, cy - 2.0f, trackW, 4.0f);
+        g.setColour(panelRaised.brighter(0.10f));
+        g.fillRoundedRectangle(slot, 2.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(slot, 2.0f, 0.7f);
+
+        // Rounded rectangular fader cap with dark center slit
+        const float capW = 9.0f;
+        const float capH = juce::jmin(static_cast<float>(height) - 2.0f, 14.0f);
+        const float clampedPos = juce::jlimit(trackLeft, trackRight, sliderPos);
+        const juce::Rectangle<float> cap(clampedPos - capW * 0.5f, cy - capH * 0.5f, capW, capH);
+        const auto capCol = slider.isEnabled() ? accent : dimText;
+        g.setColour(capCol);
+        g.fillRoundedRectangle(cap, 2.2f);
+        g.setColour(juce::Colour(0xff0d1014));
+        g.drawLine(clampedPos, cap.getY() + 2.2f, clampedPos, cap.getBottom() - 2.2f, 1.3f);
+    }
+};
+
+FxFaderLookAndFeel& fxFaderLnf()
+{
+    static FxFaderLookAndFeel inst;
+    return inst;
+}
+
 void styleFxSlider(juce::Slider& slider)
 {
     slider.setSliderStyle(juce::Slider::LinearHorizontal);
     slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    slider.setLookAndFeel(&fxFaderLnf());
     slider.setColour(juce::Slider::trackColourId, accent);
-    slider.setColour(juce::Slider::thumbColourId, textColour);
+    slider.setColour(juce::Slider::thumbColourId, accent);
     slider.setColour(juce::Slider::backgroundColourId, panelRaised);
 }
 
@@ -716,6 +770,27 @@ void FxPanel::showPage(int newPage)
 FxPanel::~FxPanel()
 {
     stopTimer();
+    for (auto* s : { &freqSlider, &gainSlider, &qSlider,
+                     &hpfFreqSlider, &hpfQSlider, &lpfFreqSlider, &lpfQSlider,
+                     &panSlider, &widthSlider })
+        s->setLookAndFeel(nullptr);
+    for (auto& s : crossoverSliders)
+        s.setLookAndFeel(nullptr);
+    for (auto& band : compSliders)
+        for (auto& s : band)
+            s.setLookAndFeel(nullptr);
+    for (auto& s : satSliders)
+        s.setLookAndFeel(nullptr);
+    for (auto& s : echoSliders)
+        s.setLookAndFeel(nullptr);
+    for (auto& s : reverbSliders)
+        s.setLookAndFeel(nullptr);
+    for (auto& s : delaySliders)
+        s.setLookAndFeel(nullptr);
+    for (auto& s : chorusSliders)
+        s.setLookAndFeel(nullptr);
+    for (auto& s : phaserSliders)
+        s.setLookAndFeel(nullptr);
 }
 
 void FxPanel::visibilityChanged()
