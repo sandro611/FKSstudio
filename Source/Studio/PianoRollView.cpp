@@ -1493,6 +1493,23 @@ void PianoRollView::Grid::mouseMove(const juce::MouseEvent& event)
 
 void PianoRollView::Grid::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
+    if (event.mods.isCtrlDown() || event.mods.isCommandDown())
+    {
+        if (std::abs(wheel.deltaY) > 1.0e-5f)
+        {
+            const double anchorBeat = beatAtX(event.x);
+            const int viewOffsetX = event.x - owner.viewport.getViewPositionX();
+            const float factor = wheel.deltaY > 0.0f ? 1.18f : (1.0f / 1.18f);
+            pixelsPerBeat = juce::jlimit(20.0f, 320.0f, pixelsPerBeat * factor);
+            refreshSize();
+            const int newViewX = juce::jmax(0, xForBeat(anchorBeat) - viewOffsetX);
+            owner.viewport.setViewPosition(newViewX, owner.viewport.getViewPositionY());
+            owner.velocityLane.repaint();
+            owner.repaint();
+        }
+        return;
+    }
+
     if (!event.mods.isAltDown())
     {
         juce::Component::mouseWheelMove(event, wheel);
@@ -3028,7 +3045,7 @@ void PianoRollView::VelocityLane::paint(juce::Graphics& g)
         // Bar / beat ticks aligned with the piano roll grid above.
         for (int b = 0; b <= lengthBeats; ++b)
         {
-            const int x = Grid::keyWidth + static_cast<int>(std::lround(b * Grid::pixelsPerBeat)) - scrollX;
+            const int x = Grid::keyWidth + static_cast<int>(std::lround(b * owner.grid.pixelsPerBeat)) - scrollX;
             if (x < Grid::keyWidth - 2 || x > w + 2)
                 continue;
             const bool isBar = std::abs(std::fmod(static_cast<double>(b), owner.engine.getBeatsPerBar())) < 1.0e-5;
@@ -3040,7 +3057,7 @@ void PianoRollView::VelocityLane::paint(juce::Graphics& g)
         const float maxBarH = static_cast<float>(juce::jmax(8, h - 10));
         for (const auto& mn : clip.midiNotes)
         {
-            const float x = static_cast<float>(Grid::keyWidth) + static_cast<float>(mn.startBeat) * Grid::pixelsPerBeat - static_cast<float>(scrollX);
+            const float x = static_cast<float>(Grid::keyWidth) + static_cast<float>(mn.startBeat) * owner.grid.pixelsPerBeat - static_cast<float>(scrollX);
             if (x < Grid::keyWidth - 10 || x > w + 10)
                 continue;
             const bool selected = (mn.id == owner.grid.selectedNoteId || owner.grid.selectedNoteIds.count(mn.id) > 0);
@@ -3080,7 +3097,7 @@ void PianoRollView::VelocityLane::paint(juce::Graphics& g)
         }
         if (showHead)
         {
-            const float px = static_cast<float>(Grid::keyWidth) + static_cast<float>(rel) * Grid::pixelsPerBeat
+            const float px = static_cast<float>(Grid::keyWidth) + static_cast<float>(rel) * owner.grid.pixelsPerBeat
                              - static_cast<float>(scrollX);
             g.setColour(isPlay ? owner.accentColour : owner.accentColour.withAlpha(0.65f));
             g.fillRect(px - 1.0f, 0.0f, 2.0f, static_cast<float>(h));
@@ -3121,7 +3138,7 @@ void PianoRollView::VelocityLane::applyVelocityAt(juce::Point<int> pt, bool push
     float bestDist = 14.0f;
     for (const auto& mn : clip.midiNotes)
     {
-        const float barX = static_cast<float>(Grid::keyWidth) + static_cast<float>(mn.startBeat) * Grid::pixelsPerBeat - static_cast<float>(scrollX) + 3.5f;
+        const float barX = static_cast<float>(Grid::keyWidth) + static_cast<float>(mn.startBeat) * owner.grid.pixelsPerBeat - static_cast<float>(scrollX) + 3.5f;
         const float d = std::abs(static_cast<float>(pt.x) - barX);
         if (d < bestDist)
         {

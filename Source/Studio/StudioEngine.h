@@ -67,6 +67,8 @@ struct BakeResult
     double peakDbfs = -std::numeric_limits<double>::infinity();
     double durationSeconds = 0.0;
     juce::int64 totalFrames = 0;
+    int exportedCount = 0;
+    juce::File outputDirectory;
 };
 
 enum class LaneType
@@ -605,6 +607,9 @@ public:
     double getArrangementEndBeat() const;
     BakeResult bakeArrangement(const BakeOptions& options, const juce::File& outputFile,
                                std::function<void(float)> onProgress = nullptr);
+    BakeResult bakeLanes(const std::vector<int>& laneIndices, const BakeOptions& options,
+                         const juce::File& outputDir, const juce::String& filePrefix = {},
+                         std::function<void(float, const juce::String&)> onProgress = nullptr);
     int bounceLaneCellsToNewLane(int laneIndex, const std::vector<int>& clipIds);
 
     //  ---- Project ----------------------------------------------------------------------------

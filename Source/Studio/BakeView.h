@@ -3,13 +3,14 @@
 #include <JuceHeader.h>
 #include <functional>
 #include <memory>
+#include <vector>
 #include "StudioEngine.h"
 
 namespace studio
 {
-//  Bake page: offline render of the whole arrangement to WAV, AIFF, FLAC, or Ogg Vorbis
-//  with ITU-R BS.1770-4 / EBU R128 loudness targeting, look-ahead peak limiting (-1 dBFS),
-//  16-bit TPDF dither, tail control, and metadata tags.
+//  Bake page: offline render of the whole arrangement or individual/selected lane stems
+//  to WAV, AIFF, FLAC, or Ogg Vorbis with ITU-R BS.1770-4 / EBU R128 loudness targeting,
+//  look-ahead peak limiting (-1 dBFS), 16-bit TPDF dither, tail control, and metadata tags.
 class BakeView final : public juce::Component
 {
 public:
@@ -24,10 +25,23 @@ public:
     void resized() override;
 
 private:
+    enum class ExportMode
+    {
+        fullArrangement = 1,
+        allLanes = 2,
+        selectedLanes = 3
+    };
+
+    ExportMode selectedExportMode() const;
     BakeFormat selectedFormat() const;
     loudness::Preset selectedLoudness() const;
     juce::String selectedExtension() const;
+    std::vector<int> selectedLaneIndices() const;
+    void rebuildLaneList();
+    void layoutLaneList();
     void updateFormatState();
+    void updateExportModeState();
+    void updateSummary();
     void startExport();
 
     StudioEngine& engine;
@@ -44,6 +58,9 @@ private:
     juce::Label subtitleLabel;
 
     // Render settings
+    juce::Label scopeLabel;
+    juce::ComboBox scopeBox;
+
     juce::Label formatLabel;
     juce::ComboBox formatBox;
     juce::Label oggBitrateLabel;
@@ -60,6 +77,20 @@ private:
     juce::Label loudnessHintLabel;
 
     juce::ToggleButton masterFxBtn { "INCLUDE MASTER FX" };
+
+    // Lane selection (for individual / selected lane stem export)
+    juce::Label lanesHeaderLabel;
+    juce::TextButton selectAllLanesBtn { "ALL" };
+    juce::TextButton selectNoneLanesBtn { "NONE" };
+    juce::Viewport laneListViewport;
+    juce::Component laneListContent;
+    struct LaneEntry
+    {
+        int laneIndex = -1;
+        std::unique_ptr<juce::ToggleButton> toggle;
+    };
+    std::vector<LaneEntry> laneEntries;
+    juce::Label lanesEmptyLabel;
 
     // Metadata tags
     juce::Label tagsHeaderLabel;

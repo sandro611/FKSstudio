@@ -88,7 +88,7 @@ private:
         static constexpr int numNotes = highestNote - lowestNote + 1;
         static constexpr int keyWidth = 48;
         static constexpr int rowHeight = 14;
-        static constexpr float pixelsPerBeat = 84.0f;
+        float pixelsPerBeat = 84.0f;
 
     private:
         enum class DragMode { none, move, resize, marquee, keyAudition };

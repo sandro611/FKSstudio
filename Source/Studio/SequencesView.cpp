@@ -1260,11 +1260,13 @@ void SequencesView::paint(juce::Graphics& g)
                                preview, juce::Justification::centred, false);
                 }
 
-                // Live looping progress bar sweep
+                // Live looping progress bar sweep (relative to lane seqStartBeat so it matches playback)
                 if (isActive && playing)
                 {
                     const double loopLen = juce::jmax(1.0, slot->lengthBeats);
-                    const double prog = std::fmod(juce::jmax(0.0, posBeats), loopLen) / loopLen;
+                    const double seqOrigin = lane->seqStartBeat.load(std::memory_order_relaxed);
+                    const double elapsed = juce::jmax(0.0, posBeats - seqOrigin);
+                    const double prog = std::fmod(elapsed, loopLen) / loopLen;
                     g.setColour(isRecCell ? recRed : (isQueuedStop ? queuedColour : col));
                     g.fillRect(static_cast<float>(cell.getX() + 2),
                                static_cast<float>(cell.getBottom() - 4),
