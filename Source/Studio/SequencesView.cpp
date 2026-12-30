@@ -6,6 +6,99 @@ namespace studio
 {
 namespace
 {
+std::vector<MidiNote> mergeSeqMidiNotes(const std::vector<MidiNote>& dst,
+                                        const std::vector<MidiNote>& src)
+{
+    std::vector<MidiNote> merged = dst;
+    int nextId = 1;
+    for (const auto& n : merged)
+        nextId = juce::jmax(nextId, n.id + 1);
+
+    for (const auto& n : src)
+    {
+        bool duplicate = false;
+        for (const auto& existing : merged)
+        {
+            if (existing.note == n.note && std::abs(existing.startBeat - n.startBeat) < 0.02)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate)
+        {
+            MidiNote copy = n;
+            copy.id = nextId++;
+            merged.push_back(copy);
+        }
+    }
+
+    std::sort(merged.begin(), merged.end(), [](const MidiNote& a, const MidiNote& b)
+    {
+        if (std::abs(a.startBeat - b.startBeat) > 1.0e-6)
+            return a.startBeat < b.startBeat;
+        return a.note < b.note;
+    });
+    return merged;
+}
+
+int mergeSeqTrackerPatterns(FrankensteinAudioProcessor& proc, int dstPattern, int srcPattern)
+{
+    if (dstPattern == srcPattern)
+        return dstPattern;
+
+    int outPattern = dstPattern;
+    for (int p = 0; p < FrankensteinAudioProcessor::patternCount; ++p)
+    {
+        if (p == dstPattern || p == srcPattern)
+            continue;
+        bool any = false;
+        for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount && !any; ++ch)
+            if (proc.trackHasDataInPattern(p, ch))
+                any = true;
+        if (!any)
+        {
+            outPattern = p;
+            break;
+        }
+    }
+
+    const int len = proc.getPatternLength();
+    for (int line = 0; line < len; ++line)
+    {
+        if (outPattern != dstPattern)
+        {
+            for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+                proc.setCell(outPattern, ch, line, proc.getCell(dstPattern, ch, line));
+        }
+
+        for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+        {
+            const auto srcCell = proc.getCell(srcPattern, ch, line);
+            if (srcCell.note < 0)
+                continue;
+            const auto dstCell = proc.getCell(outPattern, ch, line);
+            if (dstCell.note == srcCell.note)
+                continue;
+            if (dstCell.note < 0)
+            {
+                proc.setCell(outPattern, ch, line, srcCell);
+            }
+            else
+            {
+                for (int alt = 0; alt < FrankensteinAudioProcessor::channelCount; ++alt)
+                {
+                    if (proc.getCell(outPattern, alt, line).note < 0)
+                    {
+                        proc.setCell(outPattern, alt, line, srcCell);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return outPattern;
+}
 const char* noteNameForOffset(int midiNote)
 {
     static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
@@ -1879,22 +1972,63 @@ void SequencesView::mouseUp(const juce::MouseEvent& e)
                 if (srcData != nullptr)
                 {
                     const bool copyMode = e.mods.isCommandDown() || e.mods.isCtrlDown();
-                    engine.pushUndoSnapshot();
-                    if (copyMode)
+                    auto dstData = engine.getSequenceSlot(dstL, dstS);
+                    if (dstData != nullptr)
                     {
-                        engine.setSequenceSlot(dstL, dstS, *srcData);
+                        const bool canMerge = (dstLane->type == LaneType::midi || dstLane->type == LaneType::vst || dstLane->type == LaneType::tracker);
+                        juce::PopupMenu menu;
+                        menu.addItem(1, "Merge", canMerge);
+                        menu.addItem(2, "Replace");
+                        menu.addSeparator();
+                        menu.addItem(3, "Cancel");
+
+                        juce::Component::SafePointer<SequencesView> safe(this);
+                        menu.showMenuAsync(juce::PopupMenu::Options(), [safe, srcL, srcS, dstL, dstS, srcData, dstData, copyMode](int choice)
+                        {
+                            if (safe == nullptr || choice == 0 || choice == 3)
+                                return;
+                            auto* dl = safe->engine.getLane(dstL);
+                            if (dl == nullptr)
+                                return;
+
+                            safe->engine.pushUndoSnapshot();
+                            if (choice == 1) // Merge
+                            {
+                                SequenceSlot merged = *dstData;
+                                if (dl->type == LaneType::midi || dl->type == LaneType::vst)
+                                {
+                                    merged.midiNotes = mergeSeqMidiNotes(dstData->midiNotes, srcData->midiNotes);
+                                    merged.lengthBeats = juce::jmax(dstData->lengthBeats, srcData->lengthBeats);
+                                }
+                                else if (dl->type == LaneType::tracker && dl->processor != nullptr)
+                                {
+                                    merged.trackerPattern = mergeSeqTrackerPatterns(*dl->processor, dstData->trackerPattern, srcData->trackerPattern);
+                                    merged.lengthBeats = juce::jmax(dstData->lengthBeats, srcData->lengthBeats);
+                                }
+                                safe->engine.setSequenceSlot(dstL, dstS, merged);
+                                if (!copyMode)
+                                    safe->engine.clearSequenceSlot(srcL, srcS);
+                            }
+                            else if (choice == 2) // Replace
+                            {
+                                safe->engine.setSequenceSlot(dstL, dstS, *srcData);
+                                if (!copyMode)
+                                    safe->engine.clearSequenceSlot(srcL, srcS);
+                            }
+                            safe->engine.markDirty();
+                            safe->selectSlot(dstL, dstS);
+                            safe->repaint();
+                        });
                     }
                     else
                     {
-                        auto dstData = engine.getSequenceSlot(dstL, dstS);
+                        engine.pushUndoSnapshot();
                         engine.setSequenceSlot(dstL, dstS, *srcData);
-                        if (dstData != nullptr)
-                            engine.setSequenceSlot(srcL, srcS, *dstData);
-                        else
+                        if (!copyMode)
                             engine.clearSequenceSlot(srcL, srcS);
+                        engine.markDirty();
+                        selectSlot(dstL, dstS);
                     }
-                    engine.markDirty();
-                    selectSlot(dstL, dstS);
                 }
             }
         }

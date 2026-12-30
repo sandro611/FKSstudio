@@ -16,6 +16,114 @@ juce::Colour laneTypeColour(LaneType type)
     return accent;
 }
 
+void eraseOverlappingClips(ClipList& list, const Clip& incoming, int ignoreId = -1)
+{
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Clip& other)
+    {
+        if (other.id == ignoreId)
+            return false;
+        return other.startBeat < incoming.endBeat() && incoming.startBeat < other.endBeat();
+    }), list.end());
+}
+
+std::vector<MidiNote> mergeMidiNoteLists(const std::vector<MidiNote>& dst,
+                                         const std::vector<MidiNote>& src)
+{
+    std::vector<MidiNote> merged = dst;
+    int nextId = 1;
+    for (const auto& n : merged)
+        nextId = juce::jmax(nextId, n.id + 1);
+
+    for (const auto& n : src)
+    {
+        bool duplicate = false;
+        for (const auto& existing : merged)
+        {
+            if (existing.note == n.note && std::abs(existing.startBeat - n.startBeat) < 0.02)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate)
+        {
+            MidiNote copy = n;
+            copy.id = nextId++;
+            merged.push_back(copy);
+        }
+    }
+
+    std::sort(merged.begin(), merged.end(), [](const MidiNote& a, const MidiNote& b)
+    {
+        if (std::abs(a.startBeat - b.startBeat) > 1.0e-6)
+            return a.startBeat < b.startBeat;
+        return a.note < b.note;
+    });
+    return merged;
+}
+
+int mergeTrackerPatterns(FrankensteinAudioProcessor& proc, int dstPattern, int srcPattern)
+{
+    if (dstPattern == srcPattern)
+        return dstPattern;
+
+    // Pick a free pattern when available so other clips referencing dstPattern stay untouched.
+    int outPattern = dstPattern;
+    for (int p = 0; p < FrankensteinAudioProcessor::patternCount; ++p)
+    {
+        if (p == dstPattern || p == srcPattern)
+            continue;
+        bool any = false;
+        for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount && !any; ++ch)
+            if (proc.trackHasDataInPattern(p, ch))
+                any = true;
+        if (!any)
+        {
+            outPattern = p;
+            break;
+        }
+    }
+
+    const int len = proc.getPatternLength();
+    for (int line = 0; line < len; ++line)
+    {
+        if (outPattern != dstPattern)
+        {
+            for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+                proc.setCell(outPattern, ch, line, proc.getCell(dstPattern, ch, line));
+        }
+
+        for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+        {
+            const auto srcCell = proc.getCell(srcPattern, ch, line);
+            if (srcCell.note < 0)
+                continue;
+
+            const auto dstCell = proc.getCell(outPattern, ch, line);
+            if (dstCell.note == srcCell.note)
+                continue; // Same note already present: keep once.
+
+            if (dstCell.note < 0)
+            {
+                proc.setCell(outPattern, ch, line, srcCell);
+            }
+            else
+            {
+                // Different note at same track & line: place on first free track on this line.
+                for (int alt = 0; alt < FrankensteinAudioProcessor::channelCount; ++alt)
+                {
+                    if (proc.getCell(outPattern, alt, line).note < 0)
+                    {
+                        proc.setCell(outPattern, alt, line, srcCell);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return outPattern;
+}
+
 struct ArrangerRow
 {
     int laneIndex = -1;
@@ -1363,10 +1471,11 @@ void TimelineCanvas::showAudioClipMenu(int laneIndex, int clipId)
             {
                 auto copy = *it;
                 copy.startBeat = it->endBeat();
-                if (copy.endBeat() <= maxTimelineBeats && !overlaps(list, copy, -1))
+                if (copy.endBeat() <= maxTimelineBeats)
                 {
                     if (auto* laneObj = safe->engine.getLane(laneIndex))
                         copy.id = laneObj->nextClipId++;
+                    eraseOverlappingClips(list, copy, copy.id);
                     list.push_back(std::move(copy));
                 }
             }
@@ -1455,10 +1564,11 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
             {
                 auto copy = *it;
                 copy.startBeat = it->endBeat();
-                if (copy.endBeat() <= maxTimelineBeats && !overlaps(list, copy, -1))
+                if (copy.endBeat() <= maxTimelineBeats)
                 {
                     if (auto* laneObject = safe->engine.getLane(laneIndex))
                         copy.id = laneObject->nextClipId++;
+                    eraseOverlappingClips(list, copy, copy.id);
                     list.push_back(copy);
                 }
             }
@@ -1657,6 +1767,8 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
     drag = hit.onRightEdge ? Drag::resize : Drag::move;
     dragLane = hit.lane;
     dragClipId = hit.clipId;
+    dragDropTargetLane = -1;
+    dragDropTargetClipId = -1;
     repaint();
 }
 
@@ -1748,15 +1860,139 @@ void TimelineCanvas::mouseDrag(const juce::MouseEvent& event)
         }
 
         if (!overlaps(list, candidate, candidate.id))
+        {
             *it = candidate;
+            dragDropTargetLane = -1;
+            dragDropTargetClipId = -1;
+        }
+        else if (drag == Drag::move)
+        {
+            dragDropTargetLane = -1;
+            dragDropTargetClipId = -1;
+            for (const auto& other : list)
+            {
+                if (other.id != candidate.id
+                    && other.startBeat < candidate.endBeat()
+                    && candidate.startBeat < other.endBeat())
+                {
+                    dragDropTargetLane = dragLane;
+                    dragDropTargetClipId = other.id;
+                    break;
+                }
+            }
+        }
     });
 }
 
 void TimelineCanvas::mouseUp(const juce::MouseEvent&)
 {
     const bool wasMarquee = (drag == Drag::marquee);
+    const bool wasMove = (drag == Drag::move);
+    const int srcLaneIdx = dragLane;
+    const int srcClipId = dragClipId;
+    const int dstLaneIdx = dragDropTargetLane;
+    const int dstClipId = dragDropTargetClipId;
+
     drag = Drag::none;
+    dragDropTargetLane = -1;
+    dragDropTargetClipId = -1;
     marqueeRect = juce::Rectangle<int>();
+
+    if (wasMove && dstLaneIdx >= 0 && dstClipId >= 0 && srcLaneIdx == dstLaneIdx && srcClipId != dstClipId)
+    {
+        auto* lane = engine.getLane(dstLaneIdx);
+        if (lane != nullptr)
+        {
+            const bool canMerge = (lane->type == LaneType::midi || lane->type == LaneType::vst || lane->type == LaneType::tracker);
+            juce::PopupMenu menu;
+            menu.addItem(1, "Merge", canMerge);
+            menu.addItem(2, "Replace");
+            menu.addSeparator();
+            menu.addItem(3, "Cancel");
+
+            juce::Component::SafePointer<TimelineCanvas> safe(this);
+            menu.showMenuAsync(juce::PopupMenu::Options(), [safe, dstLaneIdx, srcClipId, dstClipId](int choice)
+            {
+                if (safe == nullptr || choice == 0 || choice == 3)
+                    return;
+                auto* l = safe->engine.getLane(dstLaneIdx);
+                if (l == nullptr)
+                    return;
+                auto clips = l->getClips();
+                if (clips == nullptr)
+                    return;
+
+                const Clip* srcPtr = nullptr;
+                const Clip* dstPtr = nullptr;
+                for (const auto& c : *clips)
+                {
+                    if (c.id == srcClipId) srcPtr = &c;
+                    if (c.id == dstClipId) dstPtr = &c;
+                }
+                if (srcPtr == nullptr || dstPtr == nullptr)
+                    return;
+
+                safe->engine.pushUndoSnapshot();
+                ClipList nextList = *clips;
+                Clip srcCopy = *srcPtr;
+                Clip dstCopy = *dstPtr;
+
+                if (choice == 1) // Merge
+                {
+                    if (l->type == LaneType::midi || l->type == LaneType::vst)
+                    {
+                        dstCopy.midiNotes = mergeMidiNoteLists(dstCopy.midiNotes, srcCopy.midiNotes);
+                        dstCopy.lengthBeats = juce::jmax(dstCopy.lengthBeats, srcCopy.lengthBeats);
+                    }
+                    else if (l->type == LaneType::tracker && l->processor != nullptr)
+                    {
+                        dstCopy.pattern = mergeTrackerPatterns(*l->processor, dstCopy.pattern, srcCopy.pattern);
+                        dstCopy.lengthBeats = juce::jmax(dstCopy.lengthBeats, srcCopy.lengthBeats);
+                    }
+
+                    // Remove source clip and update destination clip.
+                    nextList.erase(std::remove_if(nextList.begin(), nextList.end(),
+                                                  [srcClipId](const Clip& c) { return c.id == srcClipId; }),
+                                   nextList.end());
+                    for (auto& c : nextList)
+                    {
+                        if (c.id == dstClipId)
+                        {
+                            c = dstCopy;
+                            break;
+                        }
+                    }
+                    safe->selectedLane = dstLaneIdx;
+                    safe->selectedClipId = dstClipId;
+                }
+                else if (choice == 2) // Replace
+                {
+                    srcCopy.startBeat = dstCopy.startBeat;
+                    nextList.erase(std::remove_if(nextList.begin(), nextList.end(),
+                                                  [dstClipId](const Clip& c) { return c.id == dstClipId; }),
+                                   nextList.end());
+                    eraseOverlappingClips(nextList, srcCopy, srcCopy.id);
+                    for (auto& c : nextList)
+                    {
+                        if (c.id == srcClipId)
+                        {
+                            c = srcCopy;
+                            break;
+                        }
+                    }
+                    safe->selectedLane = dstLaneIdx;
+                    safe->selectedClipId = srcClipId;
+                }
+
+                l->setClips(std::move(nextList));
+                safe->engine.markDirty();
+                safe->refreshSize();
+                safe->repaint();
+            });
+        }
+        return;
+    }
+
     if (wasMarquee)
         repaint();
 }
@@ -1919,6 +2155,7 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
                                 dup.id = lane->nextClipId++;
                                 dup.startBeat = c.startBeat + c.lengthBeats;
                                 ClipList nextList = *existing;
+                                eraseOverlappingClips(nextList, dup, dup.id);
                                 nextList.push_back(dup);
                                 lane->setClips(std::move(nextList));
                                 multiSelection.push_back({ ref.lane, dup.id });

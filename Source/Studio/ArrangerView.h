@@ -117,6 +117,8 @@ private:
     Drag drag = Drag::none;
     int dragLane = -1;
     int dragClipId = -1;
+    int dragDropTargetLane = -1;
+    int dragDropTargetClipId = -1;
     double grabOffsetBeats = 0.0;
     Clip dragOriginal;
 
