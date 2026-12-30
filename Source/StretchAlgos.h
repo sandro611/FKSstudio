@@ -16,6 +16,7 @@ enum StretchAlgorithm
     kAlgoPaulOriginal,      // classic (1 - x^2)^1.25 Paulstretch window + extra blur
     kAlgoGranular,          // asynchronous stereo granular cloud
     kAlgoEsola,             // zero-crossing / energy-aligned overlap-add
+    kAlgoWarper,            // original Tracker Time-Warper (granular OLA)
     kAlgoCount
 };
 

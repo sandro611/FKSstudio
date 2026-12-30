@@ -513,6 +513,7 @@ enum StretchAlgorithm
     kAlgoPaulOriginal,
     kAlgoGranular,
     kAlgoEsola,
+    kAlgoWarper,
     kAlgoCount
 };
 
@@ -771,7 +772,7 @@ struct NoteParams
     int startTick = 0;
     double startFraction = 0.0;
     int timeMode = 0;
-    int stretchAlgo = 0;
+    int stretchAlgo = kAlgoWarper;
     int fitLines = 16;
     double sampleBpm = 0.0;
     double hostSampleRate = 44100.0;
@@ -814,7 +815,7 @@ class Voice
 {
 public:
     Stretcher st;                                                       // algorithm 0
-    std::array<std::unique_ptr<StretchEngine>, kAlgoCount - 1> extra;   // the other algorithms
+    std::array<std::unique_ptr<StretchEngine>, kAlgoWarper - 1> extra;   // the other algorithms
     StretchEngine* eng = &st;
     int algo = 0;
     Warper warp;
@@ -919,7 +920,15 @@ public:
         if (a == algo || eng->isRunning())
             return;
         algo = a;
-        StretchEngine* chosen = (a == 0) ? static_cast<StretchEngine*>(&st) : extra[static_cast<size_t>(a - 1)].get();
+        if (a == kAlgoPaulstretch || a == kAlgoWarper)
+        {
+            eng = &st;
+            return;
+        }
+        const int idx = a - 1;
+        StretchEngine* chosen = (idx >= 0 && idx < static_cast<int>(extra.size()))
+            ? extra[static_cast<size_t>(idx)].get()
+            : nullptr;
         eng = (chosen != nullptr && chosen->isAllocated()) ? chosen : &st;
     }
 
