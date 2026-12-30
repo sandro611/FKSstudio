@@ -126,6 +126,7 @@ private:
 
     void timerCallback() override;
     void refreshHeader();
+    void updateIterationButtons();
     void syncExpressionFromSelected();
     const Clip* findClipCopy(Clip& outClip) const;
     void modifyTargetClip(const std::function<void(Clip&)>& fn);
@@ -134,6 +135,7 @@ private:
     int targetLane = -1;
     int targetClipId = -1;
     int targetSeqSlot = -1; // >= 0 when editing a live sequence slot on the SEQ page
+    int activeIteration = 0; // 0..3
 
     juce::Colour bgColour     { 0xff16181d };
     juce::Colour panelColour  { 0xff1e2128 };
@@ -159,6 +161,8 @@ private:
     SymbolButton cutBtn { "CUT", SymbolButton::Symbol::cut };
     SymbolButton clearBtn { "CLEAR", SymbolButton::Symbol::clear };
     SymbolButton closeBtn { "X", SymbolButton::Symbol::close };
+    std::array<juce::TextButton, Clip::iterationCount> iterBtns;
+    juce::TextButton iterCycleBtn { "CYCLE" };
 
     // MIDI settings column (between piano roll and right-hand tools panel)
     juce::Label midiToolsLabel;

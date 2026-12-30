@@ -1067,7 +1067,7 @@ juce::Rectangle<int> SequencesView::getCellBounds(int laneIdx, int slotIdx) cons
     const int cellW = getSceneColumnWidth();
     const int x = area.getX() + slotIdx * cellW - scrollX;
     const int y = area.getY() + sceneHeaderHeight + laneIdx * rowHeight;
-    return { x + 2, y + 2, cellW - 4, rowHeight - 4 };
+    return { x + 2, y + 2, cellW - 4, rowHeight - 18 };
 }
 
 juce::Rectangle<int> SequencesView::getCellPlayBounds(int laneIdx, int slotIdx) const
@@ -1080,6 +1080,25 @@ juce::Rectangle<int> SequencesView::getCellRecBounds(int laneIdx, int slotIdx) c
 {
     const auto c = getCellBounds(laneIdx, slotIdx);
     return { c.getRight() - 22, c.getBottom() - 21, 18, 17 };
+}
+
+juce::Rectangle<int> SequencesView::getCellIterBounds(int laneIdx, int slotIdx, int iterIdx) const
+{
+    const auto c = getCellBounds(laneIdx, slotIdx);
+    const int stripY = c.getBottom() + 2;
+    const int stripH = 12;
+    const int cycleW = 18;
+    const int gap = 2;
+    const int totalW = juce::jmax(20, c.getWidth() - cycleW - gap);
+    const int tabW = (totalW - gap * (Clip::iterationCount - 1)) / Clip::iterationCount;
+    const int x = c.getX() + iterIdx * (tabW + gap);
+    return { x, stripY, tabW, stripH };
+}
+
+juce::Rectangle<int> SequencesView::getCellCycleBounds(int laneIdx, int slotIdx) const
+{
+    const auto c = getCellBounds(laneIdx, slotIdx);
+    return { c.getRight() - 18, c.getBottom() + 2, 18, 12 };
 }
 
 juce::Colour SequencesView::laneAccentColour(int laneIdx, LaneType type) const
@@ -1373,6 +1392,41 @@ void SequencesView::paint(juce::Graphics& g)
                 g.fillRoundedRectangle(cell.toFloat(), 4.0f);
                 g.setColour(isRecCell ? recRed : (isSelected ? accent.withAlpha(0.75f) : lineColour.withAlpha(0.65f)));
                 g.drawRoundedRectangle(cell.toFloat(), 4.0f, (isRecCell || isSelected) ? 1.5f : 1.0f);
+            }
+
+            // 1 | 2 | 3 | 4 iteration tabs + C auto-cycle button underneath MIDI/VST cells
+            if (slot != nullptr && (lane->type == LaneType::midi || lane->type == LaneType::vst))
+            {
+                const int activeSeqIter = slot->iterationAutoCycle
+                    ? (isActive && playing
+                        ? (static_cast<int>(std::floor(juce::jmax(0.0, posBeats - lane->seqStartBeat.load(std::memory_order_relaxed)) / juce::jmax(1.0, slot->lengthBeats))) % Clip::iterationCount)
+                        : slot->selectedIteration)
+                    : slot->selectedIteration;
+
+                g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+                for (int it = 0; it < Clip::iterationCount; ++it)
+                {
+                    const auto tab = getCellIterBounds(i, s, it).toFloat();
+                    if (tab.getWidth() < 4.0f)
+                        continue;
+                    const bool custom = slot->iterationCustom[static_cast<size_t>(it)];
+                    const bool iterActive = (it == activeSeqIter);
+                    g.setColour(custom ? col.withAlpha(0.55f) : panelRaised);
+                    g.fillRoundedRectangle(tab, 2.0f);
+                    g.setColour(iterActive ? accent : (custom ? col : lineColour));
+                    g.drawRoundedRectangle(tab.reduced(0.5f), 2.0f, iterActive ? 1.4f : 0.9f);
+                    g.setColour(iterActive ? textColour : (custom ? textColour : dimText));
+                    g.drawText(juce::String(it + 1), tab.toNearestInt(), juce::Justification::centred, false);
+                }
+
+                const auto cycR = getCellCycleBounds(i, s).toFloat();
+                const bool cycOn = slot->iterationAutoCycle;
+                g.setColour(cycOn ? accent.darker(0.25f) : panelRaised);
+                g.fillRoundedRectangle(cycR, 2.0f);
+                g.setColour(cycOn ? accent : lineColour);
+                g.drawRoundedRectangle(cycR.reduced(0.5f), 2.0f, 1.0f);
+                g.setColour(cycOn ? juce::Colour(0xff0d1014) : dimText);
+                g.drawText("C", cycR.toNearestInt(), juce::Justification::centred, false);
             }
 
             // Compact quick-record button (R) on Audio / MIDI / VST cells
@@ -1865,6 +1919,35 @@ void SequencesView::mouseDown(const juce::MouseEvent& e)
         {
             for (int s = 0; s < nScenes; ++s)
             {
+                if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+                {
+                    if (auto slotPtr = lane->getSequenceSlot(s))
+                    {
+                        if (getCellCycleBounds(i, s).contains(e.getPosition()))
+                        {
+                            SequenceSlot updated = *slotPtr;
+                            updated.iterationAutoCycle = !updated.iterationAutoCycle;
+                            engine.setSequenceSlot(i, s, std::move(updated));
+                            selectSlot(i, s);
+                            engine.markDirty();
+                            repaint();
+                            return;
+                        }
+                        for (int it = 0; it < Clip::iterationCount; ++it)
+                        {
+                            if (getCellIterBounds(i, s, it).contains(e.getPosition()))
+                            {
+                                SequenceSlot updated = *slotPtr;
+                                updated.selectedIteration = it;
+                                engine.setSequenceSlot(i, s, std::move(updated));
+                                selectSlot(i, s);
+                                engine.markDirty();
+                                repaint();
+                                return;
+                            }
+                        }
+                    }
+                }
                 if (getCellBounds(i, s).contains(e.getPosition()))
                 {
                     if (e.mods.isRightButtonDown())

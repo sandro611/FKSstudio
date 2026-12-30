@@ -78,6 +78,8 @@ private:
     juce::Rectangle<int> getLaneSoloBounds(int laneIdx) const;
     juce::Rectangle<int> getCellPlayBounds(int laneIdx, int slotIdx) const;
     juce::Rectangle<int> getCellRecBounds(int laneIdx, int slotIdx) const;
+    juce::Rectangle<int> getCellIterBounds(int laneIdx, int slotIdx, int iterIdx) const;
+    juce::Rectangle<int> getCellCycleBounds(int laneIdx, int slotIdx) const;
     juce::Colour laneAccentColour(int laneIdx, LaneType type) const;
     static const char* laneTypeLabel(LaneType type);
 
@@ -123,7 +125,7 @@ private:
     static constexpr int topBarHeight = 38;
     static constexpr int sceneHeaderHeight = 34;
     static constexpr int laneHeaderWidth = 216;
-    static constexpr int rowHeight = 62;
+    static constexpr int rowHeight = 76;
     static constexpr int hScrollHeight = 14;
     static constexpr int editorHeight = 206;
     static constexpr int gridPad = 10;

@@ -1431,7 +1431,32 @@ private:
             "                              Reverse, Pitch, Silence, Trim, and Beat Detection.\n"
             "  Core MIDI FX & VST MIDI     6 built-in MIDI FX (Arpeggiator, Chord Trigger,\n"
             "                              Transpose, Scale Quantize, Humanizer, Note Echo)\n"
-            "                              plus automatic MIDI output routing from VST plugins.\n";
+            "                              plus automatic MIDI output routing from VST plugins.\n"
+            "  Sub-Lane Sub-Mixer          Click any Tracker sub-lane (T1-T8) in Arranger to\n"
+            "                              open the recessed Sub-Mixer drawer at the bottom.\n"
+            "                              Each sub-lane supports its own full FX chain (Core\n"
+            "                              FX/Instruments and VST3), fader, pan, ST/MO, M/S,\n"
+            "                              and stereo green/yellow/red LED meter. Use OPEN\n"
+            "                              TRACKER to jump to the Tracker editor anytime.\n"
+            "  Bake Lane Stems             On the Bake page, choose Full Arrangement, All\n"
+            "                              Individual Lanes, or Selected Lanes using the\n"
+            "                              scrollable checklist (ALL / NONE) to export stems\n"
+            "                              with full loudness, dither, and tag support.\n"
+            "  Mixer & Track FX Polish     Rectangular FX slot buttons (4 visible rows),\n"
+            "                              compact ST/M/S under the pan knob, full-height\n"
+            "                              faders/meters, lane-matched strip colours, standard\n"
+            "                              green/yellow/red LEDs, and unified Track FX faders.\n"
+            "  Cell Merge / Replace        Drop a cell onto another cell in Arranger or\n"
+            "                              Sequences to choose Merge (deduplicates shared\n"
+            "                              notes, combines differences) or Replace. Duplicate\n"
+            "                              (Shift+V / menu) overwrites overlapping clips.\n"
+            "  MIDI/VST Cell Iterations    Use the 1-4 tabs and C (CYCLE) toggle beneath\n"
+            "                              MIDI/VST cells in Sequences, Arranger, or Piano\n"
+            "                              Roll. Unedited iterations mirror the main cell;\n"
+            "                              edited iterations persist independently.\n"
+            "  Piano Roll & DustyDeck      Ctrl/Cmd+wheel zooms the Piano Roll horizontally\n"
+            "                              at the cursor. DustyDeck buttons match Tracker's\n"
+            "                              tactile beveled hardware buttons (also standalone).\n";
     }
 
     juce::Label headerLabel;

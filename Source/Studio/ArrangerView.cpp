@@ -605,8 +605,8 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 g.fillRect(juce::Rectangle<float>(area.getRight() - 4.0f, area.getY() + 8.0f, 2.0f, area.getHeight() - 16.0f));
             }
 
-            // 4 Clip Iteration squares underneath tracker clip rectangles.
-            if (laneObject->type != LaneType::tracker)
+            // 4 Clip Iteration squares underneath tracker, midi, and vst clip rectangles.
+            if (laneObject->type == LaneType::audio)
                 continue;
             const double playBeat = engine.getPositionBeats();
             const bool isPlayingClip = engine.isPlaying()
@@ -626,8 +626,9 @@ void TimelineCanvas::paint(juce::Graphics& g)
                 const auto sq = iterationRectFor(lane, c, iter);
                 if (sq.getWidth() < 4.0f)
                     continue;
-                const bool customized = laneObject->processor != nullptr
-                                        && laneObject->processor->isClipIterationCustom(c.pattern, iter);
+                const bool customized = (laneObject->type == LaneType::tracker)
+                    ? (laneObject->processor != nullptr && laneObject->processor->isClipIterationCustom(c.pattern, iter))
+                    : c.iterationCustom[static_cast<size_t>(iter)];
                 const bool active = (iter == activeIter);
 
                 g.setColour(customized ? colour.withAlpha(0.60f) : panelRaised);
@@ -1038,7 +1039,7 @@ TimelineCanvas::Hit TimelineCanvas::hitTest(juce::Point<int> position) const
     {
         for (const auto& c : *lane->getClips())
         {
-            if (lane->type == LaneType::tracker)
+            if (lane->type != LaneType::audio)
             for (int iter = 0; iter < Clip::iterationCount; ++iter)
             {
                 if (iterationRectFor(hit.lane, c, iter).contains(pt))
@@ -1731,15 +1732,31 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
 
     if (hit.iteration >= 0)
     {
-        if (event.mods.isPopupMenu())
+        if (auto* lane = engine.getLane(hit.lane))
         {
-            showIterationMenu(hit.lane, hit.clipId, hit.iteration);
-        }
-        else if (auto* lane = engine.getLane(hit.lane))
-        {
-            for (const auto& c : *lane->getClips())
-                if (c.id == hit.clipId && onOpenClip)
-                    onOpenClip(hit.lane, c.pattern, hit.iteration);
+            if (lane->type == LaneType::midi || lane->type == LaneType::vst)
+            {
+                modifyClips(hit.lane, [&](ClipList& list)
+                {
+                    for (auto& c : list)
+                        if (c.id == hit.clipId)
+                            c.selectedIteration = hit.iteration;
+                });
+                if (onOpenMidiClip)
+                    onOpenMidiClip(hit.lane, hit.clipId);
+                repaint();
+                return;
+            }
+            if (event.mods.isPopupMenu())
+            {
+                showIterationMenu(hit.lane, hit.clipId, hit.iteration);
+            }
+            else
+            {
+                for (const auto& c : *lane->getClips())
+                    if (c.id == hit.clipId && onOpenClip)
+                        onOpenClip(hit.lane, c.pattern, hit.iteration);
+            }
         }
         repaint();
         return;

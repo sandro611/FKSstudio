@@ -160,6 +160,17 @@ struct Clip
     // MIDI notes (used on LaneType::midi and LaneType::vst).
     std::vector<MidiNote> midiNotes;
     int nextNoteId = 1;
+    std::array<std::vector<MidiNote>, iterationCount> iterationNotes {};
+    std::array<bool, iterationCount> iterationCustom {};
+    int selectedIteration = 0;      // 0..3
+    bool iterationAutoCycle = true; // true = cycle 1->2->3->4 automatically
+
+    const std::vector<MidiNote>& getIterationNotes(int iter) const
+    {
+        if (iter >= 0 && iter < iterationCount && iterationCustom[static_cast<size_t>(iter)])
+            return iterationNotes[static_cast<size_t>(iter)];
+        return midiNotes;
+    }
 
     // Memorized per-cell MIDI settings state.
     bool hasMidiSettings = false;
@@ -183,6 +194,17 @@ struct SequenceSlot
     // MIDI / VST notes
     std::vector<MidiNote> midiNotes;
     int nextNoteId = 1;
+    std::array<std::vector<MidiNote>, Clip::iterationCount> iterationNotes {};
+    std::array<bool, Clip::iterationCount> iterationCustom {};
+    int selectedIteration = 0;      // 0..3
+    bool iterationAutoCycle = true; // true = cycle 1->2->3->4 automatically
+
+    const std::vector<MidiNote>& getIterationNotes(int iter) const
+    {
+        if (iter >= 0 && iter < Clip::iterationCount && iterationCustom[static_cast<size_t>(iter)])
+            return iterationNotes[static_cast<size_t>(iter)];
+        return midiNotes;
+    }
 
     // Audio sample properties
     juce::File audioFile;
