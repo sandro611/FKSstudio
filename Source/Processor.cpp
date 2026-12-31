@@ -2575,6 +2575,8 @@ void FrankensteinAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
 
     if (!running || bpm <= 0.0)
     {
+        lastAbsoluteLine = -1;
+        lastPpqEnd = 0.0;
         playingIteration.store(-1, std::memory_order_relaxed);
         stopVoices(generatedMidi);
 
