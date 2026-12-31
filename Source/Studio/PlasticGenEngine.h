@@ -267,7 +267,7 @@ public:
 
     //  Analysis (message thread).
     void runAnalysis(const StudioEngine& engine);
-    void resetTimeline();
+    void resetTimeline(StudioEngine* engine = nullptr);
     bool applySuggestion(StudioEngine& engine, size_t suggestionIndex);
 
     //  Editable section blueprint (message thread).

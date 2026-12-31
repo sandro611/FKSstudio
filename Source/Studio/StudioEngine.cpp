@@ -1,4 +1,5 @@
 #include "StudioEngine.h"
+#include <cmath>
 #include "MixerCoreProcessor.h"
 #include <algorithm>
 
@@ -4229,6 +4230,15 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 lane->sendInBuffer.clear(done, segment);
             }
             lane->fxRack.process(part);
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                float* chPtr = part.getWritePointer(ch);
+                for (int s = 0; s < segment; ++s)
+                {
+                    if (!std::isfinite(chPtr[s]))
+                        chPtr[s] = 0.0f;
+                }
+            }
             lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, segment),
                                                 channels > 1 ? part.getMagnitude(1, 0, segment) : 0.0f),
                                      std::memory_order_relaxed);
@@ -4240,7 +4250,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 {
                     float* pL = part.getWritePointer(0);
                     float* pR = part.getWritePointer(1);
-                    for (int s = 0; s < count; ++s)
+                    for (int s = 0; s < segment; ++s)
                     {
                         const float m = (pL[s] + pR[s]) * 0.5f;
                         pL[s] = m;

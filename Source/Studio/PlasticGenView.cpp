@@ -92,10 +92,11 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     };
     addAndMakeVisible(analyzeBtn);
 
-    resetTimelineBtn.setTooltip("Clear energy timeline");
+    resetTimelineBtn.setTooltip("Reset energy timeline, automations, levels, pan, mono, and auto-mix trims");
     resetTimelineBtn.onClick = [this]
     {
-        engine.getPlasticGen().resetTimeline();
+        engine.getPlasticGen().resetTimeline(&engine);
+        autoCorrectToggle.setToggleState(false, juce::dontSendNotification);
         repaint();
     };
     addAndMakeVisible(resetTimelineBtn);

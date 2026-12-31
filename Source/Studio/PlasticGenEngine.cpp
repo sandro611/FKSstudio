@@ -921,18 +921,54 @@ std::vector<ComposeSectionInfo> PlasticGenEngine::getEditablePlan() const
     return editablePlan;
 }
 
-void PlasticGenEngine::resetTimeline()
+void PlasticGenEngine::resetTimeline(StudioEngine* engine)
 {
+    globalAutoCorrect.store(false);
+
     for (auto& s : laneSlots)
     {
         s.highestSectionSeen.store(-1);
         for (auto& e : s.sectionEnergy) e.store(0.0f);
         for (auto& d : s.sectionMidiDensity) d.store(0.0f);
         for (auto& p : s.sectionAvgPitch) p.store(0.0f);
+        s.cmdGainTrimDb.store(0.0f);
+        s.cmdLowMidCutDb.store(0.0f);
+        s.cmdHighShelfDb.store(0.0f);
+        s.cmdStereoWidthScale.store(1.0f);
     }
-    const juce::ScopedLock sl(analysisLock);
-    aggregatedTimeline.fill(0.0f);
-    maxSectionSeen = -1;
+
+    masterCmdGainDb.store(0.0f);
+    masterCmdMudDb.store(0.0f);
+    masterCmdAirDb.store(0.0f);
+    masterCmdCeilingDb.store(-1.0f);
+    masterCmdLimiterOn.store(false);
+
+    {
+        const juce::ScopedLock sl(analysisLock);
+        aggregatedTimeline.fill(0.0f);
+        maxSectionSeen = -1;
+        suggestions.clear();
+        editablePlan.clear();
+        lastComposePlan.clear();
+    }
+
+    if (engine != nullptr)
+    {
+        engine->pushUndoSnapshot();
+        engine->clearAllAutomationLanes();
+        const int numLanes = engine->getNumLanes();
+        for (int i = 0; i < numLanes; ++i)
+        {
+            if (auto* lane = engine->getLane(i))
+            {
+                lane->gain.store(1.0f);
+                lane->pan.store(0.0f);
+                lane->mono.store(false);
+            }
+        }
+        engine->setMasterGain(1.0f);
+        engine->markDirty();
+    }
 }
 
 void PlasticGenEngine::runAnalysis(const StudioEngine& engine)

@@ -1,4 +1,5 @@
 #include "AutomationPanel.h"
+#include <map>
 
 #include <algorithm>
 #include <cmath>
@@ -489,16 +490,37 @@ void AutomationPanel::LaneListBoxModel::paintListBoxItem(int row, juce::Graphics
     g.setColour(dot);
     g.fillEllipse(8.0f, (height - 8.0f) * 0.5f, 8.0f, 8.0f);
 
-    g.setColour(lane->enabled ? textColour : dimText);
-    g.setFont(juce::Font(juce::FontOptions(11.0f, selected ? juce::Font::bold : juce::Font::plain)));
-    const int labelRightPad = lane->lfoEnabled ? 34 : 4;
-    g.drawText(lane->target.label, 22, 0, juce::jmax(10, width - 22 - labelRightPad), height, juce::Justification::centredLeft, true);
+    const int numPts = static_cast<int>(lane->points.size());
+    const bool hasPts = (numPts > 0);
+    int rightEdge = width - 4;
+
     if (lane->lfoEnabled)
     {
         g.setColour(accent);
         g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-        g.drawText("LFO", width - 30, 0, 26, height, juce::Justification::centredRight);
+        g.drawText("LFO", rightEdge - 26, 0, 26, height, juce::Justification::centredRight);
+        rightEdge -= 29;
     }
+
+    if (hasPts)
+    {
+        const juce::String ptText = juce::String(numPts) + "p";
+        const int badgeW = juce::jmax(20, 8 + ptText.length() * 6);
+        const auto badgeRect = juce::Rectangle<float>(static_cast<float>(rightEdge - badgeW),
+                                                      (static_cast<float>(height) - 14.0f) * 0.5f,
+                                                      static_cast<float>(badgeW), 14.0f);
+        g.setColour(accent.withAlpha(lane->enabled ? 0.22f : 0.10f));
+        g.fillRoundedRectangle(badgeRect, 3.0f);
+        g.setColour(lane->enabled ? accent : dimText);
+        g.drawRoundedRectangle(badgeRect, 3.0f, 1.0f);
+        g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        g.drawText(ptText, badgeRect.toNearestInt(), juce::Justification::centred, false);
+        rightEdge -= (badgeW + 4);
+    }
+
+    g.setColour(lane->enabled ? textColour : dimText);
+    g.setFont(juce::Font(juce::FontOptions(11.0f, selected ? juce::Font::bold : juce::Font::plain)));
+    g.drawText(lane->target.label, 22, 0, juce::jmax(10, rightEdge - 22), height, juce::Justification::centredLeft, true);
 }
 
 void AutomationPanel::LaneListBoxModel::selectedRowsChanged(int lastRowSelected)
@@ -769,15 +791,40 @@ void AutomationPanel::refreshTrackBox()
     if (selectedTrackLaneIndex >= numLanes)
         selectedTrackLaneIndex = (numLanes > 0) ? 0 : -1;
 
+    // Count automation lanes and active curves/LFOs per track (-1 = Master).
+    std::map<int, int> autoTotal;
+    std::map<int, int> autoActive;
+    if (const auto snap = engine.getAutomationLanes(); snap != nullptr)
+    {
+        for (const auto& al : *snap)
+        {
+            const int li = al.target.laneIndex;
+            ++autoTotal[li];
+            if (!al.points.empty() || al.lfoEnabled)
+                ++autoActive[li];
+        }
+    }
+
+    auto formatBadge = [&](int laneIdx) -> juce::String
+    {
+        const int act = autoActive[laneIdx];
+        const int tot = autoTotal[laneIdx];
+        if (act > 0)
+            return "  [AUTO:" + juce::String(act) + "]";
+        if (tot > 0)
+            return "  [" + juce::String(tot) + "]";
+        return {};
+    };
+
     trackBox.clear(juce::dontSendNotification);
-    trackBox.addItem("Master", 1);
+    trackBox.addItem("Master" + formatBadge(-1), 1);
     for (int i = 0; i < numLanes; ++i)
     {
         const auto* l = engine.getLane(i);
         const juce::String name = (l != nullptr && l->name.isNotEmpty())
             ? l->name
             : ("Lane " + juce::String(i + 1));
-        trackBox.addItem(juce::String(i + 1) + ": " + name, i + 2);
+        trackBox.addItem(juce::String(i + 1) + ": " + name + formatBadge(i), i + 2);
     }
     trackBox.setSelectedId(selectedTrackLaneIndex + 2, juce::dontSendNotification);
     updatingUi = prev;
