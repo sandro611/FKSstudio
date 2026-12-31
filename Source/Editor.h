@@ -535,6 +535,7 @@ private:
     int footerToken = 0;
     juce::String defaultFooter;
     void showFxPanel(bool show);
+    void showManual();
     int trackForDropPoint(juce::Point<int> point) const;
     void configureExtraControls(int command, bool resetValues);
     void updateExtraLabels();
@@ -547,6 +548,7 @@ private:
     PlayLineLcd lineLcd;
     FxPanel fxPanel;
     juce::TextButton fxButton { "TRACK FX" };
+    juce::TextButton manualButton { "?" };
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<juce::FileChooser> libraryChooser;
     std::unique_ptr<juce::FileChooser> patternChooser;
@@ -628,8 +630,8 @@ private:
     SymbolButton loadSampleButton { "LOAD SAMPLE", SymbolButton::Symbol::openFile };
     SymbolButton clearSampleButton { "CLEAR SAMPLE", SymbolButton::Symbol::trash };
     juce::TextButton libraryFolderButton { "LIB FOLDER" };
-    juce::TextButton libraryRefreshButton { "SCAN" };
-    juce::TextButton saveChopsButton { "SAVE CHOPS" };
+    SymbolButton libraryRefreshButton { "Scan library", SymbolButton::Symbol::scan };
+    SymbolButton saveChopsButton { "Save chops", SymbolButton::Symbol::saveChops };
     SymbolButton patternFolderButton { "PATTERN FOLDER", SymbolButton::Symbol::folder };
     SymbolButton savePatternButton { "SAVE PATTERN", SymbolButton::Symbol::saveFile };
     SymbolButton loadPatternButton { "LOAD PATTERN", SymbolButton::Symbol::openFile };
@@ -681,15 +683,15 @@ private:
     juce::Label tuneLabel;
     juce::ComboBox timeModeBox;
     WheelSlider fitLinesSlider, sampleBpmSlider;
-    juce::TextButton fitAutoButton;
+    SymbolButton fitAutoButton { "Auto BPM", SymbolButton::Symbol::bpmAuto };
     juce::Label timeModeLabel, fitLinesLabel, sampleBpmLabel;
     juce::Label clipTypeLabel, trackTypeLabel, midiChLabel, audioInLabel;
     juce::ComboBox clipTypeBox, trackTypeBox, midiChBox, audioInBox;
     juce::Slider midiAttackSlider, midiDecaySlider, midiSustainSlider, midiReleaseSlider;
     juce::Slider midiVelocitySlider, midiOctaveSlider;
     juce::Label midiSendRecvLabel;
-    juce::TextButton midiSendButton { "SEND" };
-    juce::TextButton midiRecvButton { "RECV" };
+    SymbolButton midiSendButton { "Send MIDI", SymbolButton::Symbol::midiSend, true };
+    SymbolButton midiRecvButton { "Receive MIDI", SymbolButton::Symbol::midiRecv, true };
     juce::Label midiTargetLabel;
     juce::ComboBox midiTargetBox;
     std::vector<int> midiTargetLaneIds;

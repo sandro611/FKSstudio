@@ -3,6 +3,7 @@
 #include <utility>
 #include <array>
 #include <cmath>
+#include <algorithm>
 #include <initializer_list>
 
 namespace
@@ -131,8 +132,76 @@ void styleFxSlider(juce::Slider& slider)
     slider.setColour(juce::Slider::backgroundColourId, panelRaised);
 }
 
+class FxCellButtonLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void drawButtonBackground(juce::Graphics& g, juce::Button& btn,
+                              const juce::Colour&, bool highlighted, bool down) override
+    {
+        const auto b = btn.getLocalBounds().toFloat().reduced(0.5f);
+        const bool on = btn.getToggleState();
+        const float radius = 3.5f;
+
+        if (on)
+        {
+            juce::ColourGradient grad(accent.brighter(down ? -0.10f : (highlighted ? 0.14f : 0.06f)),
+                                      b.getX(), b.getY(),
+                                      accent.darker(down ? 0.28f : 0.16f),
+                                      b.getX(), b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, radius);
+
+            g.setColour(juce::Colours::white.withAlpha(0.20f));
+            g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
+
+            g.setColour(accent.brighter(0.28f));
+            g.drawRoundedRectangle(b, radius, 1.0f);
+        }
+        else
+        {
+            const auto baseTop = panelRaised.brighter(down ? 0.16f : (highlighted ? 0.10f : 0.04f));
+            const auto baseBot = background.brighter(0.06f);
+            juce::ColourGradient grad(baseTop, b.getX(), b.getY(), baseBot, b.getX(), b.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(b, radius);
+
+            g.setColour(juce::Colours::white.withAlpha(highlighted ? 0.10f : 0.05f));
+            g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
+
+            g.setColour(highlighted ? lineColour.brighter(0.32f) : lineColour);
+            g.drawRoundedRectangle(b, radius, 0.9f);
+        }
+
+        // Tracker cell-style slim top LED slot
+        const float ledW = juce::jmin(18.0f, b.getWidth() * 0.42f);
+        const juce::Rectangle<float> led(b.getCentreX() - ledW * 0.5f, b.getY() + 2.5f, ledW, 2.2f);
+        g.setColour(on ? juce::Colour(0xff0d1014).withAlpha(0.75f)
+                       : background.darker(0.30f));
+        g.fillRoundedRectangle(led, 1.1f);
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& btn, bool highlighted, bool) override
+    {
+        const bool on = btn.getToggleState();
+        const bool isToggle = btn.getClickingTogglesState();
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        const juce::Colour offCol = isToggle ? dimText : textColour;
+        g.setColour(on ? juce::Colour(0xff0d1014)
+                       : (highlighted ? textColour.brighter(0.15f) : offCol));
+        auto r = btn.getLocalBounds().withTrimmedTop(4);
+        g.drawFittedText(btn.getButtonText(), r, juce::Justification::centred, 1);
+    }
+};
+
+FxCellButtonLookAndFeel& fxCellButtonLnf()
+{
+    static FxCellButtonLookAndFeel inst;
+    return inst;
+}
+
 void styleFxButton(juce::TextButton& button, bool toggles)
 {
+    button.setLookAndFeel(&fxCellButtonLnf());
     button.setColour(juce::TextButton::buttonColourId, panelRaised);
     button.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.45f));
     button.setColour(juce::TextButton::textColourOffId, toggles ? dimText : textColour);
@@ -155,6 +224,64 @@ class FxPanel::EqGraph final : public juce::Component
 public:
     explicit EqGraph(FxPanel& owner) : panel(owner) {}
 
+    void updateSpectrum()
+    {
+        panel.processor.copyScope(panel.track, rawScope.data(), fftSize);
+        std::fill(fftData.begin(), fftData.end(), 0.0f);
+        float energy = 0.0f;
+        for (int i = 0; i < fftSize; ++i)
+        {
+            const float s = rawScope[static_cast<size_t>(i)];
+            fftData[static_cast<size_t>(i)] = s;
+            energy += std::fabs(s);
+        }
+
+        const bool silent = (energy < 1.0e-4f);
+        if (!silent)
+        {
+            window.multiplyWithWindowingTable(fftData.data(), static_cast<size_t>(fftSize));
+            fft.performFrequencyOnlyForwardTransform(fftData.data(), true);
+        }
+
+        const float sr = static_cast<float>(juce::jmax(8000.0, panel.sampleRate()));
+        const float binHz = sr / static_cast<float>(fftSize);
+        const int maxBin = fftSize / 2 - 1;
+        constexpr float minDb = -72.0f;
+        constexpr float maxDb = -3.0f;
+        constexpr float invSpan = 1.0f / (maxDb - minDb);
+        const int nPts = static_cast<int>(spectrumPoints.size());
+
+        bool anyVisible = false;
+        for (int i = 0; i < nPts; ++i)
+        {
+            float target = 0.0f;
+            if (!silent)
+            {
+                const float norm0 = static_cast<float>(i) / static_cast<float>(nPts - 1);
+                const float norm1 = static_cast<float>(juce::jmin(nPts - 1, i + 1)) / static_cast<float>(nPts - 1);
+                const float f0 = fx::kMinFreq * std::pow(10.0f, norm0 * 3.0f);
+                const float f1 = fx::kMinFreq * std::pow(10.0f, norm1 * 3.0f);
+                int b0 = juce::jlimit(1, maxBin, static_cast<int>(std::floor(f0 / binHz)));
+                int b1 = juce::jlimit(b0, maxBin, static_cast<int>(std::ceil(f1 / binHz)));
+                float peak = 0.0f;
+                for (int b = b0; b <= b1; ++b)
+                    peak = juce::jmax(peak, fftData[static_cast<size_t>(b)]);
+                const float mag = peak * (2.0f / static_cast<float>(fftSize));
+                const float db = (mag > 1.0e-6f) ? (20.0f * std::log10(mag)) : minDb;
+                target = juce::jlimit(0.0f, 1.0f, (db - minDb) * invSpan);
+            }
+            float& cur = spectrumPoints[static_cast<size_t>(i)];
+            const float coeff = (target > cur) ? 0.55f : 0.16f;
+            cur += (target - cur) * coeff;
+            if (cur > 0.004f)
+                anyVisible = true;
+        }
+        hasSpectrumEnergy = anyVisible;
+        if (anyVisible || wasSpectrumEnergy)
+            repaint();
+        wasSpectrumEnergy = anyVisible;
+    }
+
     int selectedBand = 3;
 
     void paint(juce::Graphics& g) override
@@ -167,6 +294,41 @@ public:
 
         const auto plot = plotArea();
         const auto& settings = panel.current;
+
+        // Subtle real-time FFT spectrum behind the grid so the grid stays clearly readable.
+        if (hasSpectrumEnergy)
+        {
+            juce::Path specLine;
+            const int nPts = static_cast<int>(spectrumPoints.size());
+            const float plotW = juce::jmax(1.0f, plot.getWidth());
+            const float plotH = juce::jmax(1.0f, plot.getHeight());
+            const float bottomY = plot.getBottom();
+
+            for (int i = 0; i < nPts; ++i)
+            {
+                const float normX = static_cast<float>(i) / static_cast<float>(nPts - 1);
+                const float x = plot.getX() + normX * plotW;
+                const float y = bottomY - juce::jlimit(0.0f, 1.0f, spectrumPoints[static_cast<size_t>(i)]) * plotH;
+                if (i == 0)
+                    specLine.startNewSubPath(x, y);
+                else
+                    specLine.lineTo(x, y);
+            }
+
+            juce::Path specFill(specLine);
+            specFill.lineTo(plot.getRight(), bottomY);
+            specFill.lineTo(plot.getX(), bottomY);
+            specFill.closeSubPath();
+
+            juce::Graphics::ScopedSaveState state(g);
+            g.reduceClipRegion(plot);
+            juce::ColourGradient specGrad(accent.withAlpha(0.18f), plot.getX(), plot.getY(),
+                                          accent.withAlpha(0.02f), plot.getX(), bottomY, false);
+            g.setGradientFill(specGrad);
+            g.fillPath(specFill);
+            g.setColour(accent.withAlpha(0.30f));
+            g.strokePath(specLine, juce::PathStrokeType(1.0f));
+        }
 
         // Level lines every 6 dB, frequency lines at the usual marks.
         g.setFont(juce::Font(juce::FontOptions(9.0f)));
@@ -334,8 +496,18 @@ private:
         return best;
     }
 
+    static constexpr int fftOrder = 10;
+    static constexpr int fftSize = 1 << fftOrder;
+
     FxPanel& panel;
     int dragging = -1;
+    juce::dsp::FFT fft { fftOrder };
+    juce::dsp::WindowingFunction<float> window { static_cast<size_t>(fftSize), juce::dsp::WindowingFunction<float>::hann };
+    std::array<float, fftSize> rawScope {};
+    std::array<float, fftSize * 2> fftData {};
+    std::array<float, 160> spectrumPoints {};
+    bool hasSpectrumEnergy = false;
+    bool wasSpectrumEnergy = false;
 };
 
 //==============================================================================
@@ -791,6 +963,16 @@ FxPanel::~FxPanel()
         s.setLookAndFeel(nullptr);
     for (auto& s : phaserSliders)
         s.setLookAndFeel(nullptr);
+    for (auto* b : { &eqOnButton, &compOnButton, &resetEqButton, &resetCompButton,
+                     &closeButton, &hpfOnButton, &lpfOnButton,
+                     &eqPageButton, &fxPageButton, &ownOutputButton,
+                     &monoButton, &soloButton, &resetEffectsButton, &testToneButton,
+                     &satOnButton, &echoOnButton, &reverbOnButton,
+                     &echoSyncButton, &echoPingPongButton,
+                     &delayOnButton, &chorusOnButton, &phaserOnButton })
+        b->setLookAndFeel(nullptr);
+    for (auto& b : bypassButtons)
+        b.setLookAndFeel(nullptr);
 }
 
 void FxPanel::visibilityChanged()
@@ -969,6 +1151,8 @@ void FxPanel::timerCallback()
         current = processor.getTrackFx(track);
         refreshControls();
     }
+    if (page == 0 && graph != nullptr)
+        graph->updateSpectrum();
     refreshOutputStatus(false);
 }
 

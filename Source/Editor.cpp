@@ -1216,7 +1216,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     if (liveEditors().empty()) loadSavedColourTheme();
     const auto wantedTheme = currentColourTheme;
     applyColourTheme(baseColourTheme);
-    setSize(1280, 900);
+    setSize(1580, 920);
     setResizable(true, true);
     setResizeLimits(720, 480, 2560, 1600);
 
@@ -1247,6 +1247,12 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     fxButton.setColour(juce::TextButton::textColourOnId, textColour);
     fxButton.onClick = [this] { showFxPanel(fxButton.getToggleState()); };
     addAndMakeVisible(fxButton);
+
+    manualButton.setTooltip("FKStracker Manual (controls, shortcuts, Track FX, MIDI routing)");
+    manualButton.setColour(juce::TextButton::buttonColourId, panelRaised);
+    manualButton.setColour(juce::TextButton::textColourOffId, textColour);
+    manualButton.onClick = [this] { showManual(); };
+    addAndMakeVisible(manualButton);
 
     fxPanel.onClose = [this] { showFxPanel(false); };
     fxPanel.onTrackChanged = [this](int track) { if (selectedTrackBox.getSelectedId() - 1 != track) selectedTrackBox.setSelectedId(track + 1, juce::sendNotification); };
@@ -1389,12 +1395,8 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     sampleBpmSlider.setTooltip("Keep tempo: the tempo the sample was made at. With it set, the sample follows the project tempo. 0 = off");
     addAndMakeVisible(sampleBpmSlider);
 
-    fitAutoButton.setButtonText("AUTO");
     fitAutoButton.setTooltip("Work out the number of lines (or the sample BPM) that matches the sample's length at the project tempo");
-    fitAutoButton.setColour(juce::TextButton::buttonColourId, panelRaised);
-    fitAutoButton.setColour(juce::TextButton::textColourOffId, textColour);
-    addAndMakeVisible(fitAutoButton);
-    setupLabel(hotkeyLabel, "KEYS   quick effects: 1 or X extend, 2 vibrato, 3 arp, 4 roll, 5 delay, 6 cut, 7 stretch, 8 retrigger, 9 reverse, U slide up, N slide down, T tremolo, A volume slide, P pan, O offset, W window, L level (hold the key + wheel over a cell, wheel button = next value)   Enter write   Drag a note to move it (Ctrl: copy)   Ctrl+Z undo (15 steps)   Ctrl+Y redo   Del delete note   Ctrl+C / Ctrl+V copy / paste   Wheel scroll   Ctrl+Wheel slice");
+    setupLabel(hotkeyLabel, {});
     defaultFooter = "CLICK: highlight line    DOUBLE CLICK: write / clear note    WHEEL: scroll    SHIFT + WHEEL: transpose    CTRL + WHEEL: slice    HOLD 1-9 + WHEEL: edit effect    + WHEEL BUTTON: next parameter    RIGHT CLICK: clear cell";
     setupLabel(footerLabel, defaultFooter);
     grid.onStatus = [this](const juce::String& text) { showFooterMessage(text); };
@@ -1502,15 +1504,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
 
     setupLabel(midiSendRecvLabel, "MIDI I/O");
     addAndMakeVisible(midiSendRecvLabel);
-    for (auto* b : { &midiSendButton, &midiRecvButton })
-    {
-        b->setClickingTogglesState(true);
-        b->setColour(juce::TextButton::buttonColourId, panelRaised);
-        b->setColour(juce::TextButton::buttonOnColourId, accent.darker(0.35f));
-        b->setColour(juce::TextButton::textColourOffId, textColour);
-        b->setColour(juce::TextButton::textColourOnId, juce::Colours::white);
-        addAndMakeVisible(*b);
-    }
+    // midiSendButton and midiRecvButton are styled as SymbolButtons below.
     midiSendButton.setTooltip("Send MIDI from this track");
     midiRecvButton.setTooltip("Receive MIDI on this track");
 
@@ -1719,8 +1713,9 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     loopButton.setTooltip("When off, a slice plays once and stops instead of sustaining");
     addAndMakeVisible(loopButton);
 
-    for (auto* button : { &libraryFolderButton, &libraryRefreshButton, &saveChopsButton })
-    { button->setColour(juce::TextButton::buttonColourId, panelRaised); button->setColour(juce::TextButton::textColourOffId, textColour); addAndMakeVisible(*button); }
+    libraryFolderButton.setColour(juce::TextButton::buttonColourId, panelRaised);
+    libraryFolderButton.setColour(juce::TextButton::textColourOffId, textColour);
+    addAndMakeVisible(libraryFolderButton);
     chopButton.setTooltip("Even slices");
     updateCommandButton.setTooltip("Update command");
     writeCommandButton.setTooltip("Write command");
@@ -1755,7 +1750,9 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
              &patternFolderButton, &savePatternButton, &loadPatternButton,
              &loadSampleButton, &clearSampleButton, &chopButton,
              &clearButton, &writeCommandButton, &updateCommandButton,
-             &clearTrimButton, &midiTargetRefreshBtn })
+             &clearTrimButton, &midiTargetRefreshBtn,
+             &libraryRefreshButton, &saveChopsButton, &fitAutoButton,
+             &midiSendButton, &midiRecvButton })
     {
         sb->setColours(panelRaised, accent.darker(0.4f), textColour, accent);
         addAndMakeVisible(*sb);
@@ -2376,7 +2373,9 @@ void FrankensteinAudioProcessorEditor::remapColours()
              &patternFolderButton, &savePatternButton, &loadPatternButton,
              &loadSampleButton, &clearSampleButton, &chopButton,
              &clearButton, &writeCommandButton, &updateCommandButton,
-             &clearTrimButton, &midiTargetRefreshBtn })
+             &clearTrimButton, &midiTargetRefreshBtn,
+             &libraryRefreshButton, &saveChopsButton, &fitAutoButton,
+             &midiSendButton, &midiRecvButton })
     {
         sb->setColours(panelRaised, activeBg, textColour, themeAccent);
     }
@@ -3227,7 +3226,7 @@ void FrankensteinAudioProcessorEditor::resized()
     selectedCellLabel.setBounds(left + 448, 304, 200, 24);
     writeCommandButton.setBounds(getWidth() - 110, 292, 36, 26);
     updateCommandButton.setBounds(getWidth() - 68, 292, 36, 26);
-    hotkeyLabel.setBounds(left, 386, juce::jmax(240, getWidth() - 66), 12);
+    hotkeyLabel.setVisible(false);
     const auto extraX = left + 430;
     const auto extraWidth = juce::jmax(90, (getWidth() - extraX - 230) / 4 - 8);
     for (size_t i = 0; i < commandExtra.size(); ++i)
@@ -3240,6 +3239,7 @@ void FrankensteinAudioProcessorEditor::resized()
     copyFromBox.setBounds(left + 116, 358, 70, 24);
     copyToBox.setBounds(left + 194, 358, 70, 24);
     copyPatternButton.setBounds(left + 272, 357, 40, 26);
+    manualButton.setBounds(getWidth() - 512, 10, 30, 24);
     undoButton.setBounds(getWidth() - 476, 10, 34, 24);
     redoButton.setBounds(getWidth() - 436, 10, 34, 24);
     clipModeLabel.setBounds(250, 10, 78, 24);
@@ -3251,7 +3251,7 @@ void FrankensteinAudioProcessorEditor::resized()
         constexpr int labelW = 56;
         constexpr int gapW = 6;
         constexpr int leftEdge = 514 + 66 + 14;
-        const int available = (getWidth() - 490) - leftEdge;
+        const int available = (getWidth() - 526) - leftEdge;
         const int comboW = juce::jlimit(100, 190, available - labelW - gapW);
         const int total = labelW + gapW + comboW;
         const int x = leftEdge + (available - total) / 2;
@@ -3287,11 +3287,11 @@ void FrankensteinAudioProcessorEditor::resized()
     loopButton.setBounds(834, 470, 124, 24);
     const auto libX = 980;
     const auto libRight = getWidth() - 26;
-    libraryLabel.setBounds(libX, 398, juce::jmax(120, libRight - libX), 13);
-    libraryFolderButton.setBounds(libX, 414, 100, 24);
-    libraryRefreshButton.setBounds(libX + 106, 414, 62, 24);
-    saveChopsButton.setBounds(libX + 174, 414, 90, 24);
-    libraryList.setBounds(libX, 444, juce::jmax(140, libRight - libX), 50);
+    libraryLabel.setBounds(libX, 393, juce::jmax(120, libRight - libX), 13);
+    libraryFolderButton.setBounds(libX, 408, 100, 24);
+    libraryRefreshButton.setBounds(libX + 106, 408, 30, 24);
+    saveChopsButton.setBounds(libX + 142, 408, 30, 24);
+    libraryList.setBounds(libX, 436, juce::jmax(140, libRight - libX), 62);
     const auto rowLabelY = 502;
     const auto rowY = 516;
     timeModeLabel.setBounds(26, rowLabelY, 120, 12);
@@ -3300,7 +3300,7 @@ void FrankensteinAudioProcessorEditor::resized()
     fitLinesSlider.setBounds(268, rowY, 140, 26);
     sampleBpmLabel.setBounds(422, rowLabelY, 130, 12);
     sampleBpmSlider.setBounds(422, rowY, 118, 26);
-    fitAutoButton.setBounds(548, rowY, 56, 26);
+    fitAutoButton.setBounds(548, rowY, 36, 26);
     patternFolderButton.setBounds(640, rowY, 36, 26);
     savePatternButton.setBounds(682, rowY, 36, 26);
     loadPatternButton.setBounds(724, rowY, 36, 26);
@@ -3313,8 +3313,8 @@ void FrankensteinAudioProcessorEditor::resized()
     audioInLabel.setBounds(1184, rowLabelY, 70, 12);
     audioInBox.setBounds(1184, rowY, 70, 26);
     midiSendRecvLabel.setBounds(1258, rowLabelY, 100, 12);
-    midiSendButton.setBounds(1258, rowY, 48, 26);
-    midiRecvButton.setBounds(1310, rowY, 48, 26);
+    midiSendButton.setBounds(1258, rowY, 36, 26);
+    midiRecvButton.setBounds(1298, rowY, 36, 26);
     midiTargetLabel.setBounds(1364, rowLabelY, 170, 12);
     const int targetW = juce::jmax(100, juce::jmin(180, getWidth() - 1420));
     midiTargetBox.setBounds(1364, rowY, targetW, 26);
@@ -3323,6 +3323,105 @@ void FrankensteinAudioProcessorEditor::resized()
     trackerViewport.setBounds(viewportX, gridTop, viewportWidth, juce::jmax(220, getHeight() - gridTop - 32));
     grid.setSize(viewportWidth, 31 + FrankensteinAudioProcessor::lineCount * 24);
     footerLabel.setBounds(left, getHeight() - 24, getWidth() - 44, 18);
+}
+
+
+void FrankensteinAudioProcessorEditor::showManual()
+{
+    auto* viewer = new juce::TextEditor();
+    viewer->setMultiLine(true);
+    viewer->setReadOnly(true);
+    viewer->setScrollbarsShown(true);
+    viewer->setCaretVisible(false);
+    viewer->setPopupMenuEnabled(true);
+    viewer->setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain)));
+    viewer->setColour(juce::TextEditor::backgroundColourId, panel);
+    viewer->setColour(juce::TextEditor::textColourId, textColour);
+    viewer->setColour(juce::TextEditor::outlineColourId, lineColour);
+    viewer->setColour(juce::TextEditor::highlightColourId, accent.withAlpha(0.35f));
+    viewer->setBorder(juce::BorderSize<int>(10));
+
+    viewer->setText(
+        "FKStracker (VST3 & Standalone) - User Manual\n"
+        "=============================================\n\n"
+        "1. TRANSPORT & HEADER\n"
+        "  RUN / Host Sync     Starts/stops playback or syncs to the DAW/Studio playhead.\n"
+        "  CELL CHANGE         Free (immediate) or quantized switching between cells.\n"
+        "  TIME SIG / STRETCH  Choose time signature and time-stretch algorithm (Warper, etc.).\n"
+        "  PATTERN / LINES     Select pattern 01-16 and pattern length (up to 64 lines).\n"
+        "  TEMPO / MASTER      Project BPM and master output gain.\n"
+        "  UNDO / REDO         15-step undo/redo (Ctrl+Z / Ctrl+Y).\n"
+        "  ?                   Opens this FKStracker Manual.\n"
+        "  TRACK FX            Opens the per-track EQ, 4-band compressor, and 6 effects.\n"
+        "  Theme / ON TOP      Switch colour theme, keep window on top, or minimise.\n\n"
+        "2. PATTERN GRID & QUICK EDITING\n"
+        "  Click               Highlight a line/cell.\n"
+        "  Double-Click        Write or clear a note on the selected cell.\n"
+        "  Enter               Write note at cursor using Note Input & Velocity.\n"
+        "  Drag Note           Move note to another line/track (Ctrl+Drag: copy).\n"
+        "  Ctrl+C / Ctrl+V     Copy / paste selected cell or pattern data.\n"
+        "  Del                 Delete note on selected cell.\n"
+        "  Right-Click         Clear cell.\n"
+        "  Wheel               Scroll vertically.\n"
+        "  Shift + Wheel       Transpose note.\n"
+        "  Ctrl + Wheel        Change slice index.\n"
+        "  Hold Key + Wheel    Quick-edit cell effect value (middle-click = next param):\n"
+        "                        1 or X : Extend      2 : Vibrato     3 : Arpeggio\n"
+        "                        4 : Roll             5 : Delay       6 : Cut\n"
+        "                        7 : Stretch          8 : Retrigger   9 : Reverse\n"
+        "                        U : Slide Up         N : Slide Down  T : Tremolo\n"
+        "                        A : Volume Slide     P : Pan         O : Offset\n"
+        "                        W : Window           L : Level\n\n"
+        "3. CELLS & ITERATIONS\n"
+        "  Cell Pads 01-16     Switch active cell. Each cell has 4 iteration tabs (1-4).\n"
+        "  Cycle Mode          Choose M->1->2->3->4 or alternating cycle modes.\n"
+        "  MMO / SMO           Mute/Solo helpers for the active track.\n"
+        "  Copy Pattern        Copy pattern data from source slot to destination slot.\n\n"
+        "4. SAMPLE EDIT & LIBRARY\n"
+        "  Load / Clear        Load WAV, AIFF, FLAC, or OGG sample into the active track.\n"
+        "  Trim / Fade         Drag orange handles on the waveform or use sliders.\n"
+        "  Slice Count         Slice evenly into 1..64 slices; drag green slice lines.\n"
+        "  Gain / Tune         Adjust clip gain, semitones, and cents.\n"
+        "  Normalize / Rev     One-click normalize, reverse, and reset trim/fades.\n"
+        "  LOOP SLICE          Sustains the slice instead of one-shot playback.\n"
+        "  Time / Lines / BPM  Choose playback mode (Original speed, Keep tempo, etc.).\n"
+        "  Auto BPM Icon       Auto-calculates lines or sample BPM to match project tempo.\n"
+        "  Scan Icon           Rescan the selected sample library folder.\n"
+        "  Save Chops Icon     Export the sample and each slice into the library folder.\n\n"
+        "5. MIDI I/O & ROUTING\n"
+        "  Cell Type / Trk     Switch between Sample and MIDI cell/track modes.\n"
+        "  CH / AUDIO IN       MIDI channel and optional external audio input routing.\n"
+        "  Send / Recv Icons   Toggle MIDI send/receive for the selected track.\n"
+        "  SEND TO             Route tracker track MIDI output to another lane/plugin.\n\n"
+        "6. TRACK FX (PER TRACK)\n"
+        "  EQUALIZER           8-band parametric EQ + HPF/LPF with a subtle real-time\n"
+        "                      1024-pt FFT spectrum visualizer drawn behind the grid.\n"
+        "                      Drag points to adjust freq/gain; scroll wheel for Q;\n"
+        "                      double-click a point to reset its gain to 0 dB.\n"
+        "  4-BAND COMPRESSOR   Independent LOW, LOW MID, HIGH MID, HIGH bands with\n"
+        "                      CROSSOVER 1-3 controls, per-band Bypass, Threshold,\n"
+        "                      Ratio, Attack, Release, and Makeup gain.\n"
+        "  EFFECTS (6)         Saturation, Echo (tempo-sync / ping-pong), Reverb,\n"
+        "                      Delay, Chorus, and Phaser.\n"
+        "  Output Controls     OWN OUTPUT (separate bus), STEREO/MONO, SOLO, TEST TONE,\n"
+        "                      Pan, and Stereo Width.\n\n"
+        "7. TIPS\n"
+        "  - Use Shift+Wheel for fast octave/melody edits directly in the tracker grid.\n"
+        "  - Press TRACK FX on any track for its own isolated EQ, spectrum, and FX chain.\n"
+        "  - In FKSstudio, switching between Arranger, Sequences, and Tracker shares\n"
+        "    the same patterns, cells, iterations, and Track FX state live.\n",
+        false);
+    viewer->setSize(720, 560);
+
+    juce::DialogWindow::LaunchOptions opts;
+    opts.content.setOwned(viewer);
+    opts.dialogTitle = "FKStracker Manual";
+    opts.dialogBackgroundColour = background;
+    opts.escapeKeyTriggersCloseButton = true;
+    opts.useNativeTitleBar = true;
+    opts.resizable = true;
+    opts.componentToCentreAround = this;
+    opts.launchAsync();
 }
 
 bool FrankensteinAudioProcessorEditor::performUndo(bool redo)

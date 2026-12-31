@@ -361,7 +361,12 @@ public:
         octDown,
         octUp,
         humanize,
-        randVel
+        randVel,
+        scan,
+        saveChops,
+        bpmAuto,
+        midiSend,
+        midiRecv
     };
 
     SymbolButton(const juce::String& name, Symbol sym, bool toggles = false)
@@ -1035,6 +1040,69 @@ public:
                 g.fillRoundedRectangle(cx - 5.5f, cy - 0.5f, 2.6f, 5.5f, 0.8f);
                 g.fillRoundedRectangle(cx - 1.3f, cy - 4.8f, 2.6f, 9.8f, 0.8f);
                 g.fillRoundedRectangle(cx + 2.9f, cy - 2.4f, 2.6f, 7.4f, 0.8f);
+                break;
+            }
+            case Symbol::scan:
+            {
+                // Magnifying glass (rescan library)
+                g.drawEllipse(cx - 5.2f, cy - 5.2f, 8.2f, 8.2f, 1.5f);
+                g.drawLine(cx + 1.8f, cy + 1.8f, cx + 5.8f, cy + 5.8f, 1.7f);
+                break;
+            }
+            case Symbol::saveChops:
+            {
+                // Sliced chops box with tiny top/bottom notches (save chops)
+                g.drawRoundedRectangle(cx - 5.2f, cy - 5.2f, 10.4f, 10.4f, 1.5f, 1.35f);
+                g.drawRect(cx - 2.6f, cy - 5.2f, 5.2f, 3.0f, 1.1f);
+                g.drawLine(cx - 2.4f, cy + 0.6f, cx - 2.4f, cy + 3.4f, 1.3f);
+                g.drawLine(cx, cy - 0.8f, cx, cy + 3.8f, 1.3f);
+                g.drawLine(cx + 2.4f, cy + 1.0f, cx + 2.4f, cy + 3.2f, 1.3f);
+                break;
+            }
+            case Symbol::bpmAuto:
+            {
+                // Opposing curved sync arrows (auto BPM / fit lines)
+                juce::Path a1;
+                a1.addArc(cx - 5.2f, cy - 5.2f, 10.4f, 10.4f, -0.35f, 2.4f, true);
+                g.strokePath(a1, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path a2;
+                a2.addArc(cx - 5.2f, cy - 5.2f, 10.4f, 10.4f, 2.79f, 5.54f, true);
+                g.strokePath(a2, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path h1;
+                h1.addTriangle(cx + 5.6f, cy - 2.2f, cx + 2.2f, cy - 4.4f, cx + 2.0f, cy - 0.8f);
+                g.fillPath(h1);
+                juce::Path h2;
+                h2.addTriangle(cx - 5.6f, cy + 2.2f, cx - 2.2f, cy + 4.4f, cx - 2.0f, cy + 0.8f);
+                g.fillPath(h2);
+                break;
+            }
+            case Symbol::midiSend:
+            {
+                // Rounded tray with outgoing arrow up-right (MIDI send)
+                juce::Path box;
+                box.startNewSubPath(cx + 0.8f, cy - 4.8f);
+                box.lineTo(cx - 5.2f, cy - 4.8f);
+                box.lineTo(cx - 5.2f, cy + 5.2f);
+                box.lineTo(cx + 4.8f, cy + 5.2f);
+                box.lineTo(cx + 4.8f, cy - 0.6f);
+                g.strokePath(box, juce::PathStrokeType(1.35f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                g.drawLine(cx - 0.8f, cy + 0.8f, cx + 5.4f, cy - 5.4f, 1.5f);
+                g.drawLine(cx + 1.8f, cy - 5.4f, cx + 5.4f, cy - 5.4f, 1.5f);
+                g.drawLine(cx + 5.4f, cy - 5.4f, cx + 5.4f, cy - 1.8f, 1.5f);
+                break;
+            }
+            case Symbol::midiRecv:
+            {
+                // Rounded tray with incoming arrow down (MIDI recv)
+                juce::Path box;
+                box.startNewSubPath(cx - 5.6f, cy - 1.0f);
+                box.lineTo(cx - 5.6f, cy + 5.0f);
+                box.lineTo(cx + 5.6f, cy + 5.0f);
+                box.lineTo(cx + 5.6f, cy - 1.0f);
+                g.strokePath(box, juce::PathStrokeType(1.35f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+                g.drawLine(cx, cy - 5.6f, cx, cy + 1.6f, 1.5f);
+                g.drawLine(cx - 3.0f, cy - 1.2f, cx, cy + 2.0f, 1.5f);
+                g.drawLine(cx + 3.0f, cy - 1.2f, cx, cy + 2.0f, 1.5f);
                 break;
             }
         }
