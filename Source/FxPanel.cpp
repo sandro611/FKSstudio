@@ -941,7 +941,7 @@ void FxPanel::refreshLabels()
     lpfFreqLabel.setText("LPF  " + formatFreq(current.lpf.freq), juce::dontSendNotification);
     lpfQLabel.setText("Q " + juce::String(current.lpf.q, 2), juce::dontSendNotification);
     for (size_t i = 0; i < crossoverLabels.size(); ++i)
-        crossoverLabels[i].setText("XOVER " + juce::String(i + 1) + "  " + formatFreq(current.crossover[i]), juce::dontSendNotification);
+        crossoverLabels[i].setText("CROSSOVER " + juce::String(i + 1) + "  " + formatFreq(current.crossover[i]), juce::dontSendNotification);
     for (size_t bandIndex = 0; bandIndex < compLabels.size(); ++bandIndex)
         for (size_t i = 0; i < paramsPerBand; ++i)
             compLabels[bandIndex][i].setText(juce::String(kParams[i].name) + "  " + juce::String(compSliders[bandIndex][i].getValue(), i == 0 || i == 4 ? 1 : 0) + kParams[i].suffix, juce::dontSendNotification);
