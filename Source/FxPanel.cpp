@@ -321,7 +321,7 @@ public:
             specFill.closeSubPath();
 
             juce::Graphics::ScopedSaveState state(g);
-            g.reduceClipRegion(plot);
+            g.reduceClipRegion(plot.toNearestInt());
             juce::ColourGradient specGrad(accent.withAlpha(0.18f), plot.getX(), plot.getY(),
                                           accent.withAlpha(0.02f), plot.getX(), bottomY, false);
             g.setGradientFill(specGrad);
