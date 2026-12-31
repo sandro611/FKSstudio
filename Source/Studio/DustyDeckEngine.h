@@ -97,6 +97,10 @@ public:
     void release();
     void process(juce::AudioBuffer<float>& outputBuffer);
     void process(juce::AudioBuffer<float>& masterOut, juce::AudioBuffer<float>* headphoneOut);
+    void process(juce::AudioBuffer<float>& masterOut,
+                 juce::AudioBuffer<float>* headphoneOut,
+                 const std::array<juce::AudioBuffer<float>*, kNumDecks>& deckTapOuts,
+                 const std::array<bool, kNumDecks>& deckRoutedToLane);
 
     bool loadTrack(int deck, const juce::File& file, juce::String& errorOut);
     void ejectTrack(int deck);

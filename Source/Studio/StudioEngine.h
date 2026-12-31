@@ -76,7 +76,8 @@ enum class LaneType
     tracker = 0,
     audio   = 1,
     midi    = 2,
-    vst     = 3
+    vst     = 3,
+    dusty   = 4
 };
 
 struct MidiNote
@@ -307,6 +308,7 @@ public:
     ~Lane();
 
     LaneType type = LaneType::tracker;
+    int dustyDeckIndex = 0; // 0..3 for LaneType::dusty (Decks A..D)
     juce::String name;
     std::unique_ptr<FrankensteinAudioProcessor> processor;
     LanePlayHead playHead;
@@ -418,6 +420,7 @@ public:
     int getNumLanes() const;
     Lane* getLane(int index) const;
     Lane* addLane(LaneType type = LaneType::tracker); // nullptr when all 8 lanes are in use
+    int addDustyLanes(); // Adds separate Dusty Deck lanes A..D routed to the mixer
     bool loadAudioClip(int laneIndex, int startBeat, const juce::File& file);
     bool loadMidiClip(int laneIndex, int startBeat, const juce::File& file, int targetClipId = -1);
     bool consolidateAudioLane(int laneIndex);
@@ -700,6 +703,7 @@ private:
     std::vector<std::unique_ptr<Lane>> lanes;
     plasticgen::PlasticGenEngine plasticGen;
     DustyDeckEngine dustyDeck;
+    std::array<juce::AudioBuffer<float>, DustyDeckEngine::kNumDecks> dustyDeckTaps;
 
     std::atomic<bool> playing { false };
     std::atomic<bool> trackerViewActive { true };

@@ -1255,6 +1255,16 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& outputBuffer)
 
 void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBuffer<float>* headphoneOut)
 {
+    static const std::array<juce::AudioBuffer<float>*, kNumDecks> noTaps {};
+    static const std::array<bool, kNumDecks> noRouted {};
+    process(masterOut, headphoneOut, noTaps, noRouted);
+}
+
+void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut,
+                              juce::AudioBuffer<float>* headphoneOut,
+                              const std::array<juce::AudioBuffer<float>*, kNumDecks>& deckTapOuts,
+                              const std::array<bool, kNumDecks>& deckRoutedToLane)
+{
     const int numOutCh = masterOut.getNumChannels();
     const int numSamples = masterOut.getNumSamples();
     if (numOutCh <= 0 || numSamples <= 0)
@@ -1303,6 +1313,11 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
 
     for (size_t di = 0; di < static_cast<size_t>(kNumDecks); ++di)
     {
+        const bool routeToTap = (deckRoutedToLane[di] && deckTapOuts[di] != nullptr
+                                 && deckTapOuts[di]->getNumChannels() >= 2
+                                 && deckTapOuts[di]->getNumSamples() >= numSamples);
+        float* tapL = routeToTap ? deckTapOuts[di]->getWritePointer(0) : nullptr;
+        float* tapR = routeToTap ? deckTapOuts[di]->getWritePointer(1) : nullptr;
         auto& d = decks[di];
         if (!d.playing.load(std::memory_order_relaxed))
             continue;
@@ -1617,9 +1632,17 @@ void DustyDeckEngine::process(juce::AudioBuffer<float>& masterOut, juce::AudioBu
             const float ol = l * d.smoothGain;
             const float or_ = r * d.smoothGain;
 
-            outL[i] += ol;
-            if (outR != nullptr)
-                outR[i] += or_;
+            if (routeToTap)
+            {
+                tapL[i] += ol;
+                tapR[i] += or_;
+            }
+            else
+            {
+                outL[i] += ol;
+                if (outR != nullptr)
+                    outR[i] += or_;
+            }
 
             float meterL = std::abs(ol);
             float meterR = std::abs(or_);

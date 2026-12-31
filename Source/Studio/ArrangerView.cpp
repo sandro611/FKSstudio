@@ -12,6 +12,7 @@ juce::Colour laneTypeColour(LaneType type)
         case LaneType::audio:   return juce::Colour(0xffe6c229); // Yellow
         case LaneType::midi:    return juce::Colour(0xff64b5f6); // Blue
         case LaneType::vst:     return juce::Colour(0xffba68c8); // Purple
+        case LaneType::dusty:   return juce::Colour(0xffe07a5f); // Warm Dusty coral
     }
     return accent;
 }
@@ -3068,6 +3069,7 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
         menu.addItem(2, "Audio Lane (waveforms, stretch, reverse)");
         menu.addItem(3, "MIDI Lane (Piano Roll + MIDI routing)");
         menu.addItem(4, "VST Lane (VST3 instrument + Piano Roll)");
+        menu.addItem(5, "Dusty Lanes (Decks A-D -> Mixer)");
         juce::Component::SafePointer<ArrangerView> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(pinnedAddButton),
                            [safe](int result)
@@ -3078,6 +3080,7 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
             else if (result == 2) safe->engine.addLane(LaneType::audio);
             else if (result == 3) safe->engine.addLane(LaneType::midi);
             else if (result == 4) safe->engine.addLane(LaneType::vst);
+            else if (result == 5) safe->engine.addDustyLanes();
         });
     };
     addAndMakeVisible(pinnedAddButton);

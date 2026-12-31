@@ -95,6 +95,7 @@ juce::Colour mixerLaneTypeColour(LaneType type)
         case LaneType::audio:   return juce::Colour(0xffe6c229); // Yellow
         case LaneType::midi:    return juce::Colour(0xff64b5f6); // Blue
         case LaneType::vst:     return juce::Colour(0xffba68c8); // Purple
+        case LaneType::dusty:   return juce::Colour(0xffe07a5f); // Warm Dusty coral
     }
     return accent;
 }

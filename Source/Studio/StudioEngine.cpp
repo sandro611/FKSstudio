@@ -1070,7 +1070,7 @@ Lane* StudioEngine::addLane(LaneType type)
         if (static_cast<int>(lanes.size()) >= maxLanes)
             return nullptr;
         auto lane = std::make_unique<Lane>(type);
-        const char* prefix = type == LaneType::audio ? "AUDIO " : (type == LaneType::midi ? "MIDI " : (type == LaneType::vst ? "VST " : "LANE "));
+        const char* prefix = type == LaneType::dusty ? "DUSTY " : (type == LaneType::audio ? "AUDIO " : (type == LaneType::midi ? "MIDI " : (type == LaneType::vst ? "VST " : "LANE ")));
         lane->name = juce::String(prefix) + juce::String(lanes.size() + 1);
         prepareLane(*lane);
         if (lane->processor != nullptr)
@@ -1120,6 +1120,48 @@ Lane* StudioEngine::addLane(LaneType type)
     if (onLanesChanged)
         onLanesChanged();
     return added;
+}
+
+int StudioEngine::addDustyLanes()
+{
+    static const char* const kDeckNames[DustyDeckEngine::kNumDecks] = {
+        "DUSTY A", "DUSTY B", "DUSTY C", "DUSTY D"
+    };
+    int addedCount = 0;
+    std::array<bool, DustyDeckEngine::kNumDecks> exists {};
+    {
+        const juce::ScopedLock scoped(lanesLock);
+        for (const auto& l : lanes)
+        {
+            if (l != nullptr && l->type == LaneType::dusty
+                && l->dustyDeckIndex >= 0 && l->dustyDeckIndex < DustyDeckEngine::kNumDecks)
+            {
+                exists[static_cast<size_t>(l->dustyDeckIndex)] = true;
+            }
+        }
+    }
+
+    pushUndoSnapshot();
+    restoringUndo = true;
+    for (int d = 0; d < DustyDeckEngine::kNumDecks; ++d)
+    {
+        if (exists[static_cast<size_t>(d)])
+            continue;
+        if (auto* lane = addLane(LaneType::dusty))
+        {
+            lane->dustyDeckIndex = d;
+            lane->name = kDeckNames[d];
+            ++addedCount;
+        }
+    }
+    restoringUndo = false;
+    if (addedCount > 0)
+    {
+        markDirty();
+        if (onLanesChanged)
+            onLanesChanged();
+    }
+    return addedCount;
 }
 
 bool StudioEngine::loadAudioClip(int laneIndex, int startBeat, const juce::File& file)
@@ -3000,6 +3042,8 @@ void StudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     masterRack.prepare(sampleRate, maxChunk);
     plasticGen.prepare(sampleRate, maxChunk);
     dustyDeck.prepare(sampleRate, maxChunk);
+    for (auto& tap : dustyDeckTaps)
+        tap.setSize(2, maxChunk, false, true, false);
     for (auto& lane : lanes)
         prepareLane(*lane);
 }
@@ -3171,6 +3215,35 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
             }
         }
     };
+    // Detect which Dusty Deck channels (A..D) have a dedicated Dusty Lane routed through the Mixer.
+    std::array<bool, DustyDeckEngine::kNumDecks> dustyRouted {};
+    std::array<juce::AudioBuffer<float>*, DustyDeckEngine::kNumDecks> dustyTapPtrs {};
+    bool anyDustyLane = false;
+    bool anySoloForDusty = false;
+    {
+        const juce::ScopedTryLock dl(lanesLock);
+        if (dl.isLocked())
+        {
+            for (const auto& l : lanes)
+            {
+                if (l == nullptr) continue;
+                anySoloForDusty = anySoloForDusty || l->solo.load();
+                if (l->type == LaneType::dusty
+                    && l->dustyDeckIndex >= 0 && l->dustyDeckIndex < DustyDeckEngine::kNumDecks)
+                {
+                    const auto di = static_cast<size_t>(l->dustyDeckIndex);
+                    if (dustyDeckTaps[di].getNumChannels() >= 2 && dustyDeckTaps[di].getNumSamples() >= numSamples)
+                    {
+                        dustyDeckTaps[di].clear(0, numSamples);
+                        dustyRouted[di] = true;
+                        dustyTapPtrs[di] = &dustyDeckTaps[di];
+                        anyDustyLane = true;
+                    }
+                }
+            }
+        }
+    }
+
     const bool isSplitCue = (hpMode == 3 || hpMode == 4) && (dustyDeck.getMonitorMode() == 0);
     bool splitCueReady = false;
     if (numOut >= 2)
@@ -3185,7 +3258,7 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
             headphoneScratch.clear(0, numSamples);
             float* bPtrs[2] = { headphoneScratch.getWritePointer(0), headphoneScratch.getWritePointer(1) };
             juce::AudioBuffer<float> hpSlice(bPtrs, 2, numSamples);
-            dustyDeck.process(djSlice, &hpSlice);
+            dustyDeck.process(djSlice, &hpSlice, dustyTapPtrs, dustyRouted);
             splitCueReady = true;
         }
         else if (useBridge)
@@ -3193,7 +3266,7 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
             headphoneScratch.clear(0, numSamples);
             float* bPtrs[2] = { headphoneScratch.getWritePointer(0), headphoneScratch.getWritePointer(1) };
             juce::AudioBuffer<float> hpSlice(bPtrs, 2, numSamples);
-            dustyDeck.process(djSlice, &hpSlice);
+            dustyDeck.process(djSlice, &hpSlice, dustyTapPtrs, dustyRouted);
             applyHpPan(bPtrs[0], bPtrs[1], numSamples);
             headphoneBridge->push(bPtrs[0], bPtrs[1], numSamples);
         }
@@ -3201,19 +3274,92 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
         {
             float* hpPtrs[2] = { out[hpCh], out[hpCh + 1] };
             juce::AudioBuffer<float> hpSlice(hpPtrs, 2, numSamples);
-            dustyDeck.process(djSlice, &hpSlice);
+            dustyDeck.process(djSlice, &hpSlice, dustyTapPtrs, dustyRouted);
             applyHpPan(hpPtrs[0], hpPtrs[1], numSamples);
         }
         else
         {
-            dustyDeck.process(djSlice, nullptr);
+            dustyDeck.process(djSlice, nullptr, dustyTapPtrs, dustyRouted);
         }
     }
     else if (numOut == 1)
     {
         float* djPtrs[1] = { out[0] };
         juce::AudioBuffer<float> djSlice(djPtrs, 1, numSamples);
-        dustyDeck.process(djSlice, nullptr);
+        dustyDeck.process(djSlice, nullptr, dustyTapPtrs, dustyRouted);
+    }
+
+    // Process each Dusty Lane through its Mixer channel strip (FX rack, mono, gain, pan, mute/solo, metering).
+    if (anyDustyLane)
+    {
+        const juce::ScopedTryLock dl(lanesLock);
+        if (dl.isLocked())
+        {
+            for (size_t li = 0; li < lanes.size(); ++li)
+            {
+                auto* lane = lanes[li].get();
+                if (lane == nullptr || lane->type != LaneType::dusty)
+                    continue;
+                if (lane->dustyDeckIndex < 0 || lane->dustyDeckIndex >= DustyDeckEngine::kNumDecks)
+                    continue;
+                const auto di = static_cast<size_t>(lane->dustyDeckIndex);
+                if (!dustyRouted[di])
+                    continue;
+
+                auto& tap = dustyDeckTaps[di];
+                float* tapPtrs[2] = { tap.getWritePointer(0), tap.getWritePointer(1) };
+                juce::AudioBuffer<float> part(tapPtrs, 2, numSamples);
+                lane->fxRack.process(part);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    float* ptr = part.getWritePointer(ch);
+                    for (int s = 0; s < numSamples; ++s)
+                        if (!std::isfinite(ptr[s]))
+                            ptr[s] = 0.0f;
+                }
+                lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, numSamples),
+                                                    part.getMagnitude(1, 0, numSamples)),
+                                         std::memory_order_relaxed);
+
+                const bool audible = !lane->mute.load() && (!anySoloForDusty || lane->solo.load());
+                if (audible)
+                {
+                    if (lane->mono.load())
+                    {
+                        float* pL = part.getWritePointer(0);
+                        float* pR = part.getWritePointer(1);
+                        for (int s = 0; s < numSamples; ++s)
+                        {
+                            const float m = (pL[s] + pR[s]) * 0.5f;
+                            pL[s] = m;
+                            pR[s] = m;
+                        }
+                    }
+                    const float g = juce::jlimit(0.0f, 2.0f, lane->gain.load());
+                    const float p = juce::jlimit(-1.0f, 1.0f, lane->pan.load());
+                    const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+                    const float gainL = g * std::cos(angle) * juce::MathConstants<float>::sqrt2;
+                    const float gainR = g * std::sin(angle) * juce::MathConstants<float>::sqrt2;
+                    const float magL = part.getMagnitude(0, 0, numSamples) * gainL;
+                    const float magR = part.getMagnitude(1, 0, numSamples) * gainR;
+                    float prevL = lane->peakL.load();
+                    while (magL > prevL && !lane->peakL.compare_exchange_weak(prevL, magL)) {}
+                    float prevR = lane->peakR.load();
+                    while (magR > prevR && !lane->peakR.compare_exchange_weak(prevR, magR)) {}
+
+                    if (numOut >= 2)
+                    {
+                        juce::FloatVectorOperations::addWithMultiply(out[0], part.getReadPointer(0), gainL, numSamples);
+                        juce::FloatVectorOperations::addWithMultiply(out[1], part.getReadPointer(1), gainR, numSamples);
+                    }
+                    else if (numOut == 1)
+                    {
+                        juce::FloatVectorOperations::addWithMultiply(out[0], part.getReadPointer(0), gainL * 0.5f, numSamples);
+                        juce::FloatVectorOperations::addWithMultiply(out[0], part.getReadPointer(1), gainR * 0.5f, numSamples);
+                    }
+                }
+            }
+        }
     }
 
     // Run master VST3 insert chain in-place across stereo output.
@@ -3404,6 +3550,9 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
             continue;
         const auto clips = lane->getClips();
         if (clips == nullptr)
+            continue;
+
+        if (lane->type == LaneType::dusty)
             continue;
 
         const auto audible = !lane->mute.load() && (!anySolo || lane->solo.load());
@@ -4413,6 +4562,8 @@ bool StudioEngine::saveProject(const juce::File& file)
         {
             auto* element = root.createNewChildElement("LANE");
             element->setAttribute("type", static_cast<int>(lane->type));
+            if (lane->type == LaneType::dusty)
+                element->setAttribute("dustyDeckIndex", lane->dustyDeckIndex);
             element->setAttribute("name", lane->name);
             element->setAttribute("mute", lane->mute.load());
             element->setAttribute("solo", lane->solo.load());
@@ -4890,7 +5041,7 @@ bool StudioEngine::loadProject(const juce::File& file)
         if (getNumLanes() >= maxLanes)
             break;
 
-        const auto laneType = static_cast<LaneType>(juce::jlimit(0, 3, element->getIntAttribute("type", 0)));
+        const auto laneType = static_cast<LaneType>(juce::jlimit(0, 4, element->getIntAttribute("type", 0)));
         restoringUndo = true;
         auto* lane = addLane(laneType);
         restoringUndo = false;
@@ -4898,6 +5049,8 @@ bool StudioEngine::loadProject(const juce::File& file)
             break;
 
         lane->name = element->getStringAttribute("name", lane->name);
+        if (laneType == LaneType::dusty)
+            lane->dustyDeckIndex = juce::jlimit(0, DustyDeckEngine::kNumDecks - 1, element->getIntAttribute("dustyDeckIndex", 0));
         lane->mute.store(element->getBoolAttribute("mute"));
         lane->solo.store(element->getBoolAttribute("solo"));
         lane->mono.store(element->getBoolAttribute("mono", false));
