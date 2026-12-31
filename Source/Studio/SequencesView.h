@@ -25,6 +25,7 @@ public:
     void lanesChanged();
     bool isShowingFullPianoRoll() const { return showingFullPianoRoll; }
     std::function<void(bool)> onPianoRollToggled;
+    std::function<void(int lane, int pattern, int iter)> onOpenTrackerClip;
     void setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Colour raised,
                          juce::Colour acc, juce::Colour txt, juce::Colour dim, juce::Colour line);
 

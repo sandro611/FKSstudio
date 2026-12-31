@@ -126,7 +126,9 @@ struct BrainRoleRule
     bool octaveLift = false;
     bool preDropMute = false;
     float gainScale = 1.0f;
-    int sourceSlot = -1; // -1 = automatic variation pick
+    int sourceSlot = -1;      // -1 = automatic variation pick
+    int cycleMode = -1;       // -1 = auto, 0 = M>1>2>3>4, 1 = M>1>M>2>M>3>M>4
+    bool useIterations = false;
 };
 
 struct GenreBrain
@@ -135,14 +137,19 @@ struct GenreBrain
     int version = 1;
     juce::String name;
     juce::String genreName;
+    juce::String moodName;
     juce::String author;
     int bpmMin = 110;
     int bpmMax = 140;
+    int totalBars = 0;
+    int activeRoleCount = 0;
+    int ruleCount = 0;
 
     bool hasComposerDefaults = false;
     ComposeMode defaultComposeMode = ComposeMode::Arranger;
     int defaultIntensity = 50;
     int defaultPatternVariation = 50;
+    int defaultMood = -1; // -1 = unchanged
 
     bool hasTarget = false;
     float targetSubRatio = 0.32f;

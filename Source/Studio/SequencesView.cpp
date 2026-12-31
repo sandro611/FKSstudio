@@ -2163,6 +2163,13 @@ void SequencesView::mouseDoubleClick(const juce::MouseEvent& e)
                     openAudioChooser(i, s);
                 else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
                     openFullPianoRoll(i, s);
+                else if (lane->type == LaneType::tracker)
+                {
+                    if (lane->getSequenceSlot(s) == nullptr)
+                        createDefaultSlot(i, s);
+                    if (auto slot = lane->getSequenceSlot(s); slot != nullptr && onOpenTrackerClip)
+                        onOpenTrackerClip(i, slot->pattern, slot->selectedIteration);
+                }
                 else if (lane->getSequenceSlot(s) == nullptr)
                     createDefaultSlot(i, s);
                 else
@@ -2411,7 +2418,44 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
     if (lane->type == LaneType::audio)
         menu.addItem(2, "Load Audio File...");
     else if (lane->type == LaneType::tracker)
+    {
         menu.addItem(2, hasSlot ? "Cycle Pattern" : "Create Tracker Slot");
+        if (lane->processor != nullptr)
+        {
+            auto trackerPatternHasContent = [](FrankensteinAudioProcessor& proc, int pattern) -> bool
+            {
+                const int len = proc.getPatternLength();
+                for (int ch = 0; ch < FrankensteinAudioProcessor::channelCount; ++ch)
+                {
+                    for (int row = 0; row < len; ++row)
+                    {
+                        const auto cell = proc.getCell(pattern, ch, row);
+                        if (cell.note >= 0 || cell.command.command != FrankensteinAudioProcessor::CmdNone)
+                            return true;
+                    }
+                }
+                return false;
+            };
+
+            juce::PopupMenu placeMenu;
+            juce::PopupMenu& targetMenu = hasSlot ? placeMenu : menu;
+            if (!hasSlot)
+                menu.addSeparator();
+            int added = 0;
+            for (int p = 0; p < FrankensteinAudioProcessor::patternCount; ++p)
+            {
+                if (!trackerPatternHasContent(*lane->processor, p))
+                    continue;
+                targetMenu.addItem(100 + p, "Place Cell " + juce::String(p).paddedLeft('0', 2), true,
+                                   hasSlot && slot->pattern == p);
+                ++added;
+            }
+            if (added == 0)
+                targetMenu.addItem(99, "No cells with pattern info", false);
+            if (hasSlot)
+                menu.addSubMenu("Change Cell", placeMenu);
+        }
+    }
     else
         menu.addItem(2, hasSlot ? "Edit Notes Below" : "Create MIDI Cell");
 
@@ -2443,6 +2487,24 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
         auto* l = engine.getLane(laneIdx);
         if (l == nullptr || r == 0)
             return;
+        if (r >= 100 && r < 100 + FrankensteinAudioProcessor::patternCount && l->type == LaneType::tracker)
+        {
+            const int chosenPat = r - 100;
+            engine.pushUndoSnapshot();
+            SequenceSlot s;
+            if (auto ex = l->getSequenceSlot(slotIdx))
+                s = *ex;
+            s.hasContent = true;
+            s.pattern = chosenPat;
+            s.name = "PAT " + juce::String(chosenPat).paddedLeft('0', 2);
+            if (s.lengthBeats <= 0.0)
+                s.lengthBeats = 16.0;
+            engine.setSequenceSlot(laneIdx, slotIdx, std::move(s));
+            selectSlot(laneIdx, slotIdx);
+            engine.markDirty();
+            repaint();
+            return;
+        }
         if (r == 1)
         {
             engine.triggerSequence(laneIdx, slotIdx);

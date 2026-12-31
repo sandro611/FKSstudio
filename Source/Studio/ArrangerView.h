@@ -104,6 +104,16 @@ private:
     int selectedLane = -1;
     int selectedClipId = -1;
     std::vector<SelectedCell> multiSelection;
+    int selectedSubLane = -1;
+    int selectedSubTrack = -1;
+    int selectedSubClipId = -1;
+    int selectedSubPattern = -1;
+    bool hasSubTrackClipboard = false;
+    std::vector<FrankensteinAudioProcessor::Cell> subClipboardCells;
+    bool hitTestSubLane(juce::Point<int> pt, int& outLane, int& outSubTrack,
+                        int& outClipId, int& outPattern) const;
+    void clearSubSelection();
+
     bool isCellSelected(int lane, int clipId) const;
     void clearSelection();
     void selectSingleCell(int lane, int clipId);

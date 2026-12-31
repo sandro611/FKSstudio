@@ -665,7 +665,11 @@ void TimelineCanvas::paint(juce::Graphics& g)
             continue;
         for (const auto& c : *subClips)
         {
-            if (!laneObject->processor->trackHasDataInPattern(c.pattern, r.subTrack))
+            const bool isSubSel = (r.laneIndex == selectedSubLane
+                                   && r.subTrack == selectedSubTrack
+                                   && c.id == selectedSubClipId);
+            const bool hasData = laneObject->processor->trackHasDataInPattern(c.pattern, r.subTrack);
+            if (!hasData && !isSubSel)
                 continue;
             const auto x = xForBeat(c.startBeat);
             const auto w = juce::jmax(3, xForBeat(c.endBeat()) - x);
@@ -675,10 +679,18 @@ void TimelineCanvas::paint(juce::Graphics& g)
                                                  static_cast<float>(r.y + 3),
                                                  static_cast<float>(w - 1),
                                                  static_cast<float>(r.height - 6));
-            g.setColour(subCol.withAlpha(muted ? 0.10f : 0.22f));
+            if (!hasData)
+            {
+                g.setColour(accent.withAlpha(0.14f));
+                g.fillRoundedRectangle(subRect, 2.5f);
+                g.setColour(juce::Colours::white.withAlpha(0.90f));
+                g.drawRoundedRectangle(subRect.reduced(0.5f), 2.5f, 1.8f);
+                continue;
+            }
+            g.setColour(subCol.withAlpha(isSubSel ? 0.38f : (muted ? 0.10f : 0.22f)));
             g.fillRoundedRectangle(subRect, 2.5f);
-            g.setColour(subCol.withAlpha(muted ? 0.35f : 0.72f));
-            g.drawRoundedRectangle(subRect.reduced(0.5f), 2.5f, 1.0f);
+            g.setColour(isSubSel ? juce::Colours::white : subCol.withAlpha(muted ? 0.35f : 0.72f));
+            g.drawRoundedRectangle(subRect.reduced(0.5f), 2.5f, isSubSel ? 2.0f : 1.0f);
 
             // Mini step activity bars inside sub-lane clip.
             for (int line = 0; line < patLen; ++line)
@@ -1139,6 +1151,52 @@ bool TimelineCanvas::isCellSelected(int lane, int clipId) const
     return lane == selectedLane && clipId == selectedClipId;
 }
 
+void TimelineCanvas::clearSubSelection()
+{
+    selectedSubLane = -1;
+    selectedSubTrack = -1;
+    selectedSubClipId = -1;
+    selectedSubPattern = -1;
+}
+
+bool TimelineCanvas::hitTestSubLane(juce::Point<int> pt, int& outLane, int& outSubTrack,
+                                    int& outClipId, int& outPattern) const
+{
+    outLane = -1;
+    outSubTrack = -1;
+    outClipId = -1;
+    outPattern = -1;
+    const auto rows = buildArrangerRows(engine);
+    for (const auto& r : rows)
+    {
+        if (r.subTrack < 0)
+            continue;
+        if (pt.y < r.y || pt.y >= r.y + r.height)
+            continue;
+        auto* lane = engine.getLane(r.laneIndex);
+        if (lane == nullptr || lane->processor == nullptr)
+            return false;
+        const auto clips = lane->getClips();
+        if (clips == nullptr)
+            return false;
+        for (const auto& c : *clips)
+        {
+            const int x0 = xForBeat(c.startBeat);
+            const int x1 = juce::jmax(x0 + 3, xForBeat(c.endBeat()));
+            if (pt.x >= x0 && pt.x < x1)
+            {
+                outLane = r.laneIndex;
+                outSubTrack = r.subTrack;
+                outClipId = c.id;
+                outPattern = c.pattern;
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
 void TimelineCanvas::clearSelection()
 {
     selectedLane = -1;
@@ -1246,7 +1304,14 @@ void TimelineCanvas::deleteSelected()
                                               return std::find(ids.begin(), ids.end(), c.id) != ids.end();
                                           }),
                            next.end());
+                const bool nowEmpty = next.empty();
                 lane->setClips(std::move(next));
+                if (nowEmpty && lane->type == LaneType::tracker && lane->processor != nullptr
+                    && lane->activeSeqSlot.load() < 0)
+                {
+                    lane->processor->setArrangerPattern(-1);
+                    lane->processor->setArrangerIteration(-1);
+                }
             }
         }
     }
@@ -1671,6 +1736,22 @@ void TimelineCanvas::mouseDown(const juce::MouseEvent& event)
         }
         engine.setPositionBeats(std::round(beatAtX(event.x)));
         return;
+    }
+
+    {
+        int sLane = -1, sTrack = -1, sClipId = -1, sPat = -1;
+        if (hitTestSubLane(event.getPosition(), sLane, sTrack, sClipId, sPat))
+        {
+            clearSelection();
+            selectedSubLane = sLane;
+            selectedSubTrack = sTrack;
+            selectedSubClipId = sClipId;
+            selectedSubPattern = sPat;
+            grabKeyboardFocus();
+            repaint();
+            return;
+        }
+        clearSubSelection();
     }
 
     const auto hit = hitTest(event.getPosition());
@@ -2121,11 +2202,41 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
 {
     if (key == juce::KeyPress('c', juce::ModifierKeys::commandModifier, 0))
     {
+        if (selectedSubLane >= 0 && selectedSubTrack >= 0 && selectedSubPattern >= 0)
+        {
+            if (auto* lane = engine.getLane(selectedSubLane); lane != nullptr && lane->processor != nullptr)
+            {
+                const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                subClipboardCells.clear();
+                subClipboardCells.reserve(static_cast<size_t>(patLen));
+                for (int line = 0; line < patLen; ++line)
+                    subClipboardCells.push_back(lane->processor->getCell(selectedSubPattern, selectedSubTrack, line));
+                hasSubTrackClipboard = true;
+                return true;
+            }
+        }
         if (selectedLane >= 0 && selectedClipId >= 0)
             return engine.copyArrangerClipToClipboard(selectedLane, selectedClipId);
     }
     if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
     {
+        if (hasSubTrackClipboard && selectedSubLane >= 0 && selectedSubTrack >= 0 && selectedSubPattern >= 0)
+        {
+            if (auto* lane = engine.getLane(selectedSubLane); lane != nullptr && lane->processor != nullptr)
+            {
+                const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                const int copyCount = juce::jmin(patLen, static_cast<int>(subClipboardCells.size()));
+                for (int line = 0; line < copyCount; ++line)
+                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line,
+                                             subClipboardCells[static_cast<size_t>(line)]);
+                for (int line = copyCount; line < patLen; ++line)
+                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line,
+                                             FrankensteinAudioProcessor::Cell {});
+                engine.markDirty();
+                repaint();
+                return true;
+            }
+        }
         if (engine.hasClipClipboard())
         {
             const auto clipType = engine.getClipClipboardType();
@@ -2211,6 +2322,19 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
     }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
+        if (selectedSubLane >= 0 && selectedSubTrack >= 0 && selectedSubPattern >= 0)
+        {
+            if (auto* lane = engine.getLane(selectedSubLane); lane != nullptr && lane->processor != nullptr)
+            {
+                const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                for (int line = 0; line < patLen; ++line)
+                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line,
+                                             FrankensteinAudioProcessor::Cell {});
+                engine.markDirty();
+                repaint();
+                return true;
+            }
+        }
         deleteSelected();
         return true;
     }

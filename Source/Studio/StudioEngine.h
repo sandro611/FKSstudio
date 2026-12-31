@@ -494,6 +494,8 @@ public:
     void play();
     void stop();
     bool isPlaying() const { return playing.load(); }
+    void setTrackerViewActive(bool active) noexcept { trackerViewActive.store(active, std::memory_order_relaxed); }
+    bool isTrackerViewActive() const noexcept { return trackerViewActive.load(std::memory_order_relaxed); }
     void setRecordArmed(bool armed);
     bool isRecordArmed() const { return recordArmed.load(); }
     bool isRecording() const { return recording.load(); }
@@ -700,6 +702,7 @@ private:
     DustyDeckEngine dustyDeck;
 
     std::atomic<bool> playing { false };
+    std::atomic<bool> trackerViewActive { true };
     std::atomic<int> numScenes { defaultSequenceScenes };
     std::array<juce::String, maxSequenceSlots> sceneNames {};
     std::atomic<double> seqQuantizeBeats { 4.0 };

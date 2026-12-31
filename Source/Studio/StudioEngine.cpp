@@ -2234,6 +2234,11 @@ void StudioEngine::stop()
                 lane->seqSwitchBeat.store(-1.0);
                 lane->seqStartBeat.store(pend >= 0 ? juce::jmax(0.0, stopBeat) : 0.0);
             }
+            if (lane->type == LaneType::tracker && lane->processor != nullptr)
+            {
+                lane->processor->setArrangerPattern(-1);
+                lane->processor->setArrangerIteration(-1);
+            }
             lane->pendingAllNotesOff.store(true, std::memory_order_relaxed);
         }
     }
@@ -4085,6 +4090,17 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
         const int activeSeqIdx = lane->activeSeqSlot.load();
         const auto activeSeqSlot = activeSeqIdx >= 0 ? lane->getSequenceSlot(activeSeqIdx) : nullptr;
         const bool hasAnyClips = !clips->empty();
+        bool hasAnySeqSlots = false;
+        for (int s = 0; s < maxSequenceSlots; ++s)
+        {
+            if (auto slotPtr = lane->getSequenceSlot(s); slotPtr != nullptr && slotPtr->hasContent)
+            {
+                hasAnySeqSlots = true;
+                break;
+            }
+        }
+        const bool hasAnyTrackerCells = hasAnyClips || hasAnySeqSlots;
+        const bool trackerViewOn = trackerViewActive.load(std::memory_order_relaxed);
         const bool trackerRun = lane->processor->isRunEnabled();
 
         int done = 0;
@@ -4148,7 +4164,7 @@ void StudioEngine::renderChunk(float* const* out, int numOut, int offset, int co
                 lane->processor->setArrangerIteration(finalIter);
 
                 auto& info = lane->playHead.info;
-                const bool lanePlaying = isPlaying && (active != nullptr || !hasAnyClips || trackerRun);
+                const bool lanePlaying = isPlaying && (active != nullptr || (trackerViewOn && !hasAnyTrackerCells) || trackerRun);
                 info.setIsPlaying(lanePlaying);
                 info.setBpm(bpm);
                 info.setPpqPosition(active != nullptr

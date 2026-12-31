@@ -1991,6 +1991,11 @@ public:
         themeBox.setVisible(false);
         bgSlider.setVisible(false);
 
+        sequencesView.onOpenTrackerClip = [this](int lane, int pattern, int iter)
+        {
+            openLane(lane, pattern, iter);
+            showTracker(true);
+        };
         sequencesView.onPianoRollToggled = [this](bool)
         {
             if (sequencesView.isVisible())
@@ -2472,6 +2477,7 @@ private:
         const bool isPG        = (page == ActivePage::plasticgen);
         const bool isDD        = (page == ActivePage::dustydeck);
         showingTracker = isTracker;
+        engine.setTrackerViewActive(isTracker);
 
         arrangerBtn.setToggleState(isArranger, juce::dontSendNotification);
         seqBtn.setToggleState(isSequences, juce::dontSendNotification);

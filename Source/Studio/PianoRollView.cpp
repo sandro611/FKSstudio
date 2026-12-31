@@ -2262,6 +2262,9 @@ void PianoRollView::setTargetClip(int laneIndex, int clipId)
     }
     refreshHeader();
     grid.refreshSize();
+    grid.repaint();
+    velocityLane.repaint();
+    repaint();
 
     // Scroll vertically so middle C (C4 / note 60) sits near the center.
     const int midY = (Grid::highestNote - 60) * Grid::rowHeight;
@@ -2295,6 +2298,9 @@ void PianoRollView::setTargetSequenceSlot(int laneIndex, int slotIndex)
     }
     refreshHeader();
     grid.refreshSize();
+    grid.repaint();
+    velocityLane.repaint();
+    repaint();
 
     const int midY = (Grid::highestNote - 60) * Grid::rowHeight;
     viewport.setViewPosition(0, juce::jmax(0, midY - viewport.getHeight() / 2));
@@ -2471,14 +2477,34 @@ void PianoRollView::refreshHeader()
 {
     updateIterationButtons();
     auto* lane = engine.getLane(targetLane);
-    Clip clip;
-    if (lane == nullptr || findClipCopy(clip) == nullptr)
+    if (lane == nullptr)
     {
-        titleLabel.setText("PIANO ROLL  |  No cell selected", juce::dontSendNotification);
+        titleLabel.setText("PIANO ROLL  |  No lane selected", juce::dontSendNotification);
+        instBtn.setButtonText("INST: SELECT VST...");
+        vstUiBtn.setToggleState(false, juce::dontSendNotification);
         return;
     }
 
+    if (lane->fxRack.getNumSlots() > 0)
+    {
+        instBtn.setButtonText("INST: " + lane->fxRack.getPluginName(0));
+        vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
+    }
+    else
+    {
+        instBtn.setButtonText("INST: SELECT VST...");
+        vstUiBtn.setToggleState(false, juce::dontSendNotification);
+    }
+
     const char* kind = lane->type == LaneType::vst ? "VST" : "MIDI";
+    Clip clip;
+    if (findClipCopy(clip) == nullptr)
+    {
+        titleLabel.setText(juce::String(kind) + " PIANO ROLL  |  " + lane->name + "  |  No cell selected",
+                           juce::dontSendNotification);
+        return;
+    }
+
     if (targetSeqSlot >= 0)
     {
         titleLabel.setText(juce::String(kind) + " SEQ PIANO ROLL  |  " + lane->name
@@ -2493,16 +2519,6 @@ void PianoRollView::refreshHeader()
                            + "  |  Bar " + juce::String(bar)
                            + "  (" + juce::String(clip.lengthBeats) + " beats)",
                            juce::dontSendNotification);
-    }
-    if (lane->fxRack.getNumSlots() > 0)
-    {
-        instBtn.setButtonText("INST: " + lane->fxRack.getPluginName(0));
-        vstUiBtn.setToggleState(lane->fxRack.isEditorOpen(0), juce::dontSendNotification);
-    }
-    else
-    {
-        instBtn.setButtonText("INST: SELECT VST...");
-        vstUiBtn.setToggleState(false, juce::dontSendNotification);
     }
 }
 
@@ -3051,7 +3067,9 @@ void PianoRollView::modifyTargetClip(const std::function<void(Clip&)>& fn)
     }
     if (changed)
     {
+        engine.pushUndoSnapshot();
         lane->setClips(std::move(copy));
+        engine.markDirty();
         updateIterationButtons();
         if (onNotesChanged)
             onNotesChanged();

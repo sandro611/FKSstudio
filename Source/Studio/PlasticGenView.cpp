@@ -292,8 +292,13 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
                     variationSlider.setValue(static_cast<double>(pgLoaded.getPatternVariation()), juce::dontSendNotification);
                     cachedBlueprint = pgLoaded.getEditablePlan();
                     pgLoaded.runAnalysis(engine);
-                    brainStatusLabel.setText("Loaded: " + engine.getPlasticGen().getLoadedBrainName(),
-                                             juce::dontSendNotification);
+                    const auto bInfo = pgLoaded.getLoadedBrain();
+                    juce::String summary = "Loaded: " + bInfo.name
+                        + " (" + juce::String(bInfo.bpmMin) + "-" + juce::String(bInfo.bpmMax) + " BPM, "
+                        + juce::String(static_cast<int>(bInfo.arrangement.size())) + " sec, "
+                        + juce::String(bInfo.totalBars) + " bars, "
+                        + juce::String(bInfo.ruleCount) + " rules)";
+                    brainStatusLabel.setText(summary, juce::dontSendNotification);
                     clearBrainBtn.setEnabled(true);
                     repaint();
                 }
@@ -324,7 +329,15 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
                     f = f.withFileExtension(".pgbrain");
                 juce::String err;
                 if (engine.getPlasticGen().saveBrainFromProject(engine, f, f.getFileNameWithoutExtension(), err))
-                    brainStatusLabel.setText("Saved: " + f.getFileName(), juce::dontSendNotification);
+                {
+                    const auto planNow = engine.getPlasticGen().getEditablePlan();
+                    int barsNow = 0;
+                    for (const auto& s : planNow) barsNow += s.lengthBars;
+                    brainStatusLabel.setText("Saved v2: " + f.getFileName()
+                                             + " (" + juce::String(static_cast<int>(planNow.size())) + " sec, "
+                                             + juce::String(barsNow) + " bars)",
+                                             juce::dontSendNotification);
+                }
                 else
                     brainStatusLabel.setText("Error: " + err, juce::dontSendNotification);
             });

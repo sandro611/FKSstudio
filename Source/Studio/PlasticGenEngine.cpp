@@ -1559,6 +1559,7 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
     if (b.name.isEmpty())
         b.name = file.getFileNameWithoutExtension();
     b.genreName = obj->getProperty("genre").toString().trim();
+    b.moodName = obj->getProperty("mood").toString().trim();
     b.author = obj->getProperty("author").toString().trim();
 
     if (const auto bpmVar = obj->getProperty("bpmRange"); bpmVar.isArray() && bpmVar.size() >= 2)
@@ -1578,6 +1579,8 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
                 b.defaultIntensity = juce::jlimit(0, 100, static_cast<int>(cd->getProperty("intensity")));
             if (cd->hasProperty("patternVariation"))
                 b.defaultPatternVariation = juce::jlimit(0, 100, static_cast<int>(cd->getProperty("patternVariation")));
+            if (cd->hasProperty("moodIndex"))
+                b.defaultMood = juce::jlimit(0, 5, static_cast<int>(cd->getProperty("moodIndex")));
         }
     }
 
@@ -1609,6 +1612,10 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
             }
         }
         recomputePlanStartBars(b.arrangement);
+        int sumBars = 0;
+        for (const auto& s : b.arrangement)
+            sumBars += s.lengthBars;
+        b.totalBars = sumBars;
     }
 
     if (const auto rrVar = obj->getProperty("roleRules"); rrVar.isObject())
@@ -1636,8 +1643,15 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
                             rule.sourceSlot = ruleObj->hasProperty("sourceSlot")
                                                   ? juce::jlimit(-1, 7, static_cast<int>(ruleObj->getProperty("sourceSlot")))
                                                   : -1;
+                            rule.cycleMode = ruleObj->hasProperty("cycleMode")
+                                                 ? juce::jlimit(-1, 1, static_cast<int>(ruleObj->getProperty("cycleMode")))
+                                                 : -1;
+                            rule.useIterations = ruleObj->hasProperty("useIterations")
+                                                     ? static_cast<bool>(ruleObj->getProperty("useIterations"))
+                                                     : false;
                             b.roleRules[static_cast<size_t>(rIdx)][static_cast<size_t>(sIdx)] = rule;
                             b.hasRoleRule[static_cast<size_t>(rIdx)][static_cast<size_t>(sIdx)] = true;
+                            ++b.ruleCount;
                         }
                     }
                 }
@@ -1656,11 +1670,25 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
         loadedBrain = std::move(b);
         if (!loadedBrain.arrangement.empty())
             editablePlan = loadedBrain.arrangement;
+        int rolesSeen = 0;
+        for (int r = 0; r < 7; ++r)
+        {
+            bool anyRule = false;
+            for (int s = 0; s < 6; ++s)
+                if (loadedBrain.hasRoleRule[static_cast<size_t>(r)][static_cast<size_t>(s)])
+                    anyRule = true;
+            if (anyRule)
+                ++rolesSeen;
+        }
+        loadedBrain.activeRoleCount = rolesSeen;
+
         if (loadedBrain.hasComposerDefaults)
         {
             composeMode.store(static_cast<int>(loadedBrain.defaultComposeMode));
             intensityPercent.store(loadedBrain.defaultIntensity);
             patternVariationPercent.store(loadedBrain.defaultPatternVariation);
+            if (loadedBrain.defaultMood >= 0)
+                setMood(static_cast<Mood>(loadedBrain.defaultMood));
         }
     }
     return true;
@@ -1681,15 +1709,28 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
         plan = editablePlan;
     }
     if (plan.empty())
+    {
+        errorOut = "No arrangement sections in blueprint yet.";
         return false;
+    }
     recomputePlanStartBars(plan);
+
+    int totalBars = 0;
+    for (const auto& sec : plan)
+        totalBars += sec.lengthBars;
+
+    const auto mood = getMood();
+    const auto moodNames = getMoodNames();
+    const int moodIdx = juce::jlimit(0, juce::jmax(0, moodNames.size() - 1), static_cast<int>(mood));
 
     auto root = new juce::DynamicObject();
     root->setProperty("format", "pgbrain");
-    root->setProperty("version", 1);
+    root->setProperty("version", 2);
     root->setProperty("name", brainName.isNotEmpty() ? brainName : file.getFileNameWithoutExtension());
     root->setProperty("genre", prof.name);
+    root->setProperty("mood", moodNames.isEmpty() ? juce::String("Neutral") : moodNames[moodIdx]);
     root->setProperty("author", "FKSstudio User");
+    root->setProperty("savedAt", juce::Time::getCurrentTime().toISO8601(true));
 
     juce::Array<juce::var> bpmArr;
     bpmArr.add(juce::jlimit(40, 240, static_cast<int>(std::round(bpm - 4.0))));
@@ -1700,6 +1741,7 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
     cdObj->setProperty("mode", getComposeMode() == ComposeMode::Writer ? "writer" : "arranger");
     cdObj->setProperty("intensity", getIntensity());
     cdObj->setProperty("patternVariation", getPatternVariation());
+    cdObj->setProperty("moodIndex", moodIdx);
     root->setProperty("composerDefaults", juce::var(cdObj));
 
     auto tgt = new juce::DynamicObject();
@@ -1723,8 +1765,9 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
         tgt->setProperty("highMidRatio", static_cast<double>(prof.targetHighMidRatio));
         tgt->setProperty("airRatio", static_cast<double>(prof.targetAirRatio));
     }
-    tgt->setProperty("idealCrestDb", static_cast<double>(prof.idealCrestDb));
-    tgt->setProperty("maxLowMidMudDb", static_cast<double>(prof.maxLowMidMudDb));
+    const float measCrest = masterCrestDb.load();
+    tgt->setProperty("idealCrestDb", static_cast<double>(measCrest > 2.0f ? juce::jlimit(2.0f, 24.0f, measCrest) : prof.idealCrestDb));
+    tgt->setProperty("maxLowMidMudDb", static_cast<double>(sumLin > 0.001f ? juce::jlimit(-40.0f, -6.0f, lmDb) : prof.maxLowMidMudDb));
     tgt->setProperty("requiresTightMonoSub", prof.requiresTightMonoSub);
     root->setProperty("target", juce::var(tgt));
 
@@ -1738,7 +1781,7 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
     }
     root->setProperty("arrangement", arr);
 
-    // Infer roleRules directly from where cells actually exist on each lane
+    // Infer detailed roleRules from clip placement, pitch lift, velocity/gain, pre-drop mute, pattern slots, and iterations
     auto rr = new juce::DynamicObject();
     const int numLanes = juce::jmin(engine.getNumLanes(), kMaxLanes);
     const int roles[] = {
@@ -1749,35 +1792,142 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
         static_cast<int>(TrackRole::Vocals),
         static_cast<int>(TrackRole::FXAmbience)
     };
+    int totalActiveRoles = 0;
+    int totalRules = 0;
+
+    auto clipSignature = [](const Clip& c) -> juce::uint64
+    {
+        juce::uint64 h = 1469598103934665603ULL;
+        auto mix = [&](juce::uint64 v) { h ^= v; h *= 1099511628211ULL; };
+        mix(static_cast<juce::uint64>(c.pattern + 17));
+        mix(static_cast<juce::uint64>(c.midiNotes.size()));
+        for (size_t k = 0; k < juce::jmin<size_t>(c.midiNotes.size(), 16); ++k)
+        {
+            mix(static_cast<juce::uint64>(c.midiNotes[k].note + 1));
+            mix(static_cast<juce::uint64>(std::round(c.midiNotes[k].startBeat * 8.0)));
+        }
+        return h;
+    };
+
     for (int rInt : roles)
     {
         const auto role = static_cast<TrackRole>(rInt);
+
+        // First pass: role-wide baseline pitch, velocity, gain, and unique pattern slots
+        double basePitchSum = 0.0;
+        int basePitchCount = 0;
+        double baseVelSum = 0.0;
+        int baseVelCount = 0;
+        double baseGainSum = 0.0;
+        int baseGainCount = 0;
+        std::vector<juce::uint64> roleSignatures;
+
+        for (int i = 0; i < numLanes; ++i)
+        {
+            const auto* lane = engine.getLane(i);
+            if (lane == nullptr) continue;
+            if (inferRole(laneSlots[static_cast<size_t>(i)], lane->name) != role) continue;
+            if (auto clips = lane->getClips(); clips != nullptr)
+            {
+                for (const auto& c : *clips)
+                {
+                    baseGainSum += static_cast<double>(c.gain);
+                    ++baseGainCount;
+                    for (const auto& n : c.midiNotes)
+                    {
+                        basePitchSum += static_cast<double>(n.note);
+                        ++basePitchCount;
+                        baseVelSum += static_cast<double>(n.velocity);
+                        ++baseVelCount;
+                    }
+                    const auto sig = clipSignature(c);
+                    if (std::find(roleSignatures.begin(), roleSignatures.end(), sig) == roleSignatures.end()
+                        && roleSignatures.size() < 8)
+                        roleSignatures.push_back(sig);
+                }
+            }
+        }
+        const double basePitchAvg = basePitchCount > 0 ? (basePitchSum / basePitchCount) : 60.0;
+        const double baseVelAvg = baseVelCount > 0 ? (baseVelSum / baseVelCount) : 100.0;
+        const double baseGainAvg = baseGainCount > 0 ? (baseGainSum / baseGainCount) : 1.0;
+
         auto secMap = new juce::DynamicObject();
         for (int sInt = 0; sInt < 6; ++sInt)
         {
             const auto secType = static_cast<ComposeSectionType>(sInt);
             int seen = 0;
             int activeCount = 0;
+            int preDropMuteVotes = 0;
+            int preDropEligible = 0;
+            double secPitchSum = 0.0;
+            int secPitchCount = 0;
+            double secVelSum = 0.0;
+            int secVelCount = 0;
+            double secGainSum = 0.0;
+            int secGainCount = 0;
+            int iterCountSeen = 0;
+            int cycleModeVotes[2] = { 0, 0 };
+            int slotVotes[8] = {};
+
             for (const auto& spec : plan)
             {
                 if (spec.type != secType) continue;
                 const int secStart = spec.startBar * bpb;
                 const int secEnd = (spec.startBar + spec.lengthBars) * bpb;
+                const int lastBarStart = secEnd - bpb;
+
                 for (int i = 0; i < numLanes; ++i)
                 {
                     const auto* lane = engine.getLane(i);
                     if (lane == nullptr) continue;
                     if (inferRole(laneSlots[static_cast<size_t>(i)], lane->name) != role) continue;
                     ++seen;
+                    bool laneActiveInSec = false;
+                    bool laneActiveLastBar = false;
                     if (auto clips = lane->getClips(); clips != nullptr)
                     {
                         for (const auto& c : *clips)
                         {
                             if (c.startBeat < secEnd && (c.startBeat + c.lengthBeats) > secStart)
                             {
-                                ++activeCount;
-                                break;
+                                laneActiveInSec = true;
+                                if ((c.startBeat + c.lengthBeats) > lastBarStart)
+                                    laneActiveLastBar = true;
+
+                                secGainSum += static_cast<double>(c.gain);
+                                ++secGainCount;
+                                for (const auto& n : c.midiNotes)
+                                {
+                                    secPitchSum += static_cast<double>(n.note);
+                                    ++secPitchCount;
+                                    secVelSum += static_cast<double>(n.velocity);
+                                    ++secVelCount;
+                                }
+                                for (int it = 0; it < Clip::iterationCount; ++it)
+                                    if (c.iterationCustom[static_cast<size_t>(it)])
+                                        ++iterCountSeen;
+                                const int cm = juce::jlimit(0, 1, c.iterationCycleMode);
+                                ++cycleModeVotes[cm];
+
+                                const auto sig = clipSignature(c);
+                                auto itSig = std::find(roleSignatures.begin(), roleSignatures.end(), sig);
+                                if (itSig != roleSignatures.end())
+                                {
+                                    const size_t sIdx = static_cast<size_t>(std::distance(roleSignatures.begin(), itSig));
+                                    if (sIdx < 8)
+                                        ++slotVotes[sIdx];
+                                }
                             }
+                        }
+                    }
+                    if (laneActiveInSec)
+                    {
+                        ++activeCount;
+                        if (secType == ComposeSectionType::Build && spec.lengthBars > 1)
+                        {
+                            ++preDropEligible;
+                            if (!laneActiveLastBar)
+                                ++preDropMuteVotes;
                         }
                     }
                 }
@@ -1785,22 +1935,64 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
             if (seen > 0)
             {
                 const bool isActive = (activeCount * 2 >= seen);
+                const bool octaveLift = isActive && (secPitchCount >= 4) && ((secPitchSum / secPitchCount) - basePitchAvg >= 9.0);
+                const bool preDropMute = isActive && (preDropEligible > 0) && (preDropMuteVotes * 2 >= preDropEligible);
+
+                double gainScale = isActive ? 1.0 : 0.0;
+                if (isActive)
+                {
+                    if (secVelCount >= 4 && baseVelAvg > 1.0)
+                        gainScale = juce::jlimit(0.5, 1.5, (secVelSum / secVelCount) / baseVelAvg);
+                    else if (secGainCount > 0 && baseGainAvg > 0.05)
+                        gainScale = juce::jlimit(0.5, 1.5, (secGainSum / secGainCount) / baseGainAvg);
+                }
+
+                int bestSlot = -1;
+                int bestVotes = 0;
+                if (isActive && roleSignatures.size() > 1)
+                {
+                    for (int k = 0; k < static_cast<int>(roleSignatures.size()); ++k)
+                    {
+                        if (slotVotes[k] > bestVotes)
+                        {
+                            bestVotes = slotVotes[k];
+                            bestSlot = k;
+                        }
+                    }
+                }
+
+                const int preferredCycleMode = (cycleModeVotes[1] > cycleModeVotes[0]) ? 1 : (cycleModeVotes[0] > 0 ? 0 : -1);
+
                 auto ruleObj = new juce::DynamicObject();
                 ruleObj->setProperty("active", isActive);
                 ruleObj->setProperty("buildHpf", isActive && (secType == ComposeSectionType::Build));
-                ruleObj->setProperty("octaveLift", false);
-                ruleObj->setProperty("preDropMute", isActive && secType == ComposeSectionType::Build && role == TrackRole::KickDrums);
-                ruleObj->setProperty("gainScale", isActive ? 1.0 : 0.0);
-                ruleObj->setProperty("sourceSlot", -1);
+                ruleObj->setProperty("octaveLift", octaveLift);
+                ruleObj->setProperty("preDropMute", preDropMute);
+                ruleObj->setProperty("gainScale", gainScale);
+                ruleObj->setProperty("sourceSlot", bestSlot);
+                ruleObj->setProperty("cycleMode", preferredCycleMode);
+                ruleObj->setProperty("useIterations", iterCountSeen > 0);
                 secMap->setProperty(sectionKeyFromEnum(secType), juce::var(ruleObj));
+                ++totalRules;
             }
         }
         if (secMap->getProperties().size() > 0)
+        {
             rr->setProperty(roleKeyFromEnum(role), juce::var(secMap));
+            ++totalActiveRoles;
+        }
         else
             delete secMap;
     }
     root->setProperty("roleRules", juce::var(rr));
+
+    auto statsObj = new juce::DynamicObject();
+    statsObj->setProperty("sections", static_cast<int>(plan.size()));
+    statsObj->setProperty("totalBars", totalBars);
+    statsObj->setProperty("activeRoles", totalActiveRoles);
+    statsObj->setProperty("rules", totalRules);
+    statsObj->setProperty("lanes", numLanes);
+    root->setProperty("stats", juce::var(statsObj));
 
     const juce::String jsonText = juce::JSON::toString(juce::var(root), false);
     if (!file.replaceWithText(jsonText))
@@ -1988,6 +2180,7 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
             uint8_t flags = computeMaskForRole(genre, mood, role, spec.type, occ);
             float brainGainScale = 1.0f;
             int brainSourceSlot = -1;
+            int brainCycleMode = -1;
             if (activeBrain.valid)
             {
                 const int rIdx = juce::jlimit(0, 6, static_cast<int>(role));
@@ -2002,6 +2195,7 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     if (rule.preDropMute) flags |= SectionFlags::PreDropMute;
                     brainGainScale = juce::jlimit(0.0f, 2.0f, rule.gainScale);
                     brainSourceSlot = rule.sourceSlot;
+                    brainCycleMode = rule.cycleMode;
                 }
             }
             const int secStartBeat = spec.startBar * bpb;
@@ -2143,6 +2337,8 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     c.id = nextId++;
                     c.startBeat = beat;
                     c.lengthBeats = juce::jmin(srcLen, secEndBeat - beat);
+                    if (brainCycleMode >= 0)
+                        c.iterationCycleMode = juce::jlimit(0, 1, brainCycleMode);
 
                     // Trim, transpose, and velocity-ramp both main and custom iteration MIDI notes.
                     const double maxLen = static_cast<double>(c.lengthBeats);
