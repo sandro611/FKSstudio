@@ -2058,6 +2058,10 @@ public:
             openLane(lane, -1);
             showTracker(true);
         };
+        arranger.onOpenDustyDeck = [this]
+        {
+            showPage(ActivePage::dustydeck);
+        };
         arranger.onOpenClip = [this](int lane, int pattern, int iter)
         {
             openLane(lane, pattern, iter);

@@ -169,6 +169,7 @@ public:
     std::function<void(int lane)> onLaneSelected;
     std::function<void(int lane, int subTrack)> onSubLaneSelected;
     std::function<void(int lane)> onEditLane;
+    std::function<void()> onOpenDustyDeck;
     std::function<void(int lane, int clipId)> onOpenMidiClip;
     std::function<void(int lane, int clipId)> onOpenAudioClip;
 
@@ -223,6 +224,7 @@ public:
     std::function<void(int lane, int clipId)> onOpenMidiClip;
     std::function<void(int lane, int clipId)> onOpenAudioClip;
     std::function<void(int lane)> onEditLane;
+    std::function<void()> onOpenDustyDeck;
 
 private:
     StudioEngine& engine;

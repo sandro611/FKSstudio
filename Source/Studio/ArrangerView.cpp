@@ -441,7 +441,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
             g.setColour(colour);
             g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
             juce::String title;
-            if (laneObject->type == LaneType::audio)
+            if (laneObject->type == LaneType::audio || laneObject->type == LaneType::dusty)
             {
                 title = c.audioFile.existsAsFile() ? c.audioFile.getFileNameWithoutExtension() : "AUDIO CELL";
                 if (c.reverse) title += " [REV]";
@@ -505,7 +505,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
                     }
                 }
             }
-            else if (laneObject->type == LaneType::audio && c.audioData != nullptr && c.audioData->getNumSamples() > 0)
+            else if ((laneObject->type == LaneType::audio || laneObject->type == LaneType::dusty) && c.audioData != nullptr && c.audioData->getNumSamples() > 0)
             {
                 const auto waveArea = area.reduced(4.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(11.0f);
                 const int total = c.audioData->getNumSamples();
@@ -607,7 +607,7 @@ void TimelineCanvas::paint(juce::Graphics& g)
             }
 
             // 4 Clip Iteration squares underneath tracker, midi, and vst clip rectangles.
-            if (laneObject->type == LaneType::audio)
+            if (laneObject->type == LaneType::audio || laneObject->type == LaneType::dusty)
                 continue;
             const double playBeat = engine.getPositionBeats();
             const bool isPlayingClip = engine.isPlaying()
@@ -2564,6 +2564,12 @@ void LaneHeaders::rebuild()
                     onOpenMidiClip(i, targetClipId);
             };
         }
+        else if (lane->type == LaneType::dusty)
+        {
+            header->edit.setSymbol(SymbolButton::Symbol::dustyDeck);
+            header->edit.setTooltip("Open Dusty Deck");
+            header->edit.onClick = [this] { if (onOpenDustyDeck) onOpenDustyDeck(); };
+        }
         else
         {
             header->edit.setSymbol(SymbolButton::Symbol::trackerEdit);
@@ -3142,6 +3148,7 @@ ArrangerView::ArrangerView(StudioEngine& engineToUse)
         resized();
     };
     headers.onEditLane = [this](int lane) { if (onEditLane) onEditLane(lane); };
+    headers.onOpenDustyDeck = [this] { if (onOpenDustyDeck) onOpenDustyDeck(); };
     headers.onOpenMidiClip = [this](int lane, int clipId) { if (onOpenMidiClip) onOpenMidiClip(lane, clipId); };
     headers.onOpenAudioClip = [this](int lane, int clipId) { if (onOpenAudioClip) onOpenAudioClip(lane, clipId); };
 

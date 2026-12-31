@@ -1167,7 +1167,7 @@ int StudioEngine::addDustyLanes()
 bool StudioEngine::loadAudioClip(int laneIndex, int startBeat, const juce::File& file)
 {
     auto* lane = getLane(laneIndex);
-    if (lane == nullptr || lane->type != LaneType::audio || !file.existsAsFile())
+    if (lane == nullptr || (lane->type != LaneType::audio && lane->type != LaneType::dusty) || !file.existsAsFile())
         return false;
 
     std::unique_ptr<juce::AudioFormatReader> reader(audioFormatManager.createReaderFor(file));
@@ -1758,7 +1758,7 @@ bool StudioEngine::startLaneAudioWriter(Lane& lane, const juce::String& filePref
     while (wavFile.existsAsFile())
         wavFile = recordingsDir.getChildFile(filePrefix + "_" + stamp + "_" + juce::String(suffix++) + ".wav");
 
-    const int channels = lane.audioInputStereo.load() ? 2 : 1;
+    const int channels = (lane.type == LaneType::dusty || lane.audioInputStereo.load()) ? 2 : 1;
     auto outStream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream());
     if (outStream == nullptr)
         return false;
@@ -2230,6 +2230,14 @@ void StudioEngine::play()
                     else
                         lane->recordActive.store(false);
                 }
+                else if (lane->type == LaneType::dusty)
+                {
+                    const juce::String prefix = "dusty_lane" + juce::String(static_cast<int>(li) + 1);
+                    if (startLaneAudioWriter(*lane, prefix, sr))
+                        lane->recordActive.store(true);
+                    else
+                        lane->recordActive.store(false);
+                }
                 else if (lane->type == LaneType::midi || lane->type == LaneType::vst)
                 {
                     lane->recMidiEvents.reserve(8192);
@@ -2313,7 +2321,7 @@ void StudioEngine::finalizeRecording(double stopBeat)
 
         lane->recordActive.store(false);
 
-        if (lane->type == LaneType::audio)
+        if (lane->type == LaneType::audio || lane->type == LaneType::dusty)
         {
             std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
             juce::File wavFile;
@@ -3320,6 +3328,17 @@ void StudioEngine::audioDeviceIOCallbackWithContext(const float* const* inData, 
                 lane->lastLivePeak.store(juce::jmax(part.getMagnitude(0, 0, numSamples),
                                                     part.getMagnitude(1, 0, numSamples)),
                                          std::memory_order_relaxed);
+
+                if (playing.load(std::memory_order_relaxed) && lane->recordActive.load(std::memory_order_relaxed))
+                {
+                    const juce::SpinLock::ScopedTryLockType recScoped(lane->recLock);
+                    if (recScoped.isLocked() && lane->recThreadedWriter != nullptr && numSamples > 0)
+                    {
+                        const float* chans[2] = { part.getReadPointer(0), part.getReadPointer(1) };
+                        lane->recThreadedWriter->write(chans, numSamples);
+                        lane->recAudioSamples += numSamples;
+                    }
+                }
 
                 const bool audible = !lane->mute.load() && (!anySoloForDusty || lane->solo.load());
                 if (audible)
