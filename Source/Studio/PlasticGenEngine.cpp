@@ -1765,7 +1765,7 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
         tgt->setProperty("highMidRatio", static_cast<double>(prof.targetHighMidRatio));
         tgt->setProperty("airRatio", static_cast<double>(prof.targetAirRatio));
     }
-    const float measCrest = masterCrestDb.load();
+    const float measCrest = (sumLin > 0.001f) ? (masterPeakDb.load() - masterRmsDb.load()) : 0.0f;
     tgt->setProperty("idealCrestDb", static_cast<double>(measCrest > 2.0f ? juce::jlimit(2.0f, 24.0f, measCrest) : prof.idealCrestDb));
     tgt->setProperty("maxLowMidMudDb", static_cast<double>(sumLin > 0.001f ? juce::jlimit(-40.0f, -6.0f, lmDb) : prof.maxLowMidMudDb));
     tgt->setProperty("requiresTightMonoSub", prof.requiresTightMonoSub);
@@ -2101,7 +2101,7 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                 {
                     starter.selectedIteration = -1; // Main cell
                     starter.iterationAutoCycle = false;
-                    starter.iterationCycleMode = (role == TrackRole::Drums || role == TrackRole::Bass) ? 1 : 0;
+                    starter.iterationCycleMode = (role == TrackRole::KickDrums || role == TrackRole::BassSub) ? 1 : 0;
                     if (variation01 >= 0.20f)
                     {
                         for (int it = 0; it < Clip::iterationCount; ++it)
