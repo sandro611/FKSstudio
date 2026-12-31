@@ -2218,6 +2218,47 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
         if (selectedLane >= 0 && selectedClipId >= 0)
             return engine.copyArrangerClipToClipboard(selectedLane, selectedClipId);
     }
+    if (key == juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (!subUndoStack.empty())
+        {
+            auto entry = std::move(subUndoStack.back());
+            subUndoStack.pop_back();
+            if (auto* lane = engine.getLane(entry.lane); lane != nullptr && lane->processor != nullptr)
+            {
+                const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                const int count = juce::jmin(patLen, static_cast<int>(entry.before.size()));
+                for (int line = 0; line < count; ++line)
+                    lane->processor->setCell(entry.pattern, entry.subTrack, line,
+                                             entry.before[static_cast<size_t>(line)]);
+                subRedoStack.push_back(std::move(entry));
+                engine.markDirty();
+                repaint();
+                return true;
+            }
+        }
+    }
+    if (key == juce::KeyPress('y', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+    {
+        if (!subRedoStack.empty())
+        {
+            auto entry = std::move(subRedoStack.back());
+            subRedoStack.pop_back();
+            if (auto* lane = engine.getLane(entry.lane); lane != nullptr && lane->processor != nullptr)
+            {
+                const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                const int count = juce::jmin(patLen, static_cast<int>(entry.after.size()));
+                for (int line = 0; line < count; ++line)
+                    lane->processor->setCell(entry.pattern, entry.subTrack, line,
+                                             entry.after[static_cast<size_t>(line)]);
+                subUndoStack.push_back(std::move(entry));
+                engine.markDirty();
+                repaint();
+                return true;
+            }
+        }
+    }
     if (key == juce::KeyPress('v', juce::ModifierKeys::commandModifier, 0))
     {
         if (hasSubTrackClipboard && selectedSubLane >= 0 && selectedSubTrack >= 0 && selectedSubPattern >= 0)
@@ -2225,13 +2266,32 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
             if (auto* lane = engine.getLane(selectedSubLane); lane != nullptr && lane->processor != nullptr)
             {
                 const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                SubTrackUndoEntry undo;
+                undo.lane = selectedSubLane;
+                undo.pattern = selectedSubPattern;
+                undo.subTrack = selectedSubTrack;
+                undo.before.reserve(static_cast<size_t>(patLen));
+                undo.after.reserve(static_cast<size_t>(patLen));
+                for (int line = 0; line < patLen; ++line)
+                    undo.before.push_back(lane->processor->getCell(selectedSubPattern, selectedSubTrack, line));
+
                 const int copyCount = juce::jmin(patLen, static_cast<int>(subClipboardCells.size()));
                 for (int line = 0; line < copyCount; ++line)
-                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line,
-                                             subClipboardCells[static_cast<size_t>(line)]);
+                {
+                    const auto cell = subClipboardCells[static_cast<size_t>(line)];
+                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line, cell);
+                    undo.after.push_back(cell);
+                }
                 for (int line = copyCount; line < patLen; ++line)
-                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line,
-                                             FrankensteinAudioProcessor::Cell {});
+                {
+                    const FrankensteinAudioProcessor::Cell empty {};
+                    lane->processor->setCell(selectedSubPattern, selectedSubTrack, line, empty);
+                    undo.after.push_back(empty);
+                }
+                if (subUndoStack.size() >= 32)
+                    subUndoStack.erase(subUndoStack.begin());
+                subUndoStack.push_back(std::move(undo));
+                subRedoStack.clear();
                 engine.markDirty();
                 repaint();
                 return true;
@@ -2327,9 +2387,22 @@ bool TimelineCanvas::keyPressed(const juce::KeyPress& key)
             if (auto* lane = engine.getLane(selectedSubLane); lane != nullptr && lane->processor != nullptr)
             {
                 const int patLen = juce::jmax(1, lane->processor->getPatternLength());
+                SubTrackUndoEntry undo;
+                undo.lane = selectedSubLane;
+                undo.pattern = selectedSubPattern;
+                undo.subTrack = selectedSubTrack;
+                undo.before.reserve(static_cast<size_t>(patLen));
+                undo.after.resize(static_cast<size_t>(patLen));
                 for (int line = 0; line < patLen; ++line)
+                {
+                    undo.before.push_back(lane->processor->getCell(selectedSubPattern, selectedSubTrack, line));
                     lane->processor->setCell(selectedSubPattern, selectedSubTrack, line,
                                              FrankensteinAudioProcessor::Cell {});
+                }
+                if (subUndoStack.size() >= 32)
+                    subUndoStack.erase(subUndoStack.begin());
+                subUndoStack.push_back(std::move(undo));
+                subRedoStack.clear();
                 engine.markDirty();
                 repaint();
                 return true;

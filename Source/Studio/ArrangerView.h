@@ -110,6 +110,16 @@ private:
     int selectedSubPattern = -1;
     bool hasSubTrackClipboard = false;
     std::vector<FrankensteinAudioProcessor::Cell> subClipboardCells;
+    struct SubTrackUndoEntry
+    {
+        int lane = -1;
+        int pattern = -1;
+        int subTrack = -1;
+        std::vector<FrankensteinAudioProcessor::Cell> before;
+        std::vector<FrankensteinAudioProcessor::Cell> after;
+    };
+    std::vector<SubTrackUndoEntry> subUndoStack;
+    std::vector<SubTrackUndoEntry> subRedoStack;
     bool hitTestSubLane(juce::Point<int> pt, int& outLane, int& outSubTrack,
                         int& outClipId, int& outPattern) const;
     void clearSubSelection();
