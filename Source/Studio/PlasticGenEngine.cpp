@@ -1801,7 +1801,7 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
         auto mix = [&](juce::uint64 v) { h ^= v; h *= 1099511628211ULL; };
         mix(static_cast<juce::uint64>(c.pattern + 17));
         mix(static_cast<juce::uint64>(c.midiNotes.size()));
-        for (size_t k = 0; k < juce::jmin<size_t>(c.midiNotes.size(), 16); ++k)
+        for (size_t k = 0; k < std::min<size_t>(c.midiNotes.size(), 16); ++k)
         {
             mix(static_cast<juce::uint64>(c.midiNotes[k].note + 1));
             mix(static_cast<juce::uint64>(std::round(c.midiNotes[k].startBeat * 8.0)));
