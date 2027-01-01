@@ -920,6 +920,8 @@ public:
     void selectAlgo(int a)
     {
         a = std::clamp(a, 0, static_cast<int>(kAlgoCount) - 1);
+        if (eng == nullptr)
+            eng = &st;
         if (a == algo || eng->isRunning())
             return;
         algo = a;
@@ -1162,7 +1164,7 @@ public:
         else if (wS > wTarget)
             wS = std::max(wTarget, wS - xfStep);
 
-        if (wTarget < 0.5f && wS <= 0.0f && eng->isRunning())
+        if (wTarget < 0.5f && wS <= 0.0f && eng->isRunning() && (np.timeMode == 0 || useWarpEngine()))
             eng->stop();
 
         const float outLeft = dl * (1.0f - wS) + sl * wS;
@@ -1264,11 +1266,50 @@ private:
             beginStretch(pos);
     }
 
+    bool useWarpEngine() const noexcept
+    {
+        return np.stretchAlgo == kAlgoWarper || eng == nullptr;
+    }
+
+    double computeTimeSpeed() const noexcept
+    {
+        double t;
+        if (np.timeMode == 2)
+        {
+            const double lines = static_cast<double>(std::max(1, np.fitLines));
+            t = static_cast<double>(std::max(1, np.regionEnd - np.regionStart)) / (lines * std::max(1.0, framesPerLine));
+        }
+        else
+        {
+            const double hostBpm = 60.0 * np.hostSampleRate / (kLinesPerBeat * std::max(1.0, framesPerLine));
+            t = srRatio * (np.sampleBpm > 0.0 ? hostBpm / np.sampleBpm : 1.0);
+        }
+        return std::clamp(t / std::max(0.03125, rate), 0.02, 32.0);
+    }
+
     void restartWarp(double from)
     {
-        if (!warp.isAllocated() || np.src.left == nullptr || np.src.right == nullptr || np.sliceEnd - np.sliceStart < 2)
+        if (np.src.left == nullptr || np.src.right == nullptr || np.sliceEnd - np.sliceStart < 2)
             return;
-        warp.start(np.src, np.sliceStart, np.sliceEnd, loop, backwards, from);
+
+        if (useWarpEngine())
+        {
+            if (!warp.isAllocated())
+                return;
+            warp.start(np.src, np.sliceStart, np.sliceEnd, loop, backwards, from);
+            return;
+        }
+
+        if (tables == nullptr)
+            return;
+        eng->start(tables, StretchTables::kMinLog2 + windowIndex + (np.hostSampleRate >= 88000.0 ? 1 : 0),
+                   np.src, np.sliceStart, np.sliceEnd, loop, backwards, from, rate, stretchSeed);
+        const double speed = computeTimeSpeed();
+        eng->setStretch(std::clamp(1.0 / speed, 0.03125, 50.0), false);
+        eng->setRate(rate);
+        eng->setBlur(stretchBlur);
+        eng->setMono(stretchMono);
+        stretchSeed = stretchSeed * 1664525u + 1013904223u;
     }
 
     float trimFade(int idx) const
@@ -1285,24 +1326,55 @@ private:
 
     void renderWarp(float& l, float& r)
     {
-        double t;
-        if (np.timeMode == 2)
+        if (np.src.left == nullptr || np.src.right == nullptr || np.src.frames < 2 || np.sliceEnd - np.sliceStart < 2)
         {
-            const double lines = static_cast<double>(std::max(1, np.fitLines));
-            t = static_cast<double>(std::max(1, np.regionEnd - np.regionStart)) / (lines * std::max(1.0, framesPerLine));
-        }
-        else
-        {
-            const double hostBpm = 60.0 * np.hostSampleRate / (kLinesPerBeat * std::max(1.0, framesPerLine));
-            t = srRatio * (np.sampleBpm > 0.0 ? hostBpm / np.sampleBpm : 1.0);
-        }
-
-        const double speed = std::clamp(t / rate, 0.02, 32.0);
-        warp.render(l, r, rate, speed);
-
-        pos = warp.position();
-        if (warp.isFinished())
+            l = r = 0.0f;
             directDone = true;
+            return;
+        }
+
+        const double speed = computeTimeSpeed();
+
+        if (useWarpEngine())
+        {
+            if (!warp.isAllocated())
+            {
+                l = r = 0.0f;
+                directDone = true;
+                return;
+            }
+            warp.render(l, r, rate, speed);
+            pos = warp.position();
+            if (warp.isFinished())
+                directDone = true;
+        }
+        else if (wTarget < 0.5f && wS <= 0.0f)
+        {
+            if (eng == nullptr || !eng->isAllocated())
+            {
+                l = r = 0.0f;
+                directDone = true;
+                return;
+            }
+            if (!eng->isRunning())
+            {
+                restartWarp(pos);
+                if (!eng->isRunning())
+                {
+                    l = r = 0.0f;
+                    directDone = true;
+                    return;
+                }
+            }
+            eng->setStretch(std::clamp(1.0 / speed, 0.03125, 50.0), false);
+            eng->setRate(rate);
+            eng->setBlur(stretchBlur);
+            eng->setMono(stretchMono);
+            eng->render(l, r);
+            pos = eng->currentPosition();
+            if (eng->isFinished())
+                directDone = true;
+        }
 
         const float fade = trimFade(std::clamp(static_cast<int>(pos), np.sliceStart, np.sliceEnd - 1));
         l *= fade;

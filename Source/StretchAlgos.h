@@ -134,6 +134,17 @@ private:
 
     void synthesiseHop()
     {
+        if (hop <= 0 || grainSize < hop * 2
+            || static_cast<int>(outBuf[0].size()) < hop
+            || static_cast<int>(outBuf[1].size()) < hop
+            || static_cast<int>(win.size()) < grainSize
+            || static_cast<int>(prevTailL.size()) < hop
+            || static_cast<int>(prevTailR.size()) < hop)
+        {
+            finished = true;
+            running = false;
+            return;
+        }
         // Search around current pos for the offset that best matches the previous tail.
         double bestOffset = 0.0;
         if (static_cast<int>(prevTailL.size()) >= hop && static_cast<int>(prevTailR.size()) >= hop)
@@ -248,7 +259,8 @@ public:
             return;
         }
         tables = t;
-        size = (tables != nullptr) ? &tables->size(log2Size) : nullptr;
+        const int clampedLog2 = std::clamp(log2Size, StretchTables::kMinLog2, StretchTables::kMaxLog2);
+        size = (tables != nullptr) ? &tables->size(clampedLog2) : nullptr;
         src = s;
         rStart = std::max(0, regionStart);
         rEnd = std::max(rStart + 1, std::min(regionEnd, src.frames));
@@ -267,6 +279,12 @@ public:
                 const double base = std::max(0.0, 1.0 - x * x);
                 paulWin[static_cast<size_t>(i)] = static_cast<float>(std::pow(base, 1.25));
             }
+        }
+        if (size == nullptr || n <= 0 || half <= 0 || half > static_cast<int>(tailBuf[0].size()))
+        {
+            running = false;
+            finished = true;
+            return;
         }
         std::fill(tailBuf[0].begin(), tailBuf[0].begin() + half, 0.0f);
         std::fill(tailBuf[1].begin(), tailBuf[1].begin() + half, 0.0f);
@@ -336,6 +354,15 @@ private:
 
     void synthesiseHop()
     {
+        if (tables == nullptr || size == nullptr || n <= 0 || half <= 0
+            || n > static_cast<int>(paulWin.size())
+            || half > static_cast<int>(outBuf[0].size())
+            || half > static_cast<int>(tailBuf[0].size()))
+        {
+            finished = true;
+            running = false;
+            return;
+        }
         constexpr int phaseMask = StretchTables::kPhaseSteps - 1;
         for (int c = 0; c < 2; ++c)
         {
@@ -481,7 +508,7 @@ public:
         const double pi = 3.14159265358979323846;
         for (auto& g : grains)
         {
-            if (!g.active) continue;
+            if (!g.active || g.length <= 0) { g.active = false; continue; }
             const double t = static_cast<double>(g.age) / static_cast<double>(g.length);
             const float env = static_cast<float>(0.5 * (1.0 - std::cos(2.0 * pi * t))) * 0.42f;
             const float gl = readSample(0, g.pos);

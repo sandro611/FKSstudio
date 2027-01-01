@@ -1429,7 +1429,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     setupLabel(stretchAlgoLabel, "STRETCH");
     stretchAlgoBox.addItemList(FrankensteinAudioProcessor::stretchAlgorithmNames(), 1);
     styleCombo(stretchAlgoBox);
-    stretchAlgoBox.setTooltip("Per-track time-stretching algorithm used by the S command");
+    stretchAlgoBox.setTooltip("Master time-stretching algorithm for TIME modes (Keep tempo / Fit to lines) and S command. Default: Warper.");
     stretchAlgoBox.setSelectedId(ft::kAlgoWarper + 1, juce::dontSendNotification);
     addAndMakeVisible(stretchAlgoBox);
 
@@ -3347,7 +3347,7 @@ void FrankensteinAudioProcessorEditor::showManual()
         "1. TRANSPORT & HEADER\n"
         "  RUN / Host Sync     Starts/stops playback or syncs to the DAW/Studio playhead.\n"
         "  CELL CHANGE         Free (immediate) or quantized switching between cells.\n"
-        "  TIME SIG / STRETCH  Choose time signature and time-stretch algorithm (Warper, etc.).\n"
+        "  TIME SIG / STRETCH  Choose time signature and master time-stretch algorithm (Warper default, Paulstretch, WSOLA, Signalsmith, Paulstretch+, Granular, ESOLA).\n"
         "  PATTERN / LINES     Select pattern 01-16 and pattern length (up to 64 lines).\n"
         "  TEMPO / MASTER      Project BPM and master output gain.\n"
         "  UNDO / REDO         15-step undo/redo (Ctrl+Z / Ctrl+Y).\n"
