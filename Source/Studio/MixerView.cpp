@@ -690,6 +690,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int
                 lane->subTrackGain[static_cast<size_t>(subTrackIndex)].store(g, std::memory_order_relaxed);
             else
                 lane->gain.store(g);
+            engine.markDirty();
         }
         updateGainLabel();
     };
@@ -715,6 +716,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int
                 lane->subTrackMono[static_cast<size_t>(subTrackIndex)].store(isMono, std::memory_order_relaxed);
             else
                 lane->mono.store(isMono);
+            engine.markDirty();
         }
     };
     monoBtn.setLookAndFeel(&compactRectLnf());
@@ -736,6 +738,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int
                     lane->subTrackPan[static_cast<size_t>(subTrackIndex)].store(p, std::memory_order_relaxed);
                 else
                     lane->pan.store(p);
+                engine.markDirty();
             }
         };
         addAndMakeVisible(panKnob);
@@ -749,6 +752,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int
                     lane->processor->setTrackMuted(subTrackIndex, muteBtn.getToggleState());
                 else if (!isSubTrack())
                     lane->mute.store(muteBtn.getToggleState());
+                engine.markDirty();
             }
         };
         muteBtn.setLookAndFeel(&compactRectLnf());
@@ -763,6 +767,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int
                     lane->processor->setTrackSoloed(subTrackIndex, soloBtn.getToggleState());
                 else if (!isSubTrack())
                     lane->solo.store(soloBtn.getToggleState());
+                engine.markDirty();
             }
         };
         soloBtn.setLookAndFeel(&compactRectLnf());

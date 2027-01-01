@@ -2958,7 +2958,10 @@ public:
             if (result == 1)
                 saveProject(true);
             else if (result == 2)
-                juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            {
+                allowQuitWithoutPrompt = true;
+                juce::JUCEApplication::getInstance()->quit();
+            }
         };
         showStartupOverlay();
         startTimerHz(20);
@@ -3464,13 +3467,18 @@ private:
     }
 
 public:
+    bool shouldAllowQuitWithoutPrompt() const noexcept { return allowQuitWithoutPrompt; }
+
     void requestClose()
     {
-        if (!engine.hasUnsavedChanges())
+        if (allowQuitWithoutPrompt || !engine.hasUnsavedChanges())
         {
-            juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            allowQuitWithoutPrompt = true;
+            juce::JUCEApplication::getInstance()->quit();
             return;
         }
+        if (startupOverlay.isVisible())
+            startupOverlay.setVisible(false);
         unsavedOverlay.applyTheme();
         unsavedOverlay.setBounds(getLocalBounds());
         unsavedOverlay.setVisible(true);
@@ -3521,7 +3529,10 @@ private:
             {
                 updateWindowTitle();
                 if (quitAfterSave)
-                    juce::JUCEApplication::getInstance()->systemRequestedQuit();
+                {
+                    allowQuitWithoutPrompt = true;
+                    juce::JUCEApplication::getInstance()->quit();
+                }
             }
             return;
         }
@@ -3552,7 +3563,10 @@ private:
                 StartupOverlay::recordRecentProject(f);
                 safe->updateWindowTitle();
                 if (quitAfterSave)
-                    juce::JUCEApplication::getInstance()->systemRequestedQuit();
+                {
+                    safe->allowQuitWithoutPrompt = true;
+                    juce::JUCEApplication::getInstance()->quit();
+                }
             }
         });
     }
@@ -3876,6 +3890,7 @@ private:
 
     StartupOverlay startupOverlay { engine };
     UnsavedChangesOverlay unsavedOverlay;
+    bool allowQuitWithoutPrompt = false;
     bool capturingStartupBg = false;
     bool startupSnapshotPending = false;
     juce::TooltipWindow tooltipWindow { this, 2000 };
@@ -3939,6 +3954,17 @@ public:
 
     void systemRequestedQuit() override
     {
+        if (mainWindow != nullptr)
+        {
+            if (auto* content = dynamic_cast<StudioMainComponent*>(mainWindow->getContentComponent()))
+            {
+                if (!content->shouldAllowQuitWithoutPrompt())
+                {
+                    content->requestClose();
+                    return;
+                }
+            }
+        }
         quit();
     }
 

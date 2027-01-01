@@ -704,7 +704,9 @@ bool StudioEngine::addLaneEffect(int laneIndex, const juce::PluginDescription& d
 
 bool StudioEngine::addMasterEffect(const juce::PluginDescription& desc, juce::String& errorOut)
 {
-    return masterRack.addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+    const bool ok = masterRack.addPlugin(desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+    if (ok) dirty.store(true);
+    return ok;
 }
 
 void StudioEngine::wireMixerCoreHosts()
@@ -763,7 +765,9 @@ bool StudioEngine::addLaneCoreEffect(int laneIndex, const juce::String& nameOrId
 
 bool StudioEngine::addMasterCoreEffect(const juce::String& nameOrId, juce::String& errorOut)
 {
-    return masterRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+    const bool ok = masterRack.addCoreEffect(nameOrId, sampleRate, maxChunk, errorOut);
+    if (ok) dirty.store(true);
+    return ok;
 }
 
 bool StudioEngine::addLaneCoreInstrument(int laneIndex, const juce::String& nameOrId, juce::String& errorOut)
@@ -790,7 +794,9 @@ bool StudioEngine::replaceLaneEffect(int laneIndex, int slotIndex, const juce::P
 
 bool StudioEngine::replaceMasterEffect(int slotIndex, const juce::PluginDescription& desc, juce::String& errorOut)
 {
-    return masterRack.replacePlugin(slotIndex, desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+    const bool ok = masterRack.replacePlugin(slotIndex, desc, pluginFormatManager, sampleRate, maxChunk, errorOut);
+    if (ok) dirty.store(true);
+    return ok;
 }
 
 bool StudioEngine::replaceLaneCoreEffect(int laneIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
@@ -809,7 +815,9 @@ bool StudioEngine::replaceLaneCoreEffect(int laneIndex, int slotIndex, const juc
 
 bool StudioEngine::replaceMasterCoreEffect(int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
 {
-    return masterRack.replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+    const bool ok = masterRack.replaceCoreEffect(slotIndex, nameOrId, sampleRate, maxChunk, errorOut);
+    if (ok) dirty.store(true);
+    return ok;
 }
 
 bool StudioEngine::replaceLaneCoreInstrument(int laneIndex, int slotIndex, const juce::String& nameOrId, juce::String& errorOut)
