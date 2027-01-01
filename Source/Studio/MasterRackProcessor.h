@@ -71,10 +71,16 @@ private:
     // Stage 3: Glue Compressor state
     float glueEnv = 0.0f;
 
-    // Stage 4: 3-Band Multiband crossover (Linkwitz-Riley 2nd-order approx via cascaded 1-pole/2-pole)
-    juce::dsp::IIR::Filter<float> mbLowLpL, mbLowLpR, mbLowHpL, mbLowHpR;
-    juce::dsp::IIR::Filter<float> mbHighLpL, mbHighLpR, mbHighHpL, mbHighHpR;
-    std::array<float, kNumBands> mbEnv {};
+    // Stage 4: 3-Band Multiband true 4th-order Linkwitz-Riley (LR4) crossover
+    // with phase-matching all-pass (LP+HP) on the Low band for flat summation.
+    juce::dsp::IIR::Filter<float> mbLowLp1L, mbLowLp2L, mbLowLp1R, mbLowLp2R;
+    juce::dsp::IIR::Filter<float> mbLowHp1L, mbLowHp2L, mbLowHp1R, mbLowHp2R;
+    juce::dsp::IIR::Filter<float> mbLowApLp1L, mbLowApLp2L, mbLowApLp1R, mbLowApLp2R;
+    juce::dsp::IIR::Filter<float> mbLowApHp1L, mbLowApHp2L, mbLowApHp1R, mbLowApHp2R;
+    juce::dsp::IIR::Filter<float> mbHighLp1L, mbHighLp2L, mbHighLp1R, mbHighLp2R;
+    juce::dsp::IIR::Filter<float> mbHighHp1L, mbHighHp2L, mbHighHp1R, mbHighHp2R;
+    std::array<float, kNumBands> mbEnvSq {};
+    std::array<float, kNumBands> mbGrSmooth {};
 
     // Stage 5: Additive M/S EQ & Low Mono Maker
     juce::dsp::IIR::Filter<float> sideHpf;
@@ -82,10 +88,21 @@ private:
     juce::dsp::IIR::Filter<float> midHighBell;
     juce::dsp::IIR::Filter<float> sideAirShelf;
 
-    // Stage 6: Brickwall Limiter state
-    float limEnv = 1.0f;
+    // Stage 6: Brickwall Look-Ahead Limiter state (5 ms window, smoothed gain ramp)
     std::vector<float> limDelayL, limDelayR;
+    std::vector<float> limWindowDequeGain;
+    std::vector<int> limWindowDequeIdx;
+    int limLookahead = 0;
     int limWrite = 0;
+    int limSampleCounter = 0;
+    int limDequeHead = 0, limDequeTail = 0;
+    float limSmoothGain = 1.0f;
+    float limSlowRelGain = 1.0f;
+    float limHoldCounter = 0.0f;
+    float limAttackAvg = 1.0f;
+    std::vector<float> limAvgRing;
+    int limAvgWrite = 0;
+    double limAvgSum = 0.0;
 
     // Stage 7: Metering state & scope ring buffer
     float kWeightState1 = 0.0f;

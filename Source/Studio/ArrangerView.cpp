@@ -509,17 +509,50 @@ void TimelineCanvas::paint(juce::Graphics& g)
             {
                 const auto waveArea = area.reduced(4.0f, 0.0f).withTrimmedTop(15.0f).withTrimmedBottom(11.0f);
                 const int total = c.audioData->getNumSamples();
-                const float midY = waveArea.getCentreY();
-                const float halfH = waveArea.getHeight() * 0.45f;
-                const int cols = juce::jmax(1, static_cast<int>(waveArea.getWidth()));
-                g.setColour(colour.withAlpha(0.85f));
-                for (int col = 0; col < cols; ++col)
+                const int numCh = c.audioData->getNumChannels();
+                if (total > 0 && numCh > 0 && waveArea.getWidth() >= 1.0f && waveArea.getHeight() >= 2.0f)
                 {
-                    int sIdx = (col * total) / cols;
-                    if (c.reverse) sIdx = total - 1 - sIdx;
-                    const float smp = juce::jlimit(-1.0f, 1.0f, c.audioData->getSample(0, juce::jlimit(0, total - 1, sIdx)) * c.gain);
-                    const float wy = midY - smp * halfH;
-                    g.drawVerticalLine(static_cast<int>(waveArea.getX()) + col, juce::jmin(midY, wy), juce::jmax(midY, wy) + 1.0f);
+                    const float* dL = c.audioData->getReadPointer(0);
+                    const float* dR = numCh > 1 ? c.audioData->getReadPointer(1) : dL;
+                    const bool hasActiveWarp = std::any_of(c.warpMarkers.begin(), c.warpMarkers.end(),
+                                                           [](const Clip::WarpMarker& m) { return m.active; });
+                    int64_t offsetStart = 0;
+                    if (!hasActiveWarp && c.audioSampleRate > 0.0 && c.audioOffsetSeconds > 0.0)
+                        offsetStart = juce::jlimit<int64_t>(0, total - 1,
+                                                            static_cast<int64_t>(std::llround(c.audioOffsetSeconds * c.audioSampleRate)));
+                    const int64_t playable = std::max<int64_t>(1, static_cast<int64_t>(total) - offsetStart);
+
+                    const float midY = waveArea.getCentreY();
+                    const float halfH = waveArea.getHeight() * 0.45f;
+                    const int cols = juce::jmax(1, static_cast<int>(waveArea.getWidth()));
+                    const int baseX = static_cast<int>(waveArea.getX());
+                    g.setColour(colour.withAlpha(0.85f));
+                    for (int col = 0; col < cols; ++col)
+                    {
+                        int64_t rel0 = (static_cast<int64_t>(col) * playable) / cols;
+                        int64_t rel1 = (static_cast<int64_t>(col + 1) * playable) / cols;
+                        if (rel1 <= rel0)
+                            rel1 = std::min<int64_t>(playable, rel0 + 1);
+
+                        int64_t s0 = offsetStart + rel0;
+                        int64_t s1 = offsetStart + rel1;
+                        if (c.reverse)
+                        {
+                            const int64_t r0 = static_cast<int64_t>(total) - s1;
+                            const int64_t r1 = static_cast<int64_t>(total) - s0;
+                            s0 = std::max<int64_t>(0, r0);
+                            s1 = std::min<int64_t>(total, std::max<int64_t>(s0 + 1, r1));
+                        }
+
+                        const int64_t span = std::max<int64_t>(1, s1 - s0);
+                        const int64_t stride = std::max<int64_t>(1, span / 32);
+                        float peak = 0.0f;
+                        for (int64_t i = s0; i < s1; i += stride)
+                            peak = std::max(peak, 0.5f * (std::abs(dL[i]) + std::abs(dR[i])));
+                        peak = juce::jmin(1.0f, peak * c.gain);
+                        const float h = std::max(0.5f, peak * halfH);
+                        g.drawVerticalLine(baseX + col, midY - h, midY + h);
+                    }
                 }
             }
 

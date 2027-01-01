@@ -2,6 +2,7 @@
 #include "DustyDeckEngine.h"
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace studio
 {
@@ -392,6 +393,8 @@ void AudioClipPanel::setTargetClip(int laneIndex, int clipId)
     viewZoom = 1.0;
     viewOffsetNorm = 0.0;
     lastDetectedBpm = 0.0;
+    analyzingBpm = false;
+    currentBpmKey = {};
     draggingSelection = false;
     hasSelection = false;
     selStartNorm = selEndNorm = selAnchorNorm = 0.0;
@@ -1113,6 +1116,8 @@ void AudioClipPanel::detectBeatsAndPlaceMarkers()
 
     const double beatPeriodSec = 60.0 / bpm;
     lastDetectedBpm = bpm;
+    analyzingBpm = false;
+    bpmCache[BpmCacheKey { clip.audioData.get(), clip.audioData->getNumSamples(), clip.audioSampleRate }] = bpm;
 
     engine.pushUndoSnapshot();
     modifyTargetClip([offsetSec, beatPeriodSec, durSec](Clip& c)
@@ -1393,6 +1398,56 @@ bool AudioClipPanel::keyPressed(const juce::KeyPress& key)
     return false;
 }
 
+void AudioClipPanel::requestBpmAnalysisIfNeeded(const Clip& clip)
+{
+    if (clip.audioData == nullptr || clip.audioData->getNumSamples() <= 0 || clip.audioSampleRate <= 0.0)
+    {
+        currentBpmKey = {};
+        analyzingBpm = false;
+        lastDetectedBpm = 0.0;
+        return;
+    }
+
+    const BpmCacheKey key { clip.audioData.get(), clip.audioData->getNumSamples(), clip.audioSampleRate };
+    currentBpmKey = key;
+
+    if (const auto it = bpmCache.find(key); it != bpmCache.end() && it->second > 1.0)
+    {
+        lastDetectedBpm = it->second;
+        analyzingBpm = false;
+        return;
+    }
+
+    lastDetectedBpm = 0.0;
+    analyzingBpm = true;
+
+    std::shared_ptr<const juce::AudioBuffer<float>> bufCopy = clip.audioData;
+    const double sr = clip.audioSampleRate;
+    juce::Component::SafePointer<AudioClipPanel> safe(this);
+    std::thread([safe, bufCopy, sr, key]()
+    {
+        const double bpm = (bufCopy != nullptr && bufCopy->getNumSamples() > 0 && sr > 0.0)
+                               ? DustyDeckEngine::estimateBpm(*bufCopy, sr)
+                               : 0.0;
+        juce::MessageManager::callAsync([safe, key, bpm]()
+        {
+            if (safe == nullptr)
+                return;
+            if (bpm > 1.0)
+                safe->bpmCache[key] = bpm;
+            if (safe->currentBpmKey.bufferPtr == key.bufferPtr
+                && safe->currentBpmKey.numSamples == key.numSamples
+                && safe->currentBpmKey.sampleRate == key.sampleRate)
+            {
+                safe->analyzingBpm = false;
+                if (bpm > 1.0)
+                    safe->lastDetectedBpm = bpm;
+                safe->refreshFromClip();
+            }
+        });
+    }).detach();
+}
+
 void AudioClipPanel::refreshFromClip()
 {
     updating = true;
@@ -1418,15 +1473,25 @@ void AudioClipPanel::refreshFromClip()
     if (clip.audioData != nullptr && clip.audioSampleRate > 0.0)
         durSec = static_cast<double>(clip.audioData->getNumSamples()) / clip.audioSampleRate;
 
+    const BpmCacheKey key { clip.audioData.get(), clip.audioData->getNumSamples(), clip.audioSampleRate };
+    const bool keyChanged = (key.bufferPtr != currentBpmKey.bufferPtr
+                             || key.numSamples != currentBpmKey.numSamples
+                             || key.sampleRate != currentBpmKey.sampleRate);
+    if (keyChanged || (lastDetectedBpm <= 1.0 && !analyzingBpm && clip.audioData != nullptr && clip.audioData->getNumSamples() > 0 && clip.audioSampleRate > 0.0))
+        requestBpmAnalysisIfNeeded(clip);
+
     const juce::String mkInfo = clip.warpMarkers.empty()
                                     ? ""
                                     : (" | " + juce::String(static_cast<int>(clip.warpMarkers.size())) + " mk");
+    const juce::String bpmInfo = (lastDetectedBpm > 1.0)
+                                     ? (" | " + juce::String(lastDetectedBpm, 1) + " BPM")
+                                     : (analyzingBpm ? " | BPM: ..." : juce::String());
     infoLabel.setText("Bar " + juce::String(bar)
                       + " (" + juce::String(clip.lengthBeats) + "b) | "
                       + juce::String(durSec, 2) + "s | "
                       + juce::String(static_cast<int>(std::round(clip.audioSampleRate))) + "Hz"
                       + mkInfo
-                      + (lastDetectedBpm > 1.0 ? (" | " + juce::String(lastDetectedBpm, 1) + " BPM") : juce::String())
+                      + bpmInfo
                       + "   [Ctrl+Wheel: Zoom | Mid-Drag: Pan | Ctrl+X: Split | Right-Click: Edit Menu | DblClick: Marker]",
                       juce::dontSendNotification);
 

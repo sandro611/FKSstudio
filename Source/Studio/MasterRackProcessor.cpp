@@ -141,13 +141,25 @@ void MasterRackAudioProcessor::resetAllDefaults()
 void MasterRackAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/)
 {
     sr = std::max(8000.0, sampleRate);
-    const int lookahead = std::max(16, static_cast<int>(sr * 0.002)); // 2 ms look-ahead
+    const int lookahead = std::max(32, static_cast<int>(sr * 0.005)); // 5 ms transparent look-ahead
+    limLookahead = lookahead;
     limDelayL.assign(static_cast<size_t>(lookahead), 0.0f);
     limDelayR.assign(static_cast<size_t>(lookahead), 0.0f);
+    limWindowDequeGain.assign(static_cast<size_t>(lookahead + 4), 1.0f);
+    limWindowDequeIdx.assign(static_cast<size_t>(lookahead + 4), 0);
+    limAvgRing.assign(static_cast<size_t>(lookahead), 1.0f);
+    limAvgWrite = 0;
+    limAvgSum = static_cast<double>(lookahead);
     limWrite = 0;
-    limEnv = 1.0f;
+    limSampleCounter = 0;
+    limDequeHead = limDequeTail = 0;
+    limSmoothGain = 1.0f;
+    limSlowRelGain = 1.0f;
+    limHoldCounter = 0.0f;
+    limAttackAvg = 1.0f;
     glueEnv = 0.0f;
-    mbEnv.fill(0.0f);
+    mbEnvSq.fill(0.0f);
+    mbGrSmooth.fill(0.0f);
     scopeRing.fill(0.0f);
     scopeWrite.store(0, std::memory_order_relaxed);
     kWeightState1 = 0.0f;
@@ -161,8 +173,12 @@ void MasterRackAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPer
     lpfL.reset(); lpfR.reset();
     notchL.reset(); notchR.reset();
     satToneL.reset(); satToneR.reset();
-    mbLowLpL.reset(); mbLowLpR.reset(); mbLowHpL.reset(); mbLowHpR.reset();
-    mbHighLpL.reset(); mbHighLpR.reset(); mbHighHpL.reset(); mbHighHpR.reset();
+    mbLowLp1L.reset(); mbLowLp2L.reset(); mbLowLp1R.reset(); mbLowLp2R.reset();
+    mbLowHp1L.reset(); mbLowHp2L.reset(); mbLowHp1R.reset(); mbLowHp2R.reset();
+    mbLowApLp1L.reset(); mbLowApLp2L.reset(); mbLowApLp1R.reset(); mbLowApLp2R.reset();
+    mbLowApHp1L.reset(); mbLowApHp2L.reset(); mbLowApHp1R.reset(); mbLowApHp2R.reset();
+    mbHighLp1L.reset(); mbHighLp2L.reset(); mbHighLp1R.reset(); mbHighLp2R.reset();
+    mbHighHp1L.reset(); mbHighHp2L.reset(); mbHighHp1R.reset(); mbHighHp2R.reset();
     sideHpf.reset(); midLowShelf.reset(); midHighBell.reset(); sideAirShelf.reset();
 
     setLatencySamples(lookahead);
@@ -207,23 +223,32 @@ void MasterRackAudioProcessor::updateFilters(double sampleRate)
         lastSatToneHz = satTone;
     }
 
+    constexpr float kButterworthQ = 0.70710678f;
     const float x1 = std::clamp(loadParam(apvts, "mbXover1", 140.0f), 50.0f, std::min(800.0f, maxFreq));
     if (std::abs(x1 - lastX1) > 0.5f)
     {
-        auto lp = juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRate, x1, 0.707f);
-        auto hp = juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate, x1, 0.707f);
-        mbLowLpL.coefficients = lp; mbLowLpR.coefficients = lp;
-        mbLowHpL.coefficients = hp; mbLowHpR.coefficients = hp;
+        auto lp = juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRate, x1, kButterworthQ);
+        auto hp = juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate, x1, kButterworthQ);
+        mbLowLp1L.coefficients = lp; mbLowLp2L.coefficients = lp;
+        mbLowLp1R.coefficients = lp; mbLowLp2R.coefficients = lp;
+        mbLowHp1L.coefficients = hp; mbLowHp2L.coefficients = hp;
+        mbLowHp1R.coefficients = hp; mbLowHp2R.coefficients = hp;
         lastX1 = x1;
     }
 
     const float x2 = std::clamp(loadParam(apvts, "mbXover2", 3500.0f), x1 + 200.0f, std::min(12000.0f, maxFreq));
     if (std::abs(x2 - lastX2) > 1.0f)
     {
-        auto lp = juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRate, x2, 0.707f);
-        auto hp = juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate, x2, 0.707f);
-        mbHighLpL.coefficients = lp; mbHighLpR.coefficients = lp;
-        mbHighHpL.coefficients = hp; mbHighHpR.coefficients = hp;
+        auto lp = juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRate, x2, kButterworthQ);
+        auto hp = juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate, x2, kButterworthQ);
+        mbHighLp1L.coefficients = lp; mbHighLp2L.coefficients = lp;
+        mbHighLp1R.coefficients = lp; mbHighLp2R.coefficients = lp;
+        mbHighHp1L.coefficients = hp; mbHighHp2L.coefficients = hp;
+        mbHighHp1R.coefficients = hp; mbHighHp2R.coefficients = hp;
+        mbLowApLp1L.coefficients = lp; mbLowApLp2L.coefficients = lp;
+        mbLowApLp1R.coefficients = lp; mbLowApLp2R.coefficients = lp;
+        mbLowApHp1L.coefficients = hp; mbLowApHp2L.coefficients = hp;
+        mbLowApHp1R.coefficients = hp; mbLowApHp2R.coefficients = hp;
         lastX2 = x2;
     }
 
@@ -306,22 +331,35 @@ void MasterRackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         dbToLin(loadParam(apvts, "mbMidGainDb", 0.0f)),
         dbToLin(loadParam(apvts, "mbHighGainDb", 0.0f))
     };
-    const float mbAtt[3] = {
-        std::exp(-1.0f / static_cast<float>(sr * 0.020)),
+    const float mbRmsAtt[3] = {
+        std::exp(-1.0f / static_cast<float>(sr * 0.035)),
+        std::exp(-1.0f / static_cast<float>(sr * 0.018)),
+        std::exp(-1.0f / static_cast<float>(sr * 0.008))
+    };
+    const float mbRmsRel[3] = {
+        std::exp(-1.0f / static_cast<float>(sr * 0.220)),
+        std::exp(-1.0f / static_cast<float>(sr * 0.150)),
+        std::exp(-1.0f / static_cast<float>(sr * 0.100))
+    };
+    const float mbGrAtt[3] = {
+        std::exp(-1.0f / static_cast<float>(sr * 0.018)),
         std::exp(-1.0f / static_cast<float>(sr * 0.010)),
         std::exp(-1.0f / static_cast<float>(sr * 0.004))
     };
-    const float mbRel[3] = {
-        std::exp(-1.0f / static_cast<float>(sr * 0.180)),
-        std::exp(-1.0f / static_cast<float>(sr * 0.120)),
-        std::exp(-1.0f / static_cast<float>(sr * 0.080))
+    const float mbGrRel[3] = {
+        std::exp(-1.0f / static_cast<float>(sr * 0.240)),
+        std::exp(-1.0f / static_cast<float>(sr * 0.160)),
+        std::exp(-1.0f / static_cast<float>(sr * 0.110))
     };
 
     const float msWidth = loadParam(apvts, "msWidth", 1.0f);
     const float limDrive = dbToLin(loadParam(apvts, "limDriveDb", 0.0f));
     const float limCeiling = dbToLin(loadParam(apvts, "limCeilingDb", -1.0f));
-    const float limRelCoeff = std::exp(-1.0f / static_cast<float>(sr * std::max(0.01f, loadParam(apvts, "limReleaseMs", 80.0f) * 0.001f)));
+    const float limRelMs = std::max(10.0f, loadParam(apvts, "limReleaseMs", 80.0f));
+    const float limFastRelCoeff = std::exp(-1.0f / static_cast<float>(sr * limRelMs * 0.0006f));
+    const float limSlowRelCoeff = std::exp(-1.0f / static_cast<float>(sr * limRelMs * 0.0028f));
     const int limLen = static_cast<int>(limDelayL.size());
+    const float limHoldSamples = static_cast<float>(sr * 0.006); // 6 ms micro-hold avoids bass buzz
 
     float* chL = buffer.getWritePointer(0);
     float* chR = buffer.getWritePointer(1);
@@ -387,35 +425,56 @@ void MasterRackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 r = r * (1.0f - glueMix) + cr * glueMix;
             }
 
-            // 4. Dynamic EQ / 3-Band Multiband
+            // 4. Dynamic EQ / 3-Band Multiband (true LR4 crossover + phase-aligned Low band + soft-knee RMS)
             if (mbOn)
             {
-                const float lowL = mbLowLpL.processSample(l);
-                const float lowR = mbLowLpR.processSample(r);
-                const float restL = mbLowHpL.processSample(l);
-                const float restR = mbLowHpR.processSample(r);
-                const float midL = mbHighLpL.processSample(restL);
-                const float midR = mbHighLpR.processSample(restR);
-                const float highL = mbHighHpL.processSample(restL);
-                const float highR = mbHighHpR.processSample(restR);
+                const float lowRawL = mbLowLp2L.processSample(mbLowLp1L.processSample(l));
+                const float lowRawR = mbLowLp2R.processSample(mbLowLp1R.processSample(r));
+                // Phase-align the Low band to match the Mid/High split at x2 (LR4 LP + LR4 HP = flat all-pass)
+                const float lowL = mbLowApLp2L.processSample(mbLowApLp1L.processSample(lowRawL))
+                                 + mbLowApHp2L.processSample(mbLowApHp1L.processSample(lowRawL));
+                const float lowR = mbLowApLp2R.processSample(mbLowApLp1R.processSample(lowRawR))
+                                 + mbLowApHp2R.processSample(mbLowApHp1R.processSample(lowRawR));
+
+                const float restL = mbLowHp2L.processSample(mbLowHp1L.processSample(l));
+                const float restR = mbLowHp2R.processSample(mbLowHp1R.processSample(r));
+                const float midL = mbHighLp2L.processSample(mbHighLp1L.processSample(restL));
+                const float midR = mbHighLp2R.processSample(mbHighLp1R.processSample(restR));
+                const float highL = mbHighHp2L.processSample(mbHighHp1L.processSample(restL));
+                const float highR = mbHighHp2R.processSample(mbHighHp1R.processSample(restR));
 
                 float bL[3] = { lowL, midL, highL };
                 float bR[3] = { lowR, midR, highR };
                 float outL = 0.0f, outR = 0.0f;
+                constexpr float kKneeDb = 6.0f;
 
                 for (int b = 0; b < 3; ++b)
                 {
                     if (!mbByp[b])
                     {
-                        const float det = std::max(std::abs(bL[b]), std::abs(bR[b]));
-                        const float c = det > mbEnv[static_cast<size_t>(b)] ? mbAtt[b] : mbRel[b];
-                        mbEnv[static_cast<size_t>(b)] = c * mbEnv[static_cast<size_t>(b)] + (1.0f - c) * det;
-                        const float envDb = linToDb(mbEnv[static_cast<size_t>(b)]);
-                        float grDb = 0.0f;
-                        if (envDb > mbThresh[b])
-                            grDb = (envDb - mbThresh[b]) * (1.0f - 1.0f / mbRatio[b]);
-                        maxBandGr[b] = std::max(maxBandGr[b], grDb);
-                        const float g = dbToLin(-grDb) * mbGain[b];
+                        const auto bi = static_cast<size_t>(b);
+                        const float sq = 0.5f * (bL[b] * bL[b] + bR[b] * bR[b]);
+                        const float rc = sq > mbEnvSq[bi] ? mbRmsAtt[b] : mbRmsRel[b];
+                        mbEnvSq[bi] = rc * mbEnvSq[bi] + (1.0f - rc) * sq;
+                        const float envDb = linToDb(std::sqrt(std::max(1.0e-12f, mbEnvSq[bi])));
+
+                        // Soft-knee gain computer (6 dB knee width)
+                        const float over = envDb - mbThresh[b];
+                        const float slope = 1.0f - 1.0f / mbRatio[b];
+                        float targetGrDb = 0.0f;
+                        if (over >= kKneeDb * 0.5f)
+                            targetGrDb = over * slope;
+                        else if (over > -kKneeDb * 0.5f)
+                        {
+                            const float t = (over + kKneeDb * 0.5f) / kKneeDb;
+                            targetGrDb = (0.5f * kKneeDb * t * t) * slope;
+                        }
+
+                        const float gc = targetGrDb > mbGrSmooth[bi] ? mbGrAtt[b] : mbGrRel[b];
+                        mbGrSmooth[bi] = gc * mbGrSmooth[bi] + (1.0f - gc) * targetGrDb;
+                        maxBandGr[b] = std::max(maxBandGr[b], mbGrSmooth[bi]);
+
+                        const float g = dbToLin(-mbGrSmooth[bi]) * mbGain[b];
                         bL[b] *= g;
                         bR[b] *= g;
                     }
@@ -439,17 +498,67 @@ void MasterRackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 r = mid - side;
             }
 
-            // 6. Brickwall Limiter (2 ms look-ahead)
-            if (limOn && limLen > 0)
+            // 6. Brickwall Look-Ahead Limiter (5 ms sliding-window min-gain + smoothed attack ramp + dual-stage release)
+            if (limOn && limLen > 0 && !limAvgRing.empty())
             {
                 const float dl = l * limDrive;
                 const float dr = r * limDrive;
                 const float peakIn = std::max(std::abs(dl), std::abs(dr));
-                const float targetGain = peakIn > limCeiling ? (limCeiling / std::max(1.0e-6f, peakIn)) : 1.0f;
-                if (targetGain < limEnv)
-                    limEnv = targetGain;
+                const float reqGain = peakIn > limCeiling ? (limCeiling / std::max(1.0e-6f, peakIn)) : 1.0f;
+
+                // Push required gain into monotonic increasing deque to track minimum gain across the 5 ms window
+                const int dqCap = static_cast<int>(limWindowDequeGain.size());
+                while (limDequeHead != limDequeTail)
+                {
+                    const int back = (limDequeTail - 1 + dqCap) % dqCap;
+                    if (limWindowDequeGain[static_cast<size_t>(back)] >= reqGain)
+                        limDequeTail = back;
+                    else
+                        break;
+                }
+                limWindowDequeGain[static_cast<size_t>(limDequeTail)] = reqGain;
+                limWindowDequeIdx[static_cast<size_t>(limDequeTail)] = limSampleCounter;
+                limDequeTail = (limDequeTail + 1) % dqCap;
+
+                const int expireBefore = limSampleCounter - limLen + 1;
+                while (limDequeHead != limDequeTail && limWindowDequeIdx[static_cast<size_t>(limDequeHead)] < expireBefore)
+                    limDequeHead = (limDequeHead + 1) % dqCap;
+
+                const float winMinGain = (limDequeHead != limDequeTail)
+                                             ? limWindowDequeGain[static_cast<size_t>(limDequeHead)]
+                                             : 1.0f;
+
+                // Micro-hold + program-dependent dual-stage release prevents bass modulation & pumping
+                if (winMinGain < limSmoothGain)
+                {
+                    limSmoothGain = winMinGain;
+                    limSlowRelGain = std::min(limSlowRelGain, winMinGain);
+                    limHoldCounter = limHoldSamples;
+                }
                 else
-                    limEnv = limRelCoeff * limEnv + (1.0f - limRelCoeff) * targetGain;
+                {
+                    if (limHoldCounter > 0.0f)
+                        limHoldCounter -= 1.0f;
+                    else
+                    {
+                        limSlowRelGain = limSlowRelCoeff * limSlowRelGain + (1.0f - limSlowRelCoeff) * winMinGain;
+                        const float targetRel = std::min(winMinGain, limSlowRelGain);
+                        limSmoothGain = limFastRelCoeff * limSmoothGain + (1.0f - limFastRelCoeff) * targetRel;
+                    }
+                }
+
+                // Moving-average ramp across the look-ahead window turns abrupt dips into click-free smooth curves
+                const float oldAvg = limAvgRing[static_cast<size_t>(limAvgWrite)];
+                limAvgRing[static_cast<size_t>(limAvgWrite)] = limSmoothGain;
+                limAvgSum += static_cast<double>(limSmoothGain) - static_cast<double>(oldAvg);
+                if (limAvgSum < 0.0)
+                    limAvgSum = 0.0;
+                if (++limAvgWrite >= limLen)
+                    limAvgWrite = 0;
+                limAttackAvg = std::clamp(static_cast<float>(limAvgSum / static_cast<double>(limLen)), 0.001f, 1.0f);
+
+                // Moving-average over the full look-ahead window guarantees appliedGain <= reqGain at the peak with zero step click
+                const float appliedGain = limAttackAvg;
 
                 const float delayedL = limDelayL[static_cast<size_t>(limWrite)];
                 const float delayedR = limDelayR[static_cast<size_t>(limWrite)];
@@ -457,10 +566,12 @@ void MasterRackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 limDelayR[static_cast<size_t>(limWrite)] = dr;
                 if (++limWrite >= limLen)
                     limWrite = 0;
+                ++limSampleCounter;
 
-                l = std::clamp(delayedL * limEnv, -limCeiling, limCeiling);
-                r = std::clamp(delayedR * limEnv, -limCeiling, limCeiling);
-                maxLimGr = std::max(maxLimGr, -linToDb(limEnv));
+                // Soft final safety ceiling (rarely engaged thanks to exact look-ahead)
+                l = std::clamp(delayedL * appliedGain, -limCeiling, limCeiling);
+                r = std::clamp(delayedR * appliedGain, -limCeiling, limCeiling);
+                maxLimGr = std::max(maxLimGr, -linToDb(appliedGain));
             }
         }
 

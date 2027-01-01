@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include <functional>
+#include <map>
 #include <memory>
 #include "StudioEngine.h"
 
@@ -61,6 +62,7 @@ private:
     bool hasValidSelection() const { return hasSelection && std::abs(selEndNorm - selStartNorm) > 0.002; }
     void getOrderedSelection(double& outA, double& outB) const { outA = juce::jmin(selStartNorm, selEndNorm); outB = juce::jmax(selStartNorm, selEndNorm); }
     void detectBeatsAndPlaceMarkers();
+    void requestBpmAnalysisIfNeeded(const Clip& clip);
 
     double snapNormToGrid(double norm, int lengthBeats) const;
     int findMarkerAt(juce::Point<float> p, const Clip& clip) const;
@@ -130,6 +132,21 @@ private:
     juce::TextButton fadeInBtn      { "F-IN" };
     juce::TextButton fadeOutBtn     { "F-OUT" };
     double lastDetectedBpm = 0.0;
+    bool analyzingBpm = false;
+    struct BpmCacheKey
+    {
+        const void* bufferPtr = nullptr;
+        int numSamples = 0;
+        double sampleRate = 0.0;
+        bool operator<(const BpmCacheKey& o) const
+        {
+            if (bufferPtr != o.bufferPtr) return bufferPtr < o.bufferPtr;
+            if (numSamples != o.numSamples) return numSamples < o.numSamples;
+            return sampleRate < o.sampleRate;
+        }
+    };
+    BpmCacheKey currentBpmKey {};
+    std::map<BpmCacheKey, double> bpmCache;
     juce::Label zoomLabel;
 
     juce::Rectangle<int> waveBounds;
