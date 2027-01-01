@@ -51,60 +51,67 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
     };
 
+    struct ParamChoice
+    {
+        juce::Label label;
+        juce::ComboBox box;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> att;
+    };
+
     void setupSlider(ParamSlider& ps, const juce::String& paramId, const juce::String& title, const juce::String& suffix = {});
     void setupToggle(ParamToggle& pt, const juce::String& paramId, const juce::String& title);
-    void setPage(int p);
+    void setupChoice(ParamChoice& pc, const juce::String& paramId, const juce::String& title, const juce::StringArray& items);
     void applyTheme();
     void timerCallback() override;
 
     MasterRackAudioProcessor& processor;
-    int page = 0;
 
     std::unique_ptr<juce::LookAndFeel_V4> cellBtnLnf;
     std::unique_ptr<juce::LookAndFeel_V4> faderLnf;
 
     juce::Label titleLabel;
-    juce::TextButton tabEqMbBtn { "EQ + MULTIBAND" };
-    juce::TextButton tabDynBtn { "SAT + GLUE + LIMITER" };
     ParamToggle bypassBtn;
+    ParamToggle bypassMatchBtn;
     ParamToggle monoCheckBtn;
+    juce::TextButton resetMetersBtn { "RST MTR" };
     juce::TextButton resetBtn { "RESET" };
 
     SpectrumEqGraph eqGraph;
 
-    // Page 0: Subtractive EQ, Additive M/S EQ, 3-Band Multiband
-    ParamToggle subEqOn;
-    ParamSlider subHpf, subLpf, subNotchHz, subNotchDb, subNotchQ;
+    // 1. Input / Foundation / THD
+    ParamSlider inVolume, foundation, thdAmount;
 
-    ParamToggle msEqOn;
-    ParamSlider monoBelow, msMidLow, msMidHigh, msSideAir, msWidth;
+    // 2. Calibrated Tone Stack
+    ParamSlider toneBass, toneMid, toneTreble, tonePres;
 
-    ParamToggle mbOn;
-    ParamSlider mbXover1, mbXover2;
-    std::array<ParamToggle, 3> mbBandBypass;
-    std::array<ParamSlider, 3> mbBandThresh, mbBandRatio, mbBandGain;
-    std::array<float, 3> mbGrSmoothed {};
+    // 3. Resonance Cuts, De-Esser & M/S
+    ParamChoice resLowChoice, resHighChoice;
+    ParamSlider deEsser, monoBelow, stereoEnhance;
 
-    // Page 1: Saturation, Glue Comp, Brickwall Limiter, Reference Meter card
-    ParamToggle satOn;
-    ParamSlider satDrive, satWarmth, satTone, satMix;
+    // 4. 4-Mode Bus Compressor
+    ParamToggle glueOn, compLink;
+    ParamChoice compModeChoice;
+    ParamSlider compMix;
 
-    ParamToggle glueOn;
-    ParamSlider glueThresh, glueRatio, glueAttack, glueRelease, glueMakeup, glueMix;
-    float glueGrSmoothed = 0.0f;
+    // 5. 4x True-Peak Look-Ahead Limiter + Turbo
+    ParamToggle limOn, limTurbo;
+    ParamSlider limCeiling, limRelease;
 
-    ParamToggle limOn;
-    ParamSlider limDrive, limCeiling, limRelease;
-    float limGrSmoothed = 0.0f;
-
-    // Bottom meter readout state
-    float peakLSmoothed = 0.0f, peakRSmoothed = 0.0f;
-    float lufsSmoothed = -60.0f;
+    // Smoothed metering state
+    float tpLSmoothed = 0.0f, tpRSmoothed = 0.0f;
+    float tpHold = 0.0f;
+    float lufsSSmoothed = -70.0f;
+    float lufsISmoothed = -70.0f;
+    float drSmoothed = 12.0f;
     float corrSmoothed = 1.0f;
+    float glueGrSmoothed = 0.0f;
+    float deEssGrSmoothed = 0.0f;
+    float limGrSmoothed = 0.0f;
+    float matchDbSmoothed = 0.0f;
 
     // Cached card rects for paint()
-    juce::Rectangle<int> subBox, msBox, mbBox;
-    juce::Rectangle<int> satBox, glueBox, limBox, meterBox;
+    juce::Rectangle<int> inputBox, toneBox, cleanBox, compBox, limBox;
+    juce::Rectangle<int> drMeterRect;
     juce::Rectangle<int> meterStrip;
 };
 } // namespace studio::masterrack

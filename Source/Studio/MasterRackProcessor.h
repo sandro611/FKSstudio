@@ -41,82 +41,105 @@ public:
     const APVTS& getAPVTS() const { return apvts; }
 
     void resetAllDefaults();
+    void resetMeters() noexcept;
     void copyScope(float* dest, int numSamples) const noexcept;
     double getLastSampleRate() const noexcept { return sr; }
 
     // Real-time metering readouts for the editor (audio thread writes, UI reads).
     std::atomic<float> peakL { 0.0f };
     std::atomic<float> peakR { 0.0f };
-    std::atomic<float> shortTermLufs { -60.0f };
+    std::atomic<float> truePeakL { 0.0f };
+    std::atomic<float> truePeakR { 0.0f };
+    std::atomic<float> truePeakMaxHold { 0.0f };
+    std::atomic<float> shortTermLufs { -70.0f };
+    std::atomic<float> integratedLufs { -70.0f };
+    std::atomic<float> dynamicRangeDb { 12.0f };
     std::atomic<float> correlation { 1.0f };
     std::atomic<float> glueGrDb { 0.0f };
+    std::atomic<float> deEssGrDb { 0.0f };
     std::atomic<float> limiterGrDb { 0.0f };
+    std::atomic<float> matchGainDb { 0.0f };
     std::array<std::atomic<float>, kNumBands> bandGrDb {};
 
 private:
     static APVTS::ParameterLayout createParameterLayout();
     void updateFilters(double sampleRate);
+    void updateKWeightingCoefficients(double sampleRate);
+    static float estimateTruePeak4x(float x0, float x1, float x2, float x3) noexcept;
 
     APVTS apvts;
     double sr = 44100.0;
 
-    // Stage 1: Subtractive EQ (HPF + LPF + Notch/Bell)
-    juce::dsp::IIR::Filter<float> hpfL, hpfR;
-    juce::dsp::IIR::Filter<float> lpfL, lpfR;
-    juce::dsp::IIR::Filter<float> notchL, notchR;
+    // 1. Foundation Tilt EQ (complementary low/high shelves around 650 Hz)
+    juce::dsp::IIR::Filter<float> tiltLowL, tiltLowR;
+    juce::dsp::IIR::Filter<float> tiltHighL, tiltHighR;
 
-    // Stage 2: Saturation tone low-pass
-    juce::dsp::IIR::Filter<float> satToneL, satToneR;
+    // 2. Calibrated Tone Stack (Bass +-3, Mid +-3, Treble +-3, Presence +-6)
+    juce::dsp::IIR::Filter<float> bassL, bassR;
+    juce::dsp::IIR::Filter<float> midL, midR;
+    juce::dsp::IIR::Filter<float> trebleL, trebleR;
+    juce::dsp::IIR::Filter<float> presenceL, presenceR;
 
-    // Stage 3: Glue Compressor state
-    float glueEnv = 0.0f;
+    // 3. Resonance Notch Filters + De-Esser
+    juce::dsp::IIR::Filter<float> resLowL, resLowR;
+    juce::dsp::IIR::Filter<float> resHighL, resHighR;
+    juce::dsp::IIR::Filter<float> deEssDetL, deEssDetR;
+    juce::dsp::IIR::Filter<float> deEssDynL, deEssDynR;
+    float deEssEnv = 0.0f;
+    float deEssGrSmooth = 0.0f;
+    float lastDeEssGrDb = -99.0f;
 
-    // Stage 4: 3-Band Multiband true 4th-order Linkwitz-Riley (LR4) crossover
-    // with phase-matching all-pass (LP+HP) on the Low band for flat summation.
-    juce::dsp::IIR::Filter<float> mbLowLp1L, mbLowLp2L, mbLowLp1R, mbLowLp2R;
-    juce::dsp::IIR::Filter<float> mbLowHp1L, mbLowHp2L, mbLowHp1R, mbLowHp2R;
-    juce::dsp::IIR::Filter<float> mbLowApLp1L, mbLowApLp2L, mbLowApLp1R, mbLowApLp2R;
-    juce::dsp::IIR::Filter<float> mbLowApHp1L, mbLowApHp2L, mbLowApHp1R, mbLowApHp2R;
-    juce::dsp::IIR::Filter<float> mbHighLp1L, mbHighLp2L, mbHighLp1R, mbHighLp2R;
-    juce::dsp::IIR::Filter<float> mbHighHp1L, mbHighHp2L, mbHighHp1R, mbHighHp2R;
-    std::array<float, kNumBands> mbEnvSq {};
-    std::array<float, kNumBands> mbGrSmooth {};
+    // 4. 4-Mode Bus Compressor (SC-HPF + Link / Dual-Mono + 86-100% Mix)
+    juce::dsp::IIR::Filter<float> compScHpfL, compScHpfR;
+    float compEnvSqL = 0.0f, compEnvSqR = 0.0f;
+    float compGrSmoothL = 0.0f, compGrSmoothR = 0.0f;
 
-    // Stage 5: Additive M/S EQ & Low Mono Maker
-    juce::dsp::IIR::Filter<float> sideHpf;
-    juce::dsp::IIR::Filter<float> midLowShelf;
-    juce::dsp::IIR::Filter<float> midHighBell;
-    juce::dsp::IIR::Filter<float> sideAirShelf;
+    // 5. M/S Mono Maker (20-300 Hz) + Frequency-Conscious Stereo Enhance (>250 Hz)
+    juce::dsp::IIR::Filter<float> sideMonoHpf;
+    juce::dsp::IIR::Filter<float> sideEnhanceHpf;
 
-    // Stage 6: Brickwall Look-Ahead Limiter state (5 ms window, smoothed gain ramp)
+    // 6. 4x Oversampled True-Peak Look-Ahead Brickwall Limiter (5 ms window) + Turbo
     std::vector<float> limDelayL, limDelayR;
     std::vector<float> limWindowDequeGain;
     std::vector<int> limWindowDequeIdx;
+    std::vector<float> limAvgRing;
     int limLookahead = 0;
     int limWrite = 0;
     int limSampleCounter = 0;
     int limDequeHead = 0, limDequeTail = 0;
+    int limAvgWrite = 0;
+    double limAvgSum = 0.0;
     float limSmoothGain = 1.0f;
     float limSlowRelGain = 1.0f;
     float limHoldCounter = 0.0f;
     float limAttackAvg = 1.0f;
-    std::vector<float> limAvgRing;
-    int limAvgWrite = 0;
-    double limAvgSum = 0.0;
+    std::array<float, 4> tpPreHistL {}, tpPreHistR {};
+    std::array<float, 4> tpPostHistL {}, tpPostHistR {};
 
-    // Stage 7: Metering state & scope ring buffer
-    float kWeightState1 = 0.0f;
-    float lufsMeanSq = 1.0e-12f;
+    // 7. ITU-R BS.1770-4 K-weighted LUFS-S/I, DR Meter & A/B Loudness Match
+    juce::dsp::IIR::Filter<float> kwShelfL, kwShelfR;
+    juce::dsp::IIR::Filter<float> kwRlbL, kwRlbR;
+    float lufsShortMeanSq = 1.0e-12f;
+    double lufsIntSum = 0.0;
+    double lufsIntCount = 0.0;
+    float drPeakHold = 1.0e-5f;
+    float drRmsSq = 1.0e-9f;
+    std::atomic<bool> resetMetersRequested { false };
+
+    std::vector<float> abDryDelayL, abDryDelayR;
+    int abDryWrite = 0;
+    float abDryMeanSq = 1.0e-9f;
+    float abWetMeanSq = 1.0e-9f;
+    float abMatchGain = 1.0f;
+
     float corrLL = 1.0e-9f, corrRR = 1.0e-9f, corrLR = 1.0e-9f;
     std::array<float, kScopeSize> scopeRing {};
     std::atomic<int> scopeWrite { 0 };
 
-    // Cached last filter parameters to avoid recalculating every block
-    float lastHpfHz = -1.0f, lastLpfHz = -1.0f;
-    float lastNotchHz = -1.0f, lastNotchDb = 999.0f, lastNotchQ = -1.0f;
-    float lastSatToneHz = -1.0f;
-    float lastX1 = -1.0f, lastX2 = -1.0f;
+    // Cached filter params
+    float lastTilt = 999.0f;
+    float lastBassDb = 999.0f, lastMidDb = 999.0f, lastTrebleDb = 999.0f, lastPresDb = 999.0f;
+    int lastResLowMode = -1, lastResHighMode = -1;
     float lastMonoHz = -1.0f;
-    float lastMidLowDb = 999.0f, lastMidHighDb = 999.0f, lastSideAirDb = 999.0f;
 };
 } // namespace studio::masterrack

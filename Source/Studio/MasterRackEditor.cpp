@@ -40,7 +40,6 @@ public:
             g.drawRoundedRectangle(r, corner, 1.0f);
         }
 
-        // Slim top LED slot (matching Tracker cell buttons)
         const float ledW = juce::jlimit(8.0f, 18.0f, r.getWidth() * 0.28f);
         const juce::Rectangle<float> led(r.getCentreX() - ledW * 0.5f, r.getY() + 2.5f, ledW, 2.0f);
         g.setColour(on ? juce::Colours::black.withAlpha(0.65f) : juce::Colours::black.withAlpha(0.55f));
@@ -50,7 +49,7 @@ public:
     void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool) override
     {
         const bool on = button.getToggleState();
-        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
         g.setColour(on ? juce::Colours::black : textColour);
         auto r = button.getLocalBounds();
         r.removeFromTop(2);
@@ -69,7 +68,6 @@ public:
         const float left = static_cast<float>(x) + 4.0f;
         const float right = static_cast<float>(x + width) - 4.0f;
 
-        // Tick marks
         g.setColour(lineColour.withAlpha(0.75f));
         for (int t = 0; t <= 4; ++t)
         {
@@ -77,18 +75,15 @@ public:
             g.drawVerticalLine(static_cast<int>(tx), cy - 7.0f, cy + 7.0f);
         }
 
-        // Recessed dark track slot
         const juce::Rectangle<float> track(left, cy - 2.0f, juce::jmax(1.0f, right - left), 4.0f);
         g.setColour(background.darker(0.35f));
         g.fillRoundedRectangle(track, 2.0f);
 
-        // Filled accent portion
         const float clampedPos = juce::jlimit(left, right, sliderPos);
         const juce::Rectangle<float> fill(left, cy - 1.5f, juce::jmax(0.0f, clampedPos - left), 3.0f);
         g.setColour(accent.withAlpha(0.85f));
         g.fillRoundedRectangle(fill, 1.5f);
 
-        // Hardware cap with center slit
         const juce::Rectangle<float> cap(clampedPos - 5.0f, cy - 7.5f, 10.0f, 15.0f);
         g.setColour(textColour.brighter(0.15f));
         g.fillRoundedRectangle(cap, 2.0f);
@@ -105,7 +100,7 @@ void drawGrBar(juce::Graphics& g, juce::Rectangle<int> bounds, float grDb, const
     g.setColour(lineColour);
     g.drawRoundedRectangle(r, 2.0f, 1.0f);
 
-    const float norm = juce::jlimit(0.0f, 1.0f, grDb / 18.0f);
+    const float norm = juce::jlimit(0.0f, 1.0f, grDb / 14.0f);
     if (norm > 0.005f)
     {
         auto fill = r.reduced(1.5f);
@@ -115,7 +110,12 @@ void drawGrBar(juce::Graphics& g, juce::Rectangle<int> bounds, float grDb, const
     }
     g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
     g.setColour(dimText);
-    g.drawText(label + " -" + juce::String(grDb, 1) + " dB", bounds.reduced(4, 0), juce::Justification::centredRight, false);
+    g.drawText(label + " -" + juce::String(grDb, 1) + " dB", bounds.reduced(6, 0), juce::Justification::centredRight, false);
+}
+
+inline float linToDbtp(float lin) noexcept
+{
+    return 20.0f * std::log10(std::max(1.0e-5f, lin));
 }
 } // namespace
 
@@ -163,11 +163,10 @@ void MasterRackAudioProcessorEditor::SpectrumEqGraph::paint(juce::Graphics& g)
     };
     auto dbToY = [&](float db) -> float
     {
-        const float norm = (db + 12.0f) / 24.0f;
+        const float norm = (db + 10.0f) / 20.0f;
         return plot.getBottom() - juce::jlimit(0.0f, 1.0f, norm) * plot.getHeight();
     };
 
-    // Subtle real-time FFT spectrum behind grid lines
     {
         juce::Graphics::ScopedSaveState saved(g);
         g.reduceClipRegion(plot.toNearestInt());
@@ -202,12 +201,11 @@ void MasterRackAudioProcessorEditor::SpectrumEqGraph::paint(juce::Graphics& g)
             g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.18f), plot.getX(), plot.getY(),
                                                    accent.withAlpha(0.02f), plot.getX(), plot.getBottom(), false));
             g.fillPath(fillPath);
-            g.setColour(accent.withAlpha(0.30f));
+            g.setColour(accent.withAlpha(0.32f));
             g.strokePath(specPath, juce::PathStrokeType(1.0f));
         }
     }
 
-    // Frequency & dB grid lines (always readable)
     g.setFont(juce::Font(juce::FontOptions(9.0f)));
     const float freqs[] = { 30.0f, 60.0f, 120.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f };
     for (float f : freqs)
@@ -227,7 +225,6 @@ void MasterRackAudioProcessorEditor::SpectrumEqGraph::paint(juce::Graphics& g)
         g.drawHorizontalLine(static_cast<int>(y), plot.getX(), plot.getRight());
     }
 
-    // Approximate composite EQ curve readout
     auto getVal = [&](const char* id, float fb) -> float
     {
         if (auto* v = proc.getAPVTS().getRawParameterValue(id))
@@ -235,52 +232,62 @@ void MasterRackAudioProcessorEditor::SpectrumEqGraph::paint(juce::Graphics& g)
         return fb;
     };
 
-    const bool subOn = getVal("subEqOn", 1.0f) >= 0.5f;
-    const bool msOn = getVal("msEqOn", 1.0f) >= 0.5f;
-    const float hpfHz = getVal("subHpfHz", 30.0f);
-    const float lpfHz = getVal("subLpfHz", 20000.0f);
-    const float nHz = getVal("subNotchHz", 250.0f);
-    const float nDb = getVal("subNotchDb", 0.0f);
-    const float nQ = getVal("subNotchQ", 1.5f);
-    const float mlDb = getVal("msMidLowDb", 0.0f);
-    const float mhDb = getVal("msMidHighDb", 0.0f);
-    const float saDb = getVal("msSideAirDb", 0.0f);
+    const float tiltDb = (getVal("foundation", 0.0f) / 100.0f) * 4.5f;
+    const float bDb = getVal("toneBassDb", 0.0f);
+    const float mDb = getVal("toneMidDb", 0.0f);
+    const float tDb = getVal("toneTrebleDb", 0.0f);
+    const float pDb = getVal("tonePresDb", 0.0f);
+    const int rlMode = static_cast<int>(std::lround(getVal("resLowMode", 0.0f)));
+    const int rhMode = static_cast<int>(std::lround(getVal("resHighMode", 0.0f)));
 
     juce::Path curve;
-    const int pts = 128;
+    const int pts = 160;
     for (int i = 0; i <= pts; ++i)
     {
         const float norm = static_cast<float>(i) / static_cast<float>(pts);
         const float hz = 20.0f * std::pow(10.0f, norm * 3.0f);
         float db = 0.0f;
 
-        if (subOn)
+        if (std::abs(tiltDb) > 0.05f)
         {
-            const float rh = hpfHz / std::max(1.0f, hz);
-            db += -10.0f * std::log10(1.0f + rh * rh * rh * rh);
-            const float rl = hz / std::max(1000.0f, lpfHz);
-            db += -10.0f * std::log10(1.0f + rl * rl * rl * rl);
-            const float oct = std::log2(hz / std::max(20.0f, nHz));
-            db += nDb * std::exp(-oct * oct * nQ * 2.2f);
+            db += tiltDb * (1.0f / (1.0f + std::pow(hz / 650.0f, 1.5f)));
+            db -= tiltDb * (1.0f / (1.0f + std::pow(650.0f / hz, 1.5f)));
         }
-        if (msOn)
+        if (std::abs(bDb) > 0.02f)
+            db += bDb * (1.0f / (1.0f + std::pow(hz / 90.0f, 2.0f)));
+        if (std::abs(mDb) > 0.02f)
         {
-            if (hz < 300.0f)
-                db += mlDb * (1.0f - (hz - 20.0f) / 280.0f);
-            const float om = std::log2(hz / 3000.0f);
-            db += mhDb * std::exp(-om * om * 1.4f);
-            if (hz > 2500.0f)
-                db += saDb * 0.5f * juce::jlimit(0.0f, 1.0f, std::log2(hz / 2500.0f) / 2.2f);
+            const float oct = std::log2(hz / 700.0f);
+            db += mDb * std::exp(-oct * oct * 1.1f);
+        }
+        if (std::abs(tDb) > 0.02f)
+            db += tDb * (1.0f / (1.0f + std::pow(6500.0f / hz, 2.0f)));
+        if (std::abs(pDb) > 0.02f)
+        {
+            const float oct = std::log2(hz / 3200.0f);
+            db += pDb * std::exp(-oct * oct * 1.8f);
+        }
+        if (rlMode > 0)
+        {
+            const float fCut = rlMode == 1 ? 160.0f : 315.0f;
+            const float oct = std::log2(hz / fCut);
+            db += -3.5f * std::exp(-oct * oct * 22.0f);
+        }
+        if (rhMode > 0)
+        {
+            const float fCut = rhMode == 1 ? 3150.0f : 6666.0f;
+            const float oct = std::log2(hz / fCut);
+            db += -3.0f * std::exp(-oct * oct * 26.0f);
         }
 
-        const float x = plot.getX() + norm * plot.getWidth();
+        const float x = freqToX(hz);
         const float y = dbToY(db);
         if (i == 0) curve.startNewSubPath(x, y);
         else curve.lineTo(x, y);
     }
-    g.setColour(textColour.withAlpha(0.9f));
-    g.strokePath(curve, juce::PathStrokeType(1.8f));
 
+    g.setColour(accent);
+    g.strokePath(curve, juce::PathStrokeType(2.0f));
     g.setColour(lineColour);
     g.drawRoundedRectangle(plot, 4.0f, 1.0f);
 }
@@ -288,26 +295,31 @@ void MasterRackAudioProcessorEditor::SpectrumEqGraph::paint(juce::Graphics& g)
 //  ---- MasterRackAudioProcessorEditor -----------------------------------------------------------
 
 MasterRackAudioProcessorEditor::MasterRackAudioProcessorEditor(MasterRackAudioProcessor& p)
-    : juce::AudioProcessorEditor(&p), processor(p), eqGraph(p)
+    : juce::AudioProcessorEditor(&p),
+      processor(p),
+      eqGraph(p)
 {
     cellBtnLnf = std::make_unique<MasterCellButtonLookAndFeel>();
     faderLnf = std::make_unique<MasterFaderLookAndFeel>();
 
-    titleLabel.setText("MASTERRACK  //  7-STAGE MASTERING CHAIN", juce::dontSendNotification);
-    titleLabel.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
+    titleLabel.setText("MASTERRACK  |  1. VOLUME  ->  2. TONE  ->  3. CLEANUP / M-S  ->  COMP / 4x TP LIMITER",
+                       juce::dontSendNotification);
+    titleLabel.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
     addAndMakeVisible(titleLabel);
 
-    for (auto* tb : { &tabEqMbBtn, &tabDynBtn })
-    {
-        tb->setClickingTogglesState(true);
-        tb->setLookAndFeel(cellBtnLnf.get());
-        addAndMakeVisible(*tb);
-    }
-    tabEqMbBtn.onClick = [this] { setPage(0); };
-    tabDynBtn.onClick = [this] { setPage(1); };
-
     setupToggle(bypassBtn, "bypass", "BYPASS");
+    setupToggle(bypassMatchBtn, "bypassMatch", "A/B MATCH");
     setupToggle(monoCheckBtn, "monoCheck", "MONO CHECK");
+
+    resetMetersBtn.setLookAndFeel(cellBtnLnf.get());
+    resetMetersBtn.onClick = [this]
+    {
+        processor.resetMeters();
+        tpHold = 0.0f;
+        lufsISmoothed = -70.0f;
+        drSmoothed = 12.0f;
+    };
+    addAndMakeVisible(resetMetersBtn);
 
     resetBtn.setLookAndFeel(cellBtnLnf.get());
     resetBtn.onClick = [this] { processor.resetAllDefaults(); };
@@ -315,105 +327,69 @@ MasterRackAudioProcessorEditor::MasterRackAudioProcessorEditor(MasterRackAudioPr
 
     addAndMakeVisible(eqGraph);
 
-    // Page 0: Subtractive EQ
-    setupToggle(subEqOn, "subEqOn", "SUBTRACTIVE EQ");
-    setupSlider(subHpf, "subHpfHz", "HPF", " Hz");
-    setupSlider(subLpf, "subLpfHz", "LPF", " Hz");
-    setupSlider(subNotchHz, "subNotchHz", "CUT FREQ", " Hz");
-    setupSlider(subNotchDb, "subNotchDb", "CUT GAIN", " dB");
-    setupSlider(subNotchQ, "subNotchQ", "CUT Q", "");
+    // 1. Input / Foundation / THD
+    setupSlider(inVolume, "inVolumeDb", "Volume", " dB");
+    setupSlider(foundation, "foundation", "Foundation", "%");
+    setupSlider(thdAmount, "thdAmount", "THD", "%");
 
-    // Page 0: Additive M/S EQ
-    setupToggle(msEqOn, "msEqOn", "ADDITIVE M/S EQ");
-    setupSlider(monoBelow, "monoBelowHz", "MONO BELOW", " Hz");
-    setupSlider(msMidLow, "msMidLowDb", "MID LOW", " dB");
-    setupSlider(msMidHigh, "msMidHighDb", "MID PRESENCE", " dB");
-    setupSlider(msSideAir, "msSideAirDb", "SIDE AIR", " dB");
-    setupSlider(msWidth, "msWidth", "WIDTH", "");
+    // 2. Calibrated Tone Stack
+    setupSlider(toneBass, "toneBassDb", "Bass", " dB");
+    setupSlider(toneMid, "toneMidDb", "Mid", " dB");
+    setupSlider(toneTreble, "toneTrebleDb", "Treble", " dB");
+    setupSlider(tonePres, "tonePresDb", "Presence", " dB");
 
-    // Page 0: 3-Band Dynamic Multiband
-    setupToggle(mbOn, "mbOn", "MULTIBAND DYNAMICS");
-    setupSlider(mbXover1, "mbXover1", "CROSSOVER 1", " Hz");
-    setupSlider(mbXover2, "mbXover2", "CROSSOVER 2", " Hz");
-    const char* ids[3] = { "Low", "Mid", "High" };
-    const char* titles[3] = { "LOW BYP", "MID BYP", "HIGH BYP" };
-    for (int b = 0; b < 3; ++b)
-    {
-        const juce::String pre = juce::String("mb") + ids[b];
-        setupToggle(mbBandBypass[static_cast<size_t>(b)], pre + "Bypass", titles[b]);
-        setupSlider(mbBandThresh[static_cast<size_t>(b)], pre + "ThreshDb", "THRESH", " dB");
-        setupSlider(mbBandRatio[static_cast<size_t>(b)], pre + "Ratio", "RATIO", ":1");
-        setupSlider(mbBandGain[static_cast<size_t>(b)], pre + "GainDb", "GAIN", " dB");
-    }
+    // 3. Resonance Cuts, De-Esser & M/S
+    setupChoice(resLowChoice, "resLowMode", "Low Res", { "Off", "160 Hz", "315 Hz" });
+    setupChoice(resHighChoice, "resHighMode", "High Res", { "Off", "3.15 kHz", "6.67 kHz" });
+    setupSlider(deEsser, "deEsser", "De-Esser", "%");
+    setupSlider(monoBelow, "monoBelowHz", "Mono <", " Hz");
+    setupSlider(stereoEnhance, "stereoEnhance", "Enhance", "%");
 
-    // Page 1: Saturation / Tape Color
-    setupToggle(satOn, "satOn", "TAPE SATURATION");
-    setupSlider(satDrive, "satDriveDb", "DRIVE", " dB");
-    setupSlider(satWarmth, "satWarmth", "WARMTH", "");
-    setupSlider(satTone, "satToneHz", "TONE", " Hz");
-    setupSlider(satMix, "satMix", "MIX", "");
+    // 4. 4-Mode Bus Compressor
+    setupToggle(glueOn, "glueOn", "GLUE COMP");
+    setupToggle(compLink, "compLink", "LINK");
+    setupChoice(compModeChoice, "compMode", "Mode",
+                { "Mode 1 (Firm)", "Mode 2 (Balanced)", "Mode 3 (Gentle)", "Mode 4 (Soft)" });
+    setupSlider(compMix, "compMix", "Mix", "%");
 
-    // Page 1: Glue Compressor
-    setupToggle(glueOn, "glueOn", "GLUE COMPRESSOR");
-    setupSlider(glueThresh, "glueThreshDb", "THRESH", " dB");
-    setupSlider(glueRatio, "glueRatio", "RATIO", ":1");
-    setupSlider(glueAttack, "glueAttackMs", "ATTACK", " ms");
-    setupSlider(glueRelease, "glueReleaseMs", "RELEASE", " ms");
-    setupSlider(glueMakeup, "glueMakeupDb", "MAKEUP", " dB");
-    setupSlider(glueMix, "glueMix", "MIX", "");
-
-    // Page 1: Brickwall Limiter
-    setupToggle(limOn, "limOn", "BRICKWALL LIMITER");
-    setupSlider(limDrive, "limDriveDb", "INPUT DRIVE", " dB");
-    setupSlider(limCeiling, "limCeilingDb", "CEILING", " dBFS");
-    setupSlider(limRelease, "limReleaseMs", "RELEASE", " ms");
+    // 5. 4x True-Peak Brickwall Limiter + Turbo
+    setupToggle(limOn, "limOn", "4x TP LIMITER");
+    setupToggle(limTurbo, "limTurbo", "TURBO (+2dB)");
+    setupSlider(limCeiling, "limCeilingDb", "Ceiling", " dBTP");
+    setupSlider(limRelease, "limReleaseMs", "Release", " ms");
 
     applyTheme();
-    setPage(0);
-    setSize(980, 560);
-    startTimerHz(20);
+    setSize(1060, 590);
+    startTimerHz(25);
 }
 
 MasterRackAudioProcessorEditor::~MasterRackAudioProcessorEditor()
 {
     stopTimer();
-    tabEqMbBtn.setLookAndFeel(nullptr);
-    tabDynBtn.setLookAndFeel(nullptr);
-    resetBtn.setLookAndFeel(nullptr);
     bypassBtn.button.setLookAndFeel(nullptr);
+    bypassMatchBtn.button.setLookAndFeel(nullptr);
     monoCheckBtn.button.setLookAndFeel(nullptr);
-    subEqOn.button.setLookAndFeel(nullptr);
-    msEqOn.button.setLookAndFeel(nullptr);
-    mbOn.button.setLookAndFeel(nullptr);
-    satOn.button.setLookAndFeel(nullptr);
+    resetMetersBtn.setLookAndFeel(nullptr);
+    resetBtn.setLookAndFeel(nullptr);
     glueOn.button.setLookAndFeel(nullptr);
+    compLink.button.setLookAndFeel(nullptr);
     limOn.button.setLookAndFeel(nullptr);
-    for (auto& b : mbBandBypass) b.button.setLookAndFeel(nullptr);
-
-    auto clearSliders = [](std::initializer_list<ParamSlider*> list)
+    limTurbo.button.setLookAndFeel(nullptr);
+    for (auto* ps : { &inVolume, &foundation, &thdAmount,
+                      &toneBass, &toneMid, &toneTreble, &tonePres,
+                      &deEsser, &monoBelow, &stereoEnhance,
+                      &compMix, &limCeiling, &limRelease })
     {
-        for (auto* ps : list)
-            ps->slider.setLookAndFeel(nullptr);
-    };
-    clearSliders({ &subHpf, &subLpf, &subNotchHz, &subNotchDb, &subNotchQ,
-                   &monoBelow, &msMidLow, &msMidHigh, &msSideAir, &msWidth,
-                   &mbXover1, &mbXover2,
-                   &satDrive, &satWarmth, &satTone, &satMix,
-                   &glueThresh, &glueRatio, &glueAttack, &glueRelease, &glueMakeup, &glueMix,
-                   &limDrive, &limCeiling, &limRelease });
-    for (int b = 0; b < 3; ++b)
-    {
-        mbBandThresh[static_cast<size_t>(b)].slider.setLookAndFeel(nullptr);
-        mbBandRatio[static_cast<size_t>(b)].slider.setLookAndFeel(nullptr);
-        mbBandGain[static_cast<size_t>(b)].slider.setLookAndFeel(nullptr);
+        ps->slider.setLookAndFeel(nullptr);
     }
 }
 
 void MasterRackAudioProcessorEditor::setupSlider(ParamSlider& ps, const juce::String& paramId,
-                                                 const juce::String& title, const juce::String& suffix)
+                                                  const juce::String& title, const juce::String& suffix)
 {
     ps.label.setText(title, juce::dontSendNotification);
-    ps.label.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+    ps.label.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    ps.label.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(ps.label);
 
     ps.slider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -435,66 +411,20 @@ void MasterRackAudioProcessorEditor::setupToggle(ParamToggle& pt, const juce::St
     pt.att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.getAPVTS(), paramId, pt.button);
 }
 
-void MasterRackAudioProcessorEditor::setPage(int p)
+void MasterRackAudioProcessorEditor::setupChoice(ParamChoice& pc, const juce::String& paramId,
+                                                  const juce::String& title, const juce::StringArray& items)
 {
-    page = p;
-    tabEqMbBtn.setToggleState(page == 0, juce::dontSendNotification);
-    tabDynBtn.setToggleState(page == 1, juce::dontSendNotification);
+    pc.label.setText(title, juce::dontSendNotification);
+    pc.label.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    pc.label.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(pc.label);
 
-    const bool p0 = (page == 0);
-    const bool p1 = (page == 1);
+    int id = 1;
+    for (const auto& s : items)
+        pc.box.addItem(s, id++);
+    addAndMakeVisible(pc.box);
 
-    eqGraph.setVisible(p0);
-    subEqOn.button.setVisible(p0);
-    for (auto* ps : { &subHpf, &subLpf, &subNotchHz, &subNotchDb, &subNotchQ })
-    {
-        ps->label.setVisible(p0);
-        ps->slider.setVisible(p0);
-    }
-    msEqOn.button.setVisible(p0);
-    for (auto* ps : { &monoBelow, &msMidLow, &msMidHigh, &msSideAir, &msWidth })
-    {
-        ps->label.setVisible(p0);
-        ps->slider.setVisible(p0);
-    }
-    mbOn.button.setVisible(p0);
-    for (auto* ps : { &mbXover1, &mbXover2 })
-    {
-        ps->label.setVisible(p0);
-        ps->slider.setVisible(p0);
-    }
-    for (int b = 0; b < 3; ++b)
-    {
-        mbBandBypass[static_cast<size_t>(b)].button.setVisible(p0);
-        mbBandThresh[static_cast<size_t>(b)].label.setVisible(p0);
-        mbBandThresh[static_cast<size_t>(b)].slider.setVisible(p0);
-        mbBandRatio[static_cast<size_t>(b)].label.setVisible(p0);
-        mbBandRatio[static_cast<size_t>(b)].slider.setVisible(p0);
-        mbBandGain[static_cast<size_t>(b)].label.setVisible(p0);
-        mbBandGain[static_cast<size_t>(b)].slider.setVisible(p0);
-    }
-
-    satOn.button.setVisible(p1);
-    for (auto* ps : { &satDrive, &satWarmth, &satTone, &satMix })
-    {
-        ps->label.setVisible(p1);
-        ps->slider.setVisible(p1);
-    }
-    glueOn.button.setVisible(p1);
-    for (auto* ps : { &glueThresh, &glueRatio, &glueAttack, &glueRelease, &glueMakeup, &glueMix })
-    {
-        ps->label.setVisible(p1);
-        ps->slider.setVisible(p1);
-    }
-    limOn.button.setVisible(p1);
-    for (auto* ps : { &limDrive, &limCeiling, &limRelease })
-    {
-        ps->label.setVisible(p1);
-        ps->slider.setVisible(p1);
-    }
-
-    resized();
-    repaint();
+    pc.att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(processor.getAPVTS(), paramId, pc.box);
 }
 
 void MasterRackAudioProcessorEditor::applyTheme()
@@ -507,40 +437,41 @@ void MasterRackAudioProcessorEditor::applyTheme()
         ps.slider.setColour(juce::Slider::textBoxBackgroundColourId, background.darker(0.25f));
         ps.slider.setColour(juce::Slider::textBoxOutlineColourId, lineColour);
     };
-    for (auto* ps : { &subHpf, &subLpf, &subNotchHz, &subNotchDb, &subNotchQ,
-                      &monoBelow, &msMidLow, &msMidHigh, &msSideAir, &msWidth,
-                      &mbXover1, &mbXover2,
-                      &satDrive, &satWarmth, &satTone, &satMix,
-                      &glueThresh, &glueRatio, &glueAttack, &glueRelease, &glueMakeup, &glueMix,
-                      &limDrive, &limCeiling, &limRelease })
+    auto styleChoice = [](ParamChoice& pc)
+    {
+        pc.label.setColour(juce::Label::textColourId, dimText);
+        pc.box.setColour(juce::ComboBox::backgroundColourId, background.darker(0.25f));
+        pc.box.setColour(juce::ComboBox::textColourId, textColour);
+        pc.box.setColour(juce::ComboBox::outlineColourId, lineColour);
+        pc.box.setColour(juce::ComboBox::arrowColourId, accent);
+    };
+    for (auto* ps : { &inVolume, &foundation, &thdAmount,
+                      &toneBass, &toneMid, &toneTreble, &tonePres,
+                      &deEsser, &monoBelow, &stereoEnhance,
+                      &compMix, &limCeiling, &limRelease })
     {
         styleSlider(*ps);
     }
-    for (int b = 0; b < 3; ++b)
-    {
-        styleSlider(mbBandThresh[static_cast<size_t>(b)]);
-        styleSlider(mbBandRatio[static_cast<size_t>(b)]);
-        styleSlider(mbBandGain[static_cast<size_t>(b)]);
-    }
+    for (auto* pc : { &resLowChoice, &resHighChoice, &compModeChoice })
+        styleChoice(*pc);
 }
 
 void MasterRackAudioProcessorEditor::timerCallback()
 {
-    const float pl = processor.peakL.load(std::memory_order_relaxed);
-    const float pr = processor.peakR.load(std::memory_order_relaxed);
-    peakLSmoothed = pl > peakLSmoothed ? pl : peakLSmoothed * 0.85f;
-    peakRSmoothed = pr > peakRSmoothed ? pr : peakRSmoothed * 0.85f;
-    lufsSmoothed = lufsSmoothed + 0.25f * (processor.shortTermLufs.load(std::memory_order_relaxed) - lufsSmoothed);
+    const float tpl = processor.truePeakL.load(std::memory_order_relaxed);
+    const float tpr = processor.truePeakR.load(std::memory_order_relaxed);
+    tpLSmoothed = tpl > tpLSmoothed ? tpl : tpLSmoothed * 0.85f;
+    tpRSmoothed = tpr > tpRSmoothed ? tpr : tpRSmoothed * 0.85f;
+    tpHold = processor.truePeakMaxHold.load(std::memory_order_relaxed);
+    lufsSSmoothed = lufsSSmoothed + 0.22f * (processor.shortTermLufs.load(std::memory_order_relaxed) - lufsSSmoothed);
+    lufsISmoothed = lufsISmoothed + 0.25f * (processor.integratedLufs.load(std::memory_order_relaxed) - lufsISmoothed);
+    drSmoothed = drSmoothed + 0.20f * (processor.dynamicRangeDb.load(std::memory_order_relaxed) - drSmoothed);
     corrSmoothed = corrSmoothed + 0.25f * (processor.correlation.load(std::memory_order_relaxed) - corrSmoothed);
+    matchDbSmoothed = matchDbSmoothed + 0.25f * (processor.matchGainDb.load(std::memory_order_relaxed) - matchDbSmoothed);
     glueGrSmoothed = std::max(processor.glueGrDb.load(std::memory_order_relaxed), glueGrSmoothed * 0.82f);
+    deEssGrSmoothed = std::max(processor.deEssGrDb.load(std::memory_order_relaxed), deEssGrSmoothed * 0.82f);
     limGrSmoothed = std::max(processor.limiterGrDb.load(std::memory_order_relaxed), limGrSmoothed * 0.82f);
-    for (int b = 0; b < 3; ++b)
-    {
-        const float raw = processor.bandGrDb[static_cast<size_t>(b)].load(std::memory_order_relaxed);
-        mbGrSmoothed[static_cast<size_t>(b)] = std::max(raw, mbGrSmoothed[static_cast<size_t>(b)] * 0.82f);
-    }
-    if (page == 0)
-        eqGraph.updateSpectrum();
+    eqGraph.updateSpectrum();
     repaint();
 }
 
@@ -548,7 +479,7 @@ void MasterRackAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(background);
 
-    auto drawCard = [&](juce::Rectangle<int> r)
+    auto drawCard = [&](juce::Rectangle<int> r, const juce::String& header)
     {
         if (r.isEmpty())
             return;
@@ -556,73 +487,69 @@ void MasterRackAudioProcessorEditor::paint(juce::Graphics& g)
         g.fillRoundedRectangle(r.toFloat(), 5.0f);
         g.setColour(lineColour);
         g.drawRoundedRectangle(r.toFloat(), 5.0f, 1.0f);
+        if (header.isNotEmpty())
+        {
+            g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+            g.setColour(accent);
+            g.drawText(header, r.reduced(12, 8).removeFromTop(16), juce::Justification::centredLeft, false);
+        }
     };
 
-    if (page == 0)
+    drawCard(inputBox, "1. INPUT / FOUNDATION / THD");
+    drawCard(toneBox, "2. TONE STACK (CALIBRATED)");
+    drawCard(cleanBox, "3. CLEANUP / DE-ESSER / M-S");
+    drawCard(compBox, {});
+    drawCard(limBox, {});
+
+    // Dynamic Range target gauge inside card 1
+    if (!drMeterRect.isEmpty())
     {
-        drawCard(subBox);
-        drawCard(msBox);
-        drawCard(mbBox);
+        const auto r = drMeterRect.toFloat();
+        g.setColour(background.darker(0.35f));
+        g.fillRoundedRectangle(r, 3.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(r, 3.0f, 1.0f);
 
-        // Multiband GR bars
-        if (!mbBox.isEmpty())
-        {
-            auto grArea = mbBox.reduced(12, 10).removeFromBottom(66);
-            const char* names[3] = { "LOW GR", "MID GR", "HIGH GR" };
-            for (int b = 0; b < 3; ++b)
-                drawGrBar(g, grArea.removeFromTop(18), mbGrSmoothed[static_cast<size_t>(b)], names[b]), grArea.removeFromTop(5);
-        }
-    }
-    else
-    {
-        drawCard(satBox);
-        drawCard(glueBox);
-        drawCard(limBox);
-        drawCard(meterBox);
+        const float norm = juce::jlimit(0.0f, 1.0f, (16.0f - drSmoothed) / 12.0f);
+        auto fill = r.reduced(2.0f);
+        fill.setWidth(fill.getWidth() * norm);
+        g.setColour(drSmoothed < 5.5f ? juce::Colour(0xffe05a47) : accent.withAlpha(0.85f));
+        g.fillRoundedRectangle(fill, 2.0f);
 
-        if (!glueBox.isEmpty())
-            drawGrBar(g, glueBox.reduced(12, 12).removeFromBottom(20), glueGrSmoothed, "GLUE GR");
-        if (!limBox.isEmpty())
-            drawGrBar(g, limBox.reduced(12, 12).removeFromBottom(20), limGrSmoothed, "LIMIT GR");
-
-        if (!meterBox.isEmpty())
-        {
-            auto m = meterBox.reduced(14, 12);
-            g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-            g.setColour(textColour);
-            g.drawText("METERING & REFERENCE (NON-DESTRUCTIVE)", m.removeFromTop(20), juce::Justification::centredLeft, false);
-            m.removeFromTop(8);
-
-            g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
-            g.setColour(accent);
-            g.drawText(juce::String(lufsSmoothed, 1) + " LUFS", m.removeFromTop(30), juce::Justification::centredLeft, false);
-
-            const float pDbL = 20.0f * std::log10(std::max(1.0e-5f, peakLSmoothed));
-            const float pDbR = 20.0f * std::log10(std::max(1.0e-5f, peakRSmoothed));
-            g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
-            g.setColour(textColour);
-            g.drawText("PEAK L: " + juce::String(pDbL, 1) + " dBFS    R: " + juce::String(pDbR, 1) + " dBFS",
-                       m.removeFromTop(22), juce::Justification::centredLeft, false);
-
-            m.removeFromTop(8);
-            g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-            g.setColour(dimText);
-            g.drawText("PHASE CORRELATION: " + juce::String(corrSmoothed, 2), m.removeFromTop(18), juce::Justification::centredLeft, false);
-
-            auto corrBar = m.removeFromTop(14).toFloat();
-            g.setColour(background.darker(0.35f));
-            g.fillRoundedRectangle(corrBar, 3.0f);
-            const float midX = corrBar.getCentreX();
-            const float xPos = corrBar.getX() + (corrSmoothed * 0.5f + 0.5f) * corrBar.getWidth();
-            g.setColour(corrSmoothed < 0.0f ? juce::Colour(0xffe05a47) : accent);
-            g.fillRoundedRectangle(juce::Rectangle<float>(std::min(midX, xPos), corrBar.getY() + 2.0f,
-                                                          std::max(3.0f, std::abs(xPos - midX)), corrBar.getHeight() - 4.0f), 2.0f);
-            g.setColour(lineColour);
-            g.drawRoundedRectangle(corrBar, 3.0f, 1.0f);
-        }
+        g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+        g.setColour(textColour);
+        g.drawText("DR " + juce::String(drSmoothed, 1) + "   (8 STREAM | 6 CLUB)",
+                   drMeterRect.reduced(6, 0), juce::Justification::centred, false);
     }
 
-    // Persistent bottom metering strip
+    if (!cleanBox.isEmpty())
+        drawGrBar(g, cleanBox.reduced(12, 10).removeFromBottom(18), deEssGrSmoothed, "DE-ESS GR");
+
+    if (!compBox.isEmpty())
+        drawGrBar(g, compBox.reduced(12, 10).removeFromBottom(20), glueGrSmoothed, "COMP GR");
+
+    if (!limBox.isEmpty())
+    {
+        auto lFoot = limBox.reduced(12, 10);
+        drawGrBar(g, lFoot.removeFromBottom(20), limGrSmoothed, "LIMIT GR");
+        lFoot.removeFromBottom(6);
+        auto corrRow = lFoot.removeFromBottom(16);
+        g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)));
+        g.setColour(dimText);
+        g.drawText("CORR " + juce::String(corrSmoothed, 2), corrRow.removeFromLeft(74), juce::Justification::centredLeft, false);
+        auto corrBar = corrRow.toFloat().reduced(0.0f, 2.5f);
+        g.setColour(background.darker(0.35f));
+        g.fillRoundedRectangle(corrBar, 2.0f);
+        const float midX = corrBar.getCentreX();
+        const float xPos = corrBar.getX() + (corrSmoothed * 0.5f + 0.5f) * corrBar.getWidth();
+        g.setColour(corrSmoothed < 0.0f ? juce::Colour(0xffe05a47) : accent);
+        g.fillRoundedRectangle(juce::Rectangle<float>(std::min(midX, xPos), corrBar.getY() + 1.0f,
+                                                      std::max(3.0f, std::abs(xPos - midX)), corrBar.getHeight() - 2.0f), 1.5f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(corrBar, 2.0f, 1.0f);
+    }
+
+    // Persistent bottom metering bar (DR, ITU LUFS-S/I, 4x True Peak dBTP, Hold, Corr, Lim GR, A/B Trim)
     if (!meterStrip.isEmpty())
     {
         g.setColour(panel);
@@ -631,15 +558,27 @@ void MasterRackAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawHorizontalLine(meterStrip.getY(), 0.0f, static_cast<float>(getWidth()));
 
         auto row = meterStrip.reduced(14, 4);
-        const float pMaxDb = 20.0f * std::log10(std::max(1.0e-5f, std::max(peakLSmoothed, peakRSmoothed)));
+        const float tpL = linToDbtp(tpLSmoothed);
+        const float tpR = linToDbtp(tpRSmoothed);
+        const float tpH = linToDbtp(tpHold);
+
         g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        g.setColour(drSmoothed < 5.5f ? juce::Colour(0xffe05a47) : accent);
+        g.drawText("DR " + juce::String(drSmoothed, 1), row.removeFromLeft(78), juce::Justification::centredLeft, false);
+        g.setColour(accent);
+        g.drawText("LUFS-S " + juce::String(lufsSSmoothed, 1), row.removeFromLeft(112), juce::Justification::centredLeft, false);
         g.setColour(textColour);
-        g.drawText("LUFS " + juce::String(lufsSmoothed, 1), row.removeFromLeft(110), juce::Justification::centredLeft, false);
-        g.drawText("PEAK " + juce::String(pMaxDb, 1) + " dBFS", row.removeFromLeft(130), juce::Justification::centredLeft, false);
+        g.drawText("LUFS-I " + juce::String(lufsISmoothed, 1), row.removeFromLeft(112), juce::Justification::centredLeft, false);
+        g.setColour(tpL > -0.2f || tpR > -0.2f ? juce::Colour(0xffe05a47) : textColour);
+        g.drawText("TP L " + juce::String(tpL, 1) + "  R " + juce::String(tpR, 1) + " dBTP", row.removeFromLeft(190), juce::Justification::centredLeft, false);
+        g.setColour(tpH > -0.1f ? juce::Colour(0xffe05a47) : dimText);
+        g.drawText("HOLD " + juce::String(tpH, 1), row.removeFromLeft(92), juce::Justification::centredLeft, false);
         g.setColour(corrSmoothed < 0.0f ? juce::Colour(0xffe05a47) : dimText);
-        g.drawText("CORR " + juce::String(corrSmoothed, 2), row.removeFromLeft(95), juce::Justification::centredLeft, false);
+        g.drawText("CORR " + juce::String(corrSmoothed, 2), row.removeFromLeft(92), juce::Justification::centredLeft, false);
         g.setColour(limGrSmoothed > 0.2f ? accent : dimText);
-        g.drawText("LIM GR -" + juce::String(limGrSmoothed, 1) + " dB", row.removeFromLeft(120), juce::Justification::centredLeft, false);
+        g.drawText("LIM GR -" + juce::String(limGrSmoothed, 1) + " dB", row.removeFromLeft(115), juce::Justification::centredLeft, false);
+        g.setColour(dimText);
+        g.drawText("A/B TRIM " + juce::String(matchDbSmoothed, 1) + " dB", row, juce::Justification::centredRight, false);
     }
 }
 
@@ -647,126 +586,99 @@ void MasterRackAudioProcessorEditor::resized()
 {
     auto area = getLocalBounds();
     auto top = area.removeFromTop(42).reduced(12, 8);
-    titleLabel.setBounds(top.removeFromLeft(275));
-    tabEqMbBtn.setBounds(top.removeFromLeft(150));
-    top.removeFromLeft(6);
-    tabDynBtn.setBounds(top.removeFromLeft(165));
-    resetBtn.setBounds(top.removeFromRight(68));
+    titleLabel.setBounds(top.removeFromLeft(560));
+    resetBtn.setBounds(top.removeFromRight(64));
     top.removeFromRight(6);
-    monoCheckBtn.button.setBounds(top.removeFromRight(102));
+    resetMetersBtn.setBounds(top.removeFromRight(72));
     top.removeFromRight(6);
-    bypassBtn.button.setBounds(top.removeFromRight(76));
+    monoCheckBtn.button.setBounds(top.removeFromRight(98));
+    top.removeFromRight(6);
+    bypassMatchBtn.button.setBounds(top.removeFromRight(88));
+    top.removeFromRight(6);
+    bypassBtn.button.setBounds(top.removeFromRight(72));
 
-    meterStrip = area.removeFromBottom(30);
+    meterStrip = area.removeFromBottom(32);
     auto body = area.reduced(12, 10);
 
-    auto placeRow = [](juce::Rectangle<int>& r, ParamSlider& ps, int rowH = 22)
+    eqGraph.setBounds(body.removeFromTop(164));
+    body.removeFromTop(10);
+
+    const int gap = 10;
+    auto midRow = body.removeFromTop(196);
+    body.removeFromTop(10);
+    auto botRow = body;
+
+    const int thirdW = (midRow.getWidth() - gap * 2) / 3;
+    inputBox = midRow.removeFromLeft(thirdW);
+    midRow.removeFromLeft(gap);
+    toneBox = midRow.removeFromLeft(thirdW);
+    midRow.removeFromLeft(gap);
+    cleanBox = midRow;
+
+    const int halfW = (botRow.getWidth() - gap) / 2;
+    compBox = botRow.removeFromLeft(halfW);
+    botRow.removeFromLeft(gap);
+    limBox = botRow;
+
+    auto placeRow = [](juce::Rectangle<int>& r, ParamSlider& ps, int labelW = 74, int rowH = 22)
     {
         auto row = r.removeFromTop(rowH);
-        ps.label.setBounds(row.removeFromLeft(88));
+        ps.label.setBounds(row.removeFromLeft(labelW));
         ps.slider.setBounds(row);
-        r.removeFromTop(4);
+        r.removeFromTop(7);
+    };
+    auto placeChoice = [](juce::Rectangle<int>& r, ParamChoice& pc, int labelW = 74, int rowH = 22)
+    {
+        auto row = r.removeFromTop(rowH);
+        pc.label.setBounds(row.removeFromLeft(labelW));
+        pc.box.setBounds(row);
+        r.removeFromTop(7);
     };
 
-    if (page == 0)
-    {
-        const int gap = 12;
-        auto left = body.removeFromLeft((body.getWidth() - gap) * 54 / 100);
-        body.removeFromLeft(gap);
-        auto right = body;
+    // Card 1: Input / Foundation / DR / THD
+    auto iIn = inputBox.reduced(12, 10);
+    iIn.removeFromTop(22);
+    placeRow(iIn, inVolume);
+    placeRow(iIn, foundation);
+    placeRow(iIn, thdAmount);
+    iIn.removeFromTop(6);
+    drMeterRect = iIn.removeFromTop(28);
 
-        eqGraph.setBounds(left.removeFromTop(215));
-        left.removeFromTop(10);
+    // Card 2: Tone Stack
+    auto tIn = toneBox.reduced(12, 10);
+    tIn.removeFromTop(22);
+    placeRow(tIn, toneBass);
+    placeRow(tIn, toneMid);
+    placeRow(tIn, toneTreble);
+    placeRow(tIn, tonePres);
 
-        const int halfW = (left.getWidth() - 10) / 2;
-        subBox = left.removeFromLeft(halfW);
-        left.removeFromLeft(10);
-        msBox = left;
+    // Card 3: Cleanup / De-Esser / M/S
+    auto cIn = cleanBox.reduced(12, 10);
+    cIn.removeFromTop(22);
+    placeChoice(cIn, resLowChoice, 68, 21);
+    placeChoice(cIn, resHighChoice, 68, 21);
+    placeRow(cIn, deEsser, 68, 20);
+    placeRow(cIn, monoBelow, 68, 20);
+    placeRow(cIn, stereoEnhance, 68, 20);
 
-        auto sIn = subBox.reduced(10, 10);
-        subEqOn.button.setBounds(sIn.removeFromTop(24));
-        sIn.removeFromTop(8);
-        placeRow(sIn, subHpf);
-        placeRow(sIn, subLpf);
-        placeRow(sIn, subNotchHz);
-        placeRow(sIn, subNotchDb);
-        placeRow(sIn, subNotchQ);
+    // Bottom Left: 4-Mode Glue Comp
+    auto gIn = compBox.reduced(12, 10);
+    auto gTop = gIn.removeFromTop(24);
+    glueOn.button.setBounds(gTop.removeFromLeft(120));
+    gTop.removeFromLeft(8);
+    compLink.button.setBounds(gTop.removeFromLeft(84));
+    gIn.removeFromTop(10);
+    placeChoice(gIn, compModeChoice, 64, 22);
+    placeRow(gIn, compMix, 64, 22);
 
-        auto mIn = msBox.reduced(10, 10);
-        msEqOn.button.setBounds(mIn.removeFromTop(24));
-        mIn.removeFromTop(8);
-        placeRow(mIn, monoBelow);
-        placeRow(mIn, msMidLow);
-        placeRow(mIn, msMidHigh);
-        placeRow(mIn, msSideAir);
-        placeRow(mIn, msWidth);
-
-        mbBox = right;
-        auto bIn = mbBox.reduced(12, 10);
-        mbOn.button.setBounds(bIn.removeFromTop(24));
-        bIn.removeFromTop(8);
-        placeRow(bIn, mbXover1);
-        placeRow(bIn, mbXover2);
-        bIn.removeFromTop(6);
-
-        bIn.removeFromBottom(74); // space for GR bars painted in paint()
-        const int bw = (bIn.getWidth() - 12) / 3;
-        for (int b = 0; b < 3; ++b)
-        {
-            auto col = bIn.removeFromLeft(bw);
-            if (b < 2) bIn.removeFromLeft(6);
-            mbBandBypass[static_cast<size_t>(b)].button.setBounds(col.removeFromTop(22));
-            col.removeFromTop(6);
-            auto placeCol = [&](ParamSlider& ps)
-            {
-                ps.label.setBounds(col.removeFromTop(14));
-                ps.slider.setBounds(col.removeFromTop(22));
-                col.removeFromTop(6);
-            };
-            placeCol(mbBandThresh[static_cast<size_t>(b)]);
-            placeCol(mbBandRatio[static_cast<size_t>(b)]);
-            placeCol(mbBandGain[static_cast<size_t>(b)]);
-        }
-    }
-    else
-    {
-        const int gap = 12;
-        const int colW = (body.getWidth() - gap) / 2;
-        const int rowH = (body.getHeight() - gap) / 2;
-
-        auto topRow = body.removeFromTop(rowH);
-        body.removeFromTop(gap);
-        satBox = topRow.removeFromLeft(colW);
-        topRow.removeFromLeft(gap);
-        glueBox = topRow;
-        limBox = body.removeFromLeft(colW);
-        body.removeFromLeft(gap);
-        meterBox = body;
-
-        auto satIn = satBox.reduced(12, 12);
-        satOn.button.setBounds(satIn.removeFromTop(24));
-        satIn.removeFromTop(10);
-        placeRow(satIn, satDrive);
-        placeRow(satIn, satWarmth);
-        placeRow(satIn, satTone);
-        placeRow(satIn, satMix);
-
-        auto gIn = glueBox.reduced(12, 12);
-        glueOn.button.setBounds(gIn.removeFromTop(24));
-        gIn.removeFromTop(8);
-        placeRow(gIn, glueThresh);
-        placeRow(gIn, glueRatio);
-        placeRow(gIn, glueAttack);
-        placeRow(gIn, glueRelease);
-        placeRow(gIn, glueMakeup);
-        placeRow(gIn, glueMix);
-
-        auto lIn = limBox.reduced(12, 12);
-        limOn.button.setBounds(lIn.removeFromTop(24));
-        lIn.removeFromTop(12);
-        placeRow(lIn, limDrive);
-        placeRow(lIn, limCeiling);
-        placeRow(lIn, limRelease);
-    }
+    // Bottom Right: 4x True-Peak Limiter + Turbo
+    auto lIn = limBox.reduced(12, 10);
+    auto lTop = lIn.removeFromTop(24);
+    limOn.button.setBounds(lTop.removeFromLeft(130));
+    lTop.removeFromLeft(8);
+    limTurbo.button.setBounds(lTop.removeFromLeft(116));
+    lIn.removeFromTop(10);
+    placeRow(lIn, limCeiling, 64, 22);
+    placeRow(lIn, limRelease, 64, 22);
 }
 } // namespace studio::masterrack
