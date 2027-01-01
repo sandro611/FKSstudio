@@ -1594,6 +1594,834 @@ private:
     float smoothed = 0.0f;
 };
 
+
+class StartupOverlay final : public juce::Component
+{
+public:
+    explicit StartupOverlay(studio::StudioEngine& eng)
+        : engine(eng)
+    {
+        setWantsKeyboardFocus(true);
+        setInterceptsMouseClicks(true, true);
+
+        titleLabel.setText("FKSTRACKER STUDIO", juce::dontSendNotification);
+        titleLabel.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
+        addAndMakeVisible(titleLabel);
+
+        subtitleLabel.setText("Start a new session, reopen a recent project, or check audio settings", juce::dontSendNotification);
+        subtitleLabel.setFont(juce::Font(juce::FontOptions(12.5f)));
+        addAndMakeVisible(subtitleLabel);
+
+        closeBtn.setButtonText("X");
+        closeBtn.setTooltip("Dismiss startup window");
+        closeBtn.onClick = [this]
+        {
+            if (onDismiss)
+                onDismiss();
+        };
+        addAndMakeVisible(closeBtn);
+
+        recentHeader.setText("RECENT PROJECTS", juce::dontSendNotification);
+        recentHeader.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        addAndMakeVisible(recentHeader);
+
+        recentViewport.setViewedComponent(&recentContent, false);
+        recentViewport.setScrollBarsShown(true, false);
+        addAndMakeVisible(recentViewport);
+
+        demoHeader.setText("DEMO SONG PROJECT", juce::dontSendNotification);
+        demoHeader.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        addAndMakeVisible(demoHeader);
+
+        demoTitleLabel.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        addAndMakeVisible(demoTitleLabel);
+
+        demoInfoLabel.setFont(juce::Font(juce::FontOptions(11.5f)));
+        demoInfoLabel.setMinimumHorizontalScale(0.8f);
+        addAndMakeVisible(demoInfoLabel);
+
+        demoBtn.setButtonText("LOAD DEMO");
+        demoBtn.onClick = [this]
+        {
+            const auto f = findBundledDemoFile();
+            if (f.existsAsFile())
+            {
+                if (onLoadProject)
+                    onLoadProject(f);
+            }
+            else
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                    "Demo Song Not Bundled Yet",
+                    "Place the demo .fks project and its samples in a 'Demo' folder next to the application (or inside Contents/Resources/Demo on macOS), and it will appear here automatically.");
+            }
+        };
+        addAndMakeVisible(demoBtn);
+
+        actionsHeader.setText("PROJECT", juce::dontSendNotification);
+        actionsHeader.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        addAndMakeVisible(actionsHeader);
+
+        newProjectBtn.setButtonText("NEW PROJECT");
+        newProjectBtn.onClick = [this]
+        {
+            if (onNewProject)
+                onNewProject();
+        };
+        addAndMakeVisible(newProjectBtn);
+
+        loadProjectBtn.setButtonText("LOAD PROJECT...");
+        loadProjectBtn.onClick = [this]
+        {
+            if (onOpenProject)
+                onOpenProject();
+        };
+        addAndMakeVisible(loadProjectBtn);
+
+        audioHeader.setText("AUDIO SETTINGS", juce::dontSendNotification);
+        audioHeader.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        addAndMakeVisible(audioHeader);
+
+        driverLabel.setText("DRIVER", juce::dontSendNotification);
+        driverLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        addAndMakeVisible(driverLabel);
+
+        deviceLabel.setText("OUTPUT DEVICE", juce::dontSendNotification);
+        deviceLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        addAndMakeVisible(deviceLabel);
+
+        rateLabel.setText("SAMPLE RATE", juce::dontSendNotification);
+        rateLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        addAndMakeVisible(rateLabel);
+
+        bufferLabel.setText("BUFFER SIZE", juce::dontSendNotification);
+        bufferLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        addAndMakeVisible(bufferLabel);
+
+        driverBox.onChange = [this] { applyDriverChange(); };
+        deviceBox.onChange = [this] { applyDeviceChange(); };
+        rateBox.onChange = [this] { applyRateChange(); };
+        bufferBox.onChange = [this] { applyBufferChange(); };
+        addAndMakeVisible(driverBox);
+        addAndMakeVisible(deviceBox);
+        addAndMakeVisible(rateBox);
+        addAndMakeVisible(bufferBox);
+
+        fullAudioBtn.setButtonText("ALL AUDIO PREFERENCES...");
+        fullAudioBtn.onClick = [this]
+        {
+            if (onOpenAudioPrefs)
+                onOpenAudioPrefs();
+        };
+        addAndMakeVisible(fullAudioBtn);
+
+        applyTheme();
+        refreshDemoStatus();
+        refreshAudioControls();
+        refreshRecentList();
+    }
+
+    std::function<void()> onDismiss;
+    std::function<void()> onNewProject;
+    std::function<void()> onOpenProject;
+    std::function<void(const juce::File&)> onLoadProject;
+    std::function<void()> onOpenAudioPrefs;
+
+    void setBlurredBackground(const juce::Image& snapshot)
+    {
+        if (!snapshot.isValid() || snapshot.getWidth() < 8 || snapshot.getHeight() < 8)
+        {
+            blurredBg = juce::Image();
+            return;
+        }
+
+        // Fast multi-step downscale blur (Gaussian-like, zero per-pixel CPU stalls).
+        const int w1 = juce::jmax(2, snapshot.getWidth() / 4);
+        const int h1 = juce::jmax(2, snapshot.getHeight() / 4);
+        const int w2 = juce::jmax(2, snapshot.getWidth() / 12);
+        const int h2 = juce::jmax(2, snapshot.getHeight() / 12);
+
+        juce::Image pass1(juce::Image::ARGB, w1, h1, true);
+        {
+            juce::Graphics g1(pass1);
+            g1.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            g1.drawImage(snapshot, 0, 0, w1, h1, 0, 0, snapshot.getWidth(), snapshot.getHeight());
+        }
+
+        juce::Image pass2(juce::Image::ARGB, w2, h2, true);
+        {
+            juce::Graphics g2(pass2);
+            g2.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            g2.drawImage(pass1, 0, 0, w2, h2, 0, 0, w1, h1);
+        }
+
+        blurredBg = juce::Image(juce::Image::ARGB, w1, h1, true);
+        {
+            juce::Graphics g3(blurredBg);
+            g3.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            g3.drawImage(pass2, 0, 0, w1, h1, 0, 0, w2, h2);
+        }
+        repaint();
+    }
+
+    static juce::File recentProjectsFile()
+    {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("FKStrackerStudio")
+            .getChildFile("recent_projects.xml");
+    }
+
+    static juce::Array<juce::File> loadRecentProjects()
+    {
+        juce::Array<juce::File> out;
+        const auto file = recentProjectsFile();
+        if (!file.existsAsFile())
+            return out;
+        if (const auto xml = juce::XmlDocument::parse(file))
+        {
+            for (auto* child : xml->getChildWithTagNameIterator("Project"))
+            {
+                const auto path = child->getStringAttribute("path").trim();
+                if (path.isEmpty())
+                    continue;
+                juce::File f(path);
+                if (!out.contains(f))
+                    out.add(f);
+            }
+        }
+        return out;
+    }
+
+    static void recordRecentProject(const juce::File& file)
+    {
+        if (file == juce::File())
+            return;
+        juce::Array<juce::File> list = loadRecentProjects();
+        list.removeAllInstancesOf(file);
+        list.insert(0, file);
+        while (list.size() > 12)
+            list.removeLast();
+
+        juce::XmlElement root("RecentProjects");
+        for (const auto& f : list)
+        {
+            auto* item = root.createNewChildElement("Project");
+            item->setAttribute("path", f.getFullPathName());
+        }
+        const auto dest = recentProjectsFile();
+        dest.getParentDirectory().createDirectory();
+        root.writeTo(dest);
+    }
+
+    static juce::File findBundledDemoFile()
+    {
+        juce::Array<juce::File> searchDirs;
+        const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        searchDirs.add(exeDir.getChildFile("Demo"));
+       #if JUCE_MAC
+        searchDirs.add(exeDir.getParentDirectory().getChildFile("Resources").getChildFile("Demo"));
+       #endif
+        searchDirs.add(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                           .getChildFile("FKStrackerStudio")
+                           .getChildFile("Demo"));
+
+        for (const auto& dir : searchDirs)
+        {
+            if (!dir.isDirectory())
+                continue;
+            const auto found = dir.findChildFiles(juce::File::findFiles, false, "*.fks");
+            if (!found.isEmpty())
+                return found.getFirst();
+        }
+        return {};
+    }
+
+    void refreshDemoStatus()
+    {
+        const auto demoFile = findBundledDemoFile();
+        if (demoFile.existsAsFile())
+        {
+            demoTitleLabel.setText(demoFile.getFileNameWithoutExtension(), juce::dontSendNotification);
+            demoInfoLabel.setText("Bundled demo project ready to load", juce::dontSendNotification);
+            demoBtn.setButtonText("LOAD DEMO");
+            demoBtn.setEnabled(true);
+        }
+        else
+        {
+            demoTitleLabel.setText("No demo package installed yet", juce::dontSendNotification);
+            demoInfoLabel.setText("Ready for bundled demo .fks + samples pack", juce::dontSendNotification);
+            demoBtn.setButtonText("DEMO INFO");
+            demoBtn.setEnabled(true);
+        }
+    }
+
+    void refreshRecentList()
+    {
+        recentButtons.clear();
+        recentContent.removeAllChildren();
+        const auto list = loadRecentProjects();
+
+        const int rowH = 44;
+        const int gap = 4;
+        const int pad = 8;
+        const int width = juce::jmax(180, recentViewport.getWidth() - (recentViewport.isVerticalScrollBarShown() ? 14 : 0));
+
+        if (list.isEmpty())
+        {
+            auto* emptyLbl = new juce::Label("emptyRecent", "No recent projects yet. Open or save a .fks project to list it here.");
+            emptyLbl->setJustificationType(juce::Justification::centred);
+            emptyLbl->setFont(juce::Font(juce::FontOptions(12.0f)));
+            emptyLbl->setColour(juce::Label::textColourId, dimText);
+            emptyLbl->setBounds(12, 16, juce::jmax(160, width - 24), 48);
+            recentContent.addAndMakeVisible(emptyLbl);
+            emptyLabelOwned.reset(emptyLbl);
+            recentContent.setSize(width, 84);
+            return;
+        }
+        emptyLabelOwned.reset();
+
+        int y = pad;
+        for (const auto& f : list)
+        {
+            auto* row = new RecentRowButton(f, [this, f]
+            {
+                if (!f.existsAsFile())
+                {
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Project Not Found",
+                        "This file could not be found:\n" + f.getFullPathName());
+                    return;
+                }
+                if (onLoadProject)
+                    onLoadProject(f);
+            });
+            row->setBounds(pad, y, juce::jmax(120, width - pad * 2), rowH);
+            recentContent.addAndMakeVisible(row);
+            recentButtons.add(row);
+            y += rowH + gap;
+        }
+        recentContent.setSize(width, y + pad - gap);
+    }
+
+    void refreshAudioControls()
+    {
+        updatingAudio = true;
+        driverBox.clear(juce::dontSendNotification);
+        deviceBox.clear(juce::dontSendNotification);
+        rateBox.clear(juce::dontSendNotification);
+        bufferBox.clear(juce::dontSendNotification);
+
+        const auto currentType = engine.deviceManager.getCurrentAudioDeviceType();
+        const auto& types = engine.deviceManager.getAvailableDeviceTypes();
+        int selectedTypeId = 0;
+        for (int i = 0; i < types.size(); ++i)
+        {
+            if (types[i] == nullptr)
+                continue;
+            const auto name = types[i]->getTypeName();
+            driverBox.addItem(name, i + 1);
+            if (name == currentType)
+                selectedTypeId = i + 1;
+        }
+        if (selectedTypeId > 0)
+            driverBox.setSelectedId(selectedTypeId, juce::dontSendNotification);
+
+        const auto setup = engine.deviceManager.getAudioDeviceSetup();
+        if (auto* typeObj = engine.deviceManager.getCurrentDeviceTypeObject())
+        {
+            typeObj->scanForDevices();
+            const auto outs = typeObj->getDeviceNames(false);
+            int selDev = 0;
+            for (int i = 0; i < outs.size(); ++i)
+            {
+                deviceBox.addItem(outs[i], i + 1);
+                if (outs[i] == setup.outputDeviceName)
+                    selDev = i + 1;
+            }
+            if (selDev > 0)
+                deviceBox.setSelectedId(selDev, juce::dontSendNotification);
+        }
+
+        if (auto* dev = engine.deviceManager.getCurrentAudioDevice())
+        {
+            const auto rates = dev->getAvailableSampleRates();
+            const double curRate = dev->getCurrentSampleRate();
+            int selRate = 0;
+            for (int i = 0; i < rates.size(); ++i)
+            {
+                const int hz = juce::roundToInt(rates[i]);
+                rateBox.addItem(juce::String(hz) + " Hz", i + 1);
+                if (std::abs(rates[i] - curRate) < 1.0)
+                    selRate = i + 1;
+            }
+            if (selRate > 0)
+                rateBox.setSelectedId(selRate, juce::dontSendNotification);
+
+            const auto sizes = dev->getAvailableBufferSizes();
+            const int curBuf = dev->getCurrentBufferSizeSamples();
+            int selBuf = 0;
+            for (int i = 0; i < sizes.size(); ++i)
+            {
+                const double ms = curRate > 0.0 ? (1000.0 * static_cast<double>(sizes[i]) / curRate) : 0.0;
+                bufferBox.addItem(juce::String(sizes[i]) + " smp (" + juce::String(ms, 1) + " ms)", i + 1);
+                if (sizes[i] == curBuf)
+                    selBuf = i + 1;
+            }
+            if (selBuf > 0)
+                bufferBox.setSelectedId(selBuf, juce::dontSendNotification);
+        }
+        else
+        {
+            rateBox.addItem("No active device", 1);
+            rateBox.setSelectedId(1, juce::dontSendNotification);
+            bufferBox.addItem("No active device", 1);
+            bufferBox.setSelectedId(1, juce::dontSendNotification);
+        }
+
+        updatingAudio = false;
+    }
+
+    void applyTheme()
+    {
+        titleLabel.setColour(juce::Label::textColourId, textColour);
+        subtitleLabel.setColour(juce::Label::textColourId, dimText);
+        recentHeader.setColour(juce::Label::textColourId, dimText);
+        demoHeader.setColour(juce::Label::textColourId, dimText);
+        demoTitleLabel.setColour(juce::Label::textColourId, textColour);
+        demoInfoLabel.setColour(juce::Label::textColourId, dimText);
+        actionsHeader.setColour(juce::Label::textColourId, dimText);
+        audioHeader.setColour(juce::Label::textColourId, dimText);
+        driverLabel.setColour(juce::Label::textColourId, dimText);
+        deviceLabel.setColour(juce::Label::textColourId, dimText);
+        rateLabel.setColour(juce::Label::textColourId, dimText);
+        bufferLabel.setColour(juce::Label::textColourId, dimText);
+
+        newProjectBtn.setColour(juce::TextButton::buttonColourId, accent);
+        newProjectBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+
+        for (auto* b : { &loadProjectBtn, &demoBtn, &fullAudioBtn, &closeBtn })
+        {
+            b->setColour(juce::TextButton::buttonColourId, panelRaised);
+            b->setColour(juce::TextButton::textColourOffId, textColour);
+        }
+
+        for (auto* box : { &driverBox, &deviceBox, &rateBox, &bufferBox })
+        {
+            box->setColour(juce::ComboBox::backgroundColourId, background);
+            box->setColour(juce::ComboBox::textColourId, textColour);
+            box->setColour(juce::ComboBox::outlineColourId, lineColour);
+            box->setColour(juce::ComboBox::arrowColourId, accent);
+            box->setColour(juce::PopupMenu::backgroundColourId, panel);
+            box->setColour(juce::PopupMenu::textColourId, textColour);
+            box->setColour(juce::PopupMenu::highlightedBackgroundColourId, panelRaised.interpolatedWith(accent, 0.30f));
+        }
+
+        if (emptyLabelOwned != nullptr)
+            emptyLabelOwned->setColour(juce::Label::textColourId, dimText);
+        for (auto* r : recentButtons)
+            r->repaint();
+        repaint();
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            if (onDismiss)
+                onDismiss();
+            return true;
+        }
+        return false;
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        if (blurredBg.isValid())
+        {
+            g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            g.drawImage(blurredBg, getLocalBounds().toFloat());
+            g.setColour(background.withAlpha(0.58f));
+            g.fillAll();
+        }
+        else
+        {
+            g.setColour(background.withAlpha(0.84f));
+            g.fillAll();
+        }
+
+        // Centered Bake-tab-style foreground card
+        const auto card = getCardBounds().toFloat();
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillRoundedRectangle(card.translated(0.0f, 8.0f).expanded(2.0f), 8.0f);
+
+        g.setColour(panel);
+        g.fillRoundedRectangle(card, 6.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(card, 6.0f, 1.0f);
+
+        // Subtle framed boxes matching BakeView
+        auto drawBox = [&](juce::Rectangle<int> r)
+        {
+            if (r.isEmpty())
+                return;
+            g.setColour(panelRaised);
+            g.fillRoundedRectangle(r.toFloat(), 4.0f);
+            g.setColour(lineColour);
+            g.drawRoundedRectangle(r.toFloat(), 4.0f, 1.0f);
+        };
+
+        drawBox(recentBoxBounds);
+        drawBox(demoBoxBounds);
+        drawBox(audioBoxBounds);
+    }
+
+    void resized() override
+    {
+        auto card = getCardBounds().reduced(26, 22);
+
+        auto header = card.removeFromTop(46);
+        closeBtn.setBounds(header.removeFromRight(30).withSizeKeepingCentre(30, 26));
+        header.removeFromRight(10);
+        titleLabel.setBounds(header.removeFromTop(24));
+        subtitleLabel.setBounds(header.removeFromTop(18));
+        card.removeFromTop(16);
+
+        const int gap = 24;
+        const int rightW = juce::jlimit(270, 340, (card.getWidth() - gap) * 40 / 100);
+        auto right = card.removeFromRight(rightW);
+        card.removeFromRight(gap);
+        auto left = card;
+
+        // Left column: Recent Projects + Demo Song box
+        recentHeader.setBounds(left.removeFromTop(16));
+        left.removeFromTop(6);
+        demoBoxBounds = left.removeFromBottom(86);
+        left.removeFromBottom(14);
+        demoHeader.setBounds(left.removeFromBottom(16));
+        left.removeFromBottom(6);
+        recentBoxBounds = left;
+        recentViewport.setBounds(recentBoxBounds.reduced(2));
+
+        auto demoInner = demoBoxBounds.reduced(14, 12);
+        demoBtn.setBounds(demoInner.removeFromRight(116).withSizeKeepingCentre(116, 30));
+        demoInner.removeFromRight(12);
+        demoTitleLabel.setBounds(demoInner.removeFromTop(22));
+        demoInner.removeFromTop(2);
+        demoInfoLabel.setBounds(demoInner);
+
+        // Right column: Primary actions + Major Audio Settings box
+        actionsHeader.setBounds(right.removeFromTop(16));
+        right.removeFromTop(6);
+        auto btnRow = right.removeFromTop(38);
+        const int half = (btnRow.getWidth() - 10) / 2;
+        newProjectBtn.setBounds(btnRow.removeFromLeft(half));
+        btnRow.removeFromLeft(10);
+        loadProjectBtn.setBounds(btnRow);
+        right.removeFromTop(20);
+
+        audioHeader.setBounds(right.removeFromTop(16));
+        right.removeFromTop(6);
+        audioBoxBounds = right;
+
+        auto audioInner = audioBoxBounds.reduced(14, 14);
+        fullAudioBtn.setBounds(audioInner.removeFromBottom(30));
+        audioInner.removeFromBottom(10);
+
+        auto placeField = [&](juce::Label& lbl, juce::ComboBox& box)
+        {
+            if (audioInner.getHeight() < 46)
+                return;
+            lbl.setBounds(audioInner.removeFromTop(15));
+            audioInner.removeFromTop(2);
+            box.setBounds(audioInner.removeFromTop(26));
+            audioInner.removeFromTop(10);
+        };
+        placeField(driverLabel, driverBox);
+        placeField(deviceLabel, deviceBox);
+        placeField(rateLabel, rateBox);
+        placeField(bufferLabel, bufferBox);
+
+        refreshRecentList();
+    }
+
+private:
+    class RecentRowButton final : public juce::Button
+    {
+    public:
+        RecentRowButton(const juce::File& f, std::function<void()> onPick)
+            : juce::Button(f.getFileNameWithoutExtension()), file(f), callback(std::move(onPick))
+        {
+            setMouseCursor(juce::MouseCursor::PointingHandCursor);
+            onClick = [this]
+            {
+                if (callback)
+                    callback();
+            };
+        }
+
+        void paintButton(juce::Graphics& g, bool isHovered, bool isDown) override
+        {
+            const auto r = getLocalBounds().toFloat();
+            const bool exists = file.existsAsFile();
+            auto bg = background.interpolatedWith(panelRaised, 0.55f);
+            if (isDown)
+                bg = panelRaised.interpolatedWith(accent, 0.25f);
+            else if (isHovered)
+                bg = panelRaised.interpolatedWith(accent, 0.14f);
+
+            g.setColour(bg);
+            g.fillRoundedRectangle(r, 4.0f);
+            g.setColour(isHovered ? accent.withAlpha(0.75f) : lineColour);
+            g.drawRoundedRectangle(r, 4.0f, 1.0f);
+
+            auto inner = getLocalBounds().reduced(10, 4);
+            auto rightBadge = inner.removeFromRight(exists ? 52 : 66);
+            g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+            g.setColour(exists ? dimText : juce::Colour(0xffe07a5f));
+            g.drawText(exists ? ".fks" : "MISSING", rightBadge, juce::Justification::centredRight, false);
+
+            g.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
+            g.setColour(exists ? textColour : dimText);
+            g.drawText(file.getFileNameWithoutExtension(), inner.removeFromTop(19), juce::Justification::centredLeft, true);
+
+            g.setFont(juce::Font(juce::FontOptions(10.5f)));
+            g.setColour(dimText);
+            g.drawText(file.getParentDirectory().getFullPathName(), inner, juce::Justification::centredLeft, true);
+        }
+
+    private:
+        juce::File file;
+        std::function<void()> callback;
+    };
+
+    juce::Rectangle<int> getCardBounds() const
+    {
+        auto area = getLocalBounds().reduced(24);
+        const int cardW = juce::jmin(920, area.getWidth());
+        const int cardH = juce::jmin(560, area.getHeight());
+        return area.withSizeKeepingCentre(cardW, cardH);
+    }
+
+    void applyDriverChange()
+    {
+        if (updatingAudio)
+            return;
+        const auto name = driverBox.getText();
+        if (name.isEmpty())
+            return;
+        engine.deviceManager.setCurrentAudioDeviceType(name, true);
+        refreshAudioControls();
+    }
+
+    void applyDeviceChange()
+    {
+        if (updatingAudio)
+            return;
+        const auto devName = deviceBox.getText();
+        if (devName.isEmpty())
+            return;
+        auto setup = engine.deviceManager.getAudioDeviceSetup();
+        setup.outputDeviceName = devName;
+        engine.deviceManager.setAudioDeviceSetup(setup, true);
+        refreshAudioControls();
+    }
+
+    void applyRateChange()
+    {
+        if (updatingAudio)
+            return;
+        auto* dev = engine.deviceManager.getCurrentAudioDevice();
+        const int idx = rateBox.getSelectedId() - 1;
+        if (dev == nullptr || idx < 0)
+            return;
+        const auto rates = dev->getAvailableSampleRates();
+        if (idx >= rates.size())
+            return;
+        auto setup = engine.deviceManager.getAudioDeviceSetup();
+        setup.sampleRate = rates[idx];
+        engine.deviceManager.setAudioDeviceSetup(setup, true);
+        refreshAudioControls();
+    }
+
+    void applyBufferChange()
+    {
+        if (updatingAudio)
+            return;
+        auto* dev = engine.deviceManager.getCurrentAudioDevice();
+        const int idx = bufferBox.getSelectedId() - 1;
+        if (dev == nullptr || idx < 0)
+            return;
+        const auto sizes = dev->getAvailableBufferSizes();
+        if (idx >= sizes.size())
+            return;
+        auto setup = engine.deviceManager.getAudioDeviceSetup();
+        setup.bufferSize = sizes[idx];
+        engine.deviceManager.setAudioDeviceSetup(setup, true);
+        refreshAudioControls();
+    }
+
+    studio::StudioEngine& engine;
+    juce::Image blurredBg;
+    bool updatingAudio = false;
+
+    juce::Label titleLabel;
+    juce::Label subtitleLabel;
+    juce::TextButton closeBtn;
+
+    juce::Label recentHeader;
+    juce::Viewport recentViewport;
+    juce::Component recentContent;
+    juce::OwnedArray<RecentRowButton> recentButtons;
+    std::unique_ptr<juce::Label> emptyLabelOwned;
+
+    juce::Label demoHeader;
+    juce::Label demoTitleLabel;
+    juce::Label demoInfoLabel;
+    juce::TextButton demoBtn;
+
+    juce::Label actionsHeader;
+    juce::TextButton newProjectBtn;
+    juce::TextButton loadProjectBtn;
+
+    juce::Label audioHeader;
+    juce::Label driverLabel;
+    juce::Label deviceLabel;
+    juce::Label rateLabel;
+    juce::Label bufferLabel;
+    juce::ComboBox driverBox;
+    juce::ComboBox deviceBox;
+    juce::ComboBox rateBox;
+    juce::ComboBox bufferBox;
+    juce::TextButton fullAudioBtn;
+
+    juce::Rectangle<int> recentBoxBounds;
+    juce::Rectangle<int> demoBoxBounds;
+    juce::Rectangle<int> audioBoxBounds;
+};
+
+
+class UnsavedChangesOverlay final : public juce::Component
+{
+public:
+    UnsavedChangesOverlay()
+    {
+        setWantsKeyboardFocus(true);
+        setInterceptsMouseClicks(true, true);
+
+        saveBtn.setButtonText("Save");
+        saveBtn.onClick = [this] { finish(1); };
+        addAndMakeVisible(saveBtn);
+
+        dontSaveBtn.setButtonText("Don't Save");
+        dontSaveBtn.onClick = [this] { finish(2); };
+        addAndMakeVisible(dontSaveBtn);
+
+        cancelBtn.setButtonText("Cancel");
+        cancelBtn.onClick = [this] { finish(0); };
+        addAndMakeVisible(cancelBtn);
+
+        applyTheme();
+    }
+
+    std::function<void(int)> onResult;
+
+    void applyTheme()
+    {
+        saveBtn.setColour(juce::TextButton::buttonColourId, accent);
+        saveBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+
+        for (auto* b : { &dontSaveBtn, &cancelBtn })
+        {
+            b->setColour(juce::TextButton::buttonColourId, panelRaised);
+            b->setColour(juce::TextButton::textColourOffId, textColour);
+        }
+        repaint();
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            finish(0);
+            return true;
+        }
+        if (key == juce::KeyPress::returnKey)
+        {
+            finish(1);
+            return true;
+        }
+        return false;
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.setColour(background.withAlpha(0.72f));
+        g.fillAll();
+
+        const auto card = getCardBounds().toFloat();
+        g.setColour(juce::Colours::black.withAlpha(0.50f));
+        g.fillRoundedRectangle(card.translated(0.0f, 6.0f).expanded(1.0f), 8.0f);
+
+        g.setColour(panel);
+        g.fillRoundedRectangle(card, 6.0f);
+        g.setColour(lineColour);
+        g.drawRoundedRectangle(card, 6.0f, 1.0f);
+
+        auto inner = getCardBounds().reduced(24, 22);
+        auto top = inner.removeFromTop(52);
+
+        // Compact accent "?" badge matching the active theme
+        const auto badge = top.removeFromLeft(36).withSizeKeepingCentre(34, 34).toFloat();
+        g.setColour(accent.withAlpha(0.18f));
+        g.fillRoundedRectangle(badge, 6.0f);
+        g.setColour(accent.withAlpha(0.70f));
+        g.drawRoundedRectangle(badge, 6.0f, 1.0f);
+        g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
+        g.setColour(accent);
+        g.drawText("?", badge, juce::Justification::centred, false);
+
+        top.removeFromLeft(14);
+        g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+        g.setColour(textColour);
+        g.drawText("Unsaved Changes", top.removeFromTop(24), juce::Justification::centredLeft, false);
+
+        g.setFont(juce::Font(juce::FontOptions(12.5f)));
+        g.setColour(dimText);
+        g.drawText("You have unsaved changes. Do you want to save before closing?",
+                   top, juce::Justification::centredLeft, false);
+    }
+
+    void resized() override
+    {
+        auto inner = getCardBounds().reduced(24, 22);
+        auto btnRow = inner.removeFromBottom(32);
+        cancelBtn.setBounds(btnRow.removeFromRight(92));
+        btnRow.removeFromRight(8);
+        dontSaveBtn.setBounds(btnRow.removeFromRight(106));
+        btnRow.removeFromRight(8);
+        saveBtn.setBounds(btnRow.removeFromRight(92));
+    }
+
+private:
+    juce::Rectangle<int> getCardBounds() const
+    {
+        const int w = juce::jmin(480, juce::jmax(320, getWidth() - 48));
+        const int h = 152;
+        return getLocalBounds().withSizeKeepingCentre(w, h);
+    }
+
+    void finish(int code)
+    {
+        setVisible(false);
+        if (onResult)
+            onResult(code);
+    }
+
+    juce::TextButton saveBtn;
+    juce::TextButton dontSaveBtn;
+    juce::TextButton cancelBtn;
+};
+
 class StudioMainComponent final : public juce::Component,
                                   public juce::DragAndDropContainer,
                                   private juce::Timer
@@ -2102,6 +2930,37 @@ public:
         applyTopBarColours();
         refreshLanes();
         showPage(ActivePage::tracker);
+
+        addChildComponent(startupOverlay);
+        startupOverlay.onDismiss = [this] { dismissStartupOverlay(); };
+        startupOverlay.onNewProject = [this]
+        {
+            currentProjectFile = juce::File();
+            engine.newProject();
+            updateWindowTitle();
+            dismissStartupOverlay();
+        };
+        startupOverlay.onOpenProject = [this] { openProject(true); };
+        startupOverlay.onLoadProject = [this](const juce::File& f)
+        {
+            if (f.existsAsFile() && engine.loadProject(f))
+            {
+                currentProjectFile = f;
+                StartupOverlay::recordRecentProject(f);
+                updateWindowTitle();
+                dismissStartupOverlay();
+            }
+        };
+        startupOverlay.onOpenAudioPrefs = [this] { openAudioSettings(); };
+        addChildComponent(unsavedOverlay);
+        unsavedOverlay.onResult = [this](int result)
+        {
+            if (result == 1)
+                saveProject(true);
+            else if (result == 2)
+                juce::JUCEApplication::getInstance()->systemRequestedQuit();
+        };
+        showStartupOverlay();
         startTimerHz(20);
     }
 
@@ -2249,10 +3108,26 @@ public:
         dustyDeckView.setBounds(pageBody);
         if (trackerEditor != nullptr)
             trackerEditor->setSize(juce::jmax(1100, fullBody.getWidth()), juce::jmax(640, fullBody.getHeight()));
+        if (startupOverlay.isVisible())
+        {
+            startupOverlay.setBounds(getLocalBounds());
+            startupOverlay.toFront(false);
+            if (!capturingStartupBg)
+                scheduleStartupSnapshot();
+        }
+        if (unsavedOverlay.isVisible())
+        {
+            unsavedOverlay.setBounds(getLocalBounds());
+            unsavedOverlay.toFront(false);
+        }
     }
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (unsavedOverlay.isVisible())
+            return unsavedOverlay.keyPressed(key);
+        if (startupOverlay.isVisible())
+            return startupOverlay.keyPressed(key);
         if (key == juce::KeyPress('s', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
         {
             saveProjectAs();
@@ -2596,23 +3471,11 @@ public:
             juce::JUCEApplication::getInstance()->systemRequestedQuit();
             return;
         }
-        juce::Component::SafePointer<StudioMainComponent> safe(this);
-        juce::AlertWindow::showYesNoCancelBox(
-            juce::MessageBoxIconType::QuestionIcon,
-            "Unsaved Changes",
-            "You have unsaved changes. Do you want to save before closing?",
-            "Save", "Don't Save", "Cancel",
-            this,
-            juce::ModalCallbackFunction::create([safe](int result)
-            {
-                if (safe == nullptr)
-                    return;
-                if (result == 1) // Save
-                    safe->saveProject(true);
-                else if (result == 2) // Don't Save
-                    juce::JUCEApplication::getInstance()->systemRequestedQuit();
-                // result == 0: Cancel -> keep app open
-            }));
+        unsavedOverlay.applyTheme();
+        unsavedOverlay.setBounds(getLocalBounds());
+        unsavedOverlay.setVisible(true);
+        unsavedOverlay.toFront(true);
+        unsavedOverlay.grabKeyboardFocus();
     }
 
 private:
@@ -2630,19 +3493,22 @@ private:
         }
     }
 
-    void openProject()
+    void openProject(bool dismissStartupOnSuccess = false)
     {
         chooser = std::make_unique<juce::FileChooser>("Open FKStracker Studio Project", currentProjectFile, "*.fks");
         juce::Component::SafePointer<StudioMainComponent> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                             [safe](const juce::FileChooser& fc)
+                             [safe, dismissStartupOnSuccess](const juce::FileChooser& fc)
         {
             if (safe == nullptr) return;
             const auto f = fc.getResult();
             if (f.existsAsFile() && safe->engine.loadProject(f))
             {
                 safe->currentProjectFile = f;
+                StartupOverlay::recordRecentProject(f);
                 safe->updateWindowTitle();
+                if (dismissStartupOnSuccess)
+                    safe->dismissStartupOverlay();
             }
         });
     }
@@ -2683,6 +3549,7 @@ private:
             if (safe->engine.saveProject(f))
             {
                 safe->currentProjectFile = f;
+                StartupOverlay::recordRecentProject(f);
                 safe->updateWindowTitle();
                 if (quitAfterSave)
                     juce::JUCEApplication::getInstance()->systemRequestedQuit();
@@ -2728,6 +3595,7 @@ private:
                 if (safe->engine.packAndSaveProject(destDir, name, savedFile, err, &audioCount, &midiCount))
                 {
                     safe->currentProjectFile = savedFile;
+                    StartupOverlay::recordRecentProject(savedFile);
                     safe->updateWindowTitle();
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
                         "Pack and Save Complete",
@@ -2841,6 +3709,8 @@ private:
         bakeView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         plasticGenView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
         dustyDeckView.setThemeColours(background, panel, panelRaised, accent, textColour, dimText, lineColour);
+        startupOverlay.applyTheme();
+        unsavedOverlay.applyTheme();
         themeMenuBtn.setColour(juce::TextButton::buttonColourId, panelRaised);
         themeMenuBtn.setColour(juce::TextButton::textColourOffId, textColour);
         for (auto* box : { &laneBox, &themeBox, &scaleBox, &metronomeDivBox, &timeSigBox })
@@ -2962,6 +3832,52 @@ private:
     bool lastPluginsOnTop = false;
     int mainMidiPollTick = 0;
     bool lastEditorWasAudio = false;
+    void showStartupOverlay()
+    {
+        startupOverlay.applyTheme();
+        startupOverlay.refreshDemoStatus();
+        startupOverlay.refreshAudioControls();
+        startupOverlay.refreshRecentList();
+        startupOverlay.setBounds(getLocalBounds());
+        startupOverlay.setVisible(true);
+        startupOverlay.toFront(true);
+        scheduleStartupSnapshot();
+    }
+
+    void dismissStartupOverlay()
+    {
+        startupOverlay.setVisible(false);
+        grabKeyboardFocus();
+    }
+
+    void scheduleStartupSnapshot()
+    {
+        if (startupSnapshotPending)
+            return;
+        startupSnapshotPending = true;
+        juce::Component::SafePointer<StudioMainComponent> safe(this);
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr)
+                return;
+            safe->startupSnapshotPending = false;
+            if (!safe->startupOverlay.isVisible() || safe->getWidth() < 32 || safe->getHeight() < 32)
+                return;
+            safe->capturingStartupBg = true;
+            safe->startupOverlay.setVisible(false);
+            const auto snap = safe->createComponentSnapshot(safe->getLocalBounds(), true, 1.0f);
+            safe->startupOverlay.setBlurredBackground(snap);
+            safe->startupOverlay.setBounds(safe->getLocalBounds());
+            safe->startupOverlay.setVisible(true);
+            safe->startupOverlay.toFront(false);
+            safe->capturingStartupBg = false;
+        });
+    }
+
+    StartupOverlay startupOverlay { engine };
+    UnsavedChangesOverlay unsavedOverlay;
+    bool capturingStartupBg = false;
+    bool startupSnapshotPending = false;
     juce::TooltipWindow tooltipWindow { this, 2000 };
 };
 

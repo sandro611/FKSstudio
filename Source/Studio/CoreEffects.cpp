@@ -1,5 +1,6 @@
 #include "CoreEffects.h"
 #include "FluxRackProcessor.h"
+#include "MasterRackProcessor.h"
 #include "MixerCoreProcessor.h"
 #include "StemAnalyzerProcessor.h"
 #include "StemDJMixerProcessor.h"
@@ -2234,6 +2235,14 @@ static const CoreEffectInfo kStemAnalyzerInfo {
     0x464B0507
 };
 
+static const CoreEffectInfo kMasterRackInfo {
+    "core_masterrack",
+    "MasterRack",
+    "Multi-Effects",
+    "7-stage mastering chain: Filtering EQ, Tape Saturation, Glue Comp, Dynamic Multiband, Mid-Side EQ, Brickwall Limiter, and Metering.",
+    0x464B0509
+};
+
 static const CoreEffectInfo kStemDJMixerInfo {
     "core_stem_djmixer",
     "StemDJMixer",
@@ -2736,6 +2745,7 @@ const std::vector<CoreEffectInfo>& getCoreEffectCatalog()
         list.push_back(kMixerCoreInfo);
         list.push_back(kStemAnalyzerInfo);
         list.push_back(kStemDJMixerInfo);
+        list.push_back(kMasterRackInfo);
         for (const auto& mf : kMidiFxSpecs)
             list.push_back(mf.info);
         return list;
@@ -2768,6 +2778,8 @@ const CoreEffectInfo* findCoreEffect(const juce::String& nameOrId)
         return &kStemAnalyzerInfo;
     if (nameOrId.equalsIgnoreCase(kStemDJMixerInfo.id) || nameOrId.equalsIgnoreCase(kStemDJMixerInfo.name))
         return &kStemDJMixerInfo;
+    if (nameOrId.equalsIgnoreCase(kMasterRackInfo.id) || nameOrId.equalsIgnoreCase(kMasterRackInfo.name))
+        return &kMasterRackInfo;
     if (const auto* mf = findMidiFxSpec(nameOrId))
         return &mf->info;
     if (const auto* s = findSpec(nameOrId))
@@ -2808,6 +2820,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCoreEffectInstance(const juce::
         return std::make_unique<stems::StemAnalyzerAudioProcessor>();
     if (nameOrId.equalsIgnoreCase(kStemDJMixerInfo.id) || nameOrId.equalsIgnoreCase(kStemDJMixerInfo.name))
         return std::make_unique<stems::StemDJMixerAudioProcessor>();
+    if (nameOrId.equalsIgnoreCase(kMasterRackInfo.id) || nameOrId.equalsIgnoreCase(kMasterRackInfo.name))
+        return std::make_unique<masterrack::MasterRackAudioProcessor>();
     if (const auto* mf = findMidiFxSpec(nameOrId))
         return std::make_unique<CoreMidiFxProcessor>(*mf);
     if (const auto* s = findSpec(nameOrId))

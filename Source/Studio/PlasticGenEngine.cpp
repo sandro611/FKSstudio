@@ -966,7 +966,7 @@ void PlasticGenEngine::resetTimeline(StudioEngine* engine)
                 lane->mono.store(false);
             }
         }
-        engine->setMasterGain(1.0f);
+        engine->setMasterGain(defaultMasterGain);
         engine->markDirty();
     }
 }

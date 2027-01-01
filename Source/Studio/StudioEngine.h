@@ -27,6 +27,7 @@ constexpr int beatsPerBar = 4;
 constexpr int timelineBars = 256;
 constexpr int timelineBeats = timelineBars * beatsPerBar;
 constexpr int maxTimelineBeats = 1048576; // effectively infinite timeline ceiling (262,144 bars)
+constexpr float defaultMasterGain = 0.70794578f; // -3.0 dB
 constexpr int defaultSequenceScenes = 8;
 constexpr int maxSequenceSlots = 99;
 
@@ -529,6 +530,7 @@ public:
 
     //  ---- VST3 effects -----------------------------------------------------------------------
     PluginRack& getMasterRack() { return masterRack; }
+    void ensureDefaultMasterRack();
     plasticgen::PlasticGenEngine& getPlasticGen() { return plasticGen; }
     const plasticgen::PlasticGenEngine& getPlasticGen() const { return plasticGen; }
     DustyDeckEngine& getDustyDeck() { return dustyDeck; }
@@ -761,7 +763,7 @@ private:
     std::atomic<double> externalTempo { 0.0 };
     std::atomic<int> pendingMidiTransport { 0 };     // 1 start, 2 continue, 3 stop (to send)
     std::atomic<bool> followingClock { false };
-    std::atomic<float> masterGain { 1.0f };
+    std::atomic<float> masterGain { defaultMasterGain };
     std::atomic<bool> masterMono { false };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
@@ -814,7 +816,7 @@ private:
     struct UndoSnapshot
     {
         double tempo = 120.0;
-        float masterGain = 1.0f;
+        float masterGain = defaultMasterGain;
         int numScenes = defaultSequenceScenes;
         std::array<juce::String, maxSequenceSlots> sceneNames {};
         std::vector<LaneSnapshot> lanes;

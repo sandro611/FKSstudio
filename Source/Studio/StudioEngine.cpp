@@ -181,6 +181,16 @@ StudioEngine::StudioEngine()
     audioRecThread.startThread();
     deviceManager.addChangeListener(this);
     deviceManager.addAudioCallback(this);
+    ensureDefaultMasterRack();
+}
+
+void StudioEngine::ensureDefaultMasterRack()
+{
+    for (int i = 0; i < masterRack.getNumSlots(); ++i)
+        if (masterRack.getPluginName(i).equalsIgnoreCase("MasterRack"))
+            return;
+    juce::String err;
+    masterRack.addCoreEffect("core_masterrack", sampleRate, maxChunk, err);
 }
 
 StudioEngine::~StudioEngine()
@@ -4772,6 +4782,7 @@ void StudioEngine::newProject()
         lanes.clear();
     }
     masterRack.clear();
+    ensureDefaultMasterRack();
     {
         const juce::SpinLock::ScopedLockType scoped(automationLock);
         automationLanes = std::make_shared<const AutomationLaneList>();
@@ -4780,7 +4791,7 @@ void StudioEngine::newProject()
     if (onAutomationChanged)
         onAutomationChanged();
     setPositionBeats(0.0);
-    setMasterGain(1.0f);
+    setMasterGain(defaultMasterGain);
     numScenes.store(defaultSequenceScenes);
     setSequenceQuantizeBeats(4.0);
     addLane();
@@ -5037,7 +5048,7 @@ bool StudioEngine::loadProject(const juce::File& file)
         deviceManager.initialise(2, 2, audioXml, true);
     else if (const auto* legacyAudioXml = xml->getChildByName("AUDIO"))
         deviceManager.initialise(2, 2, legacyAudioXml, true);
-    setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", 1.0)));
+    setMasterGain(static_cast<float>(xml->getDoubleAttribute("masterGain", static_cast<double>(defaultMasterGain))));
     setMasterMono(xml->getBoolAttribute("masterMono", false));
     setLoopEnabled(xml->getBoolAttribute("loopEnabled", false));
     setLoopRange(xml->getDoubleAttribute("loopStart", 0.0), xml->getDoubleAttribute("loopEnd", 16.0));
@@ -5243,6 +5254,7 @@ bool StudioEngine::loadProject(const juce::File& file)
     }
 
     masterRack.loadFromXml(*xml, pluginFormatManager, sampleRate, maxChunk);
+    ensureDefaultMasterRack();
     wireMixerCoreHosts();
 
     if (getNumLanes() == 0)

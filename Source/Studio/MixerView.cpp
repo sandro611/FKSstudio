@@ -678,7 +678,7 @@ ChannelStrip::ChannelStrip(StudioEngine& engineToUse, int laneIndexOrMaster, int
     fader.setRange(0.0, 2.0, 0.005);
     fader.setSkewFactorFromMidPoint(0.75);
     fader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    fader.setDoubleClickReturnValue(true, 1.0);
+    fader.setDoubleClickReturnValue(true, isMaster() ? static_cast<double>(defaultMasterGain) : 1.0);
     fader.onValueChange = [this]
     {
         const float g = static_cast<float>(fader.getValue());
