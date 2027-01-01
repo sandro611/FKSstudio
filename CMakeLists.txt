@@ -92,6 +92,8 @@ target_sources(FKStrackerStudio PRIVATE
     Source/Studio/SliceScramblerEditor.cpp
     Source/Studio/FluxRackProcessor.cpp
     Source/Studio/FluxRackEditor.cpp
+    Source/Studio/MasterRackProcessor.cpp
+    Source/Studio/MasterRackEditor.cpp
     Source/Studio/MixerCoreProcessor.cpp
     Source/Studio/MixerCoreEditor.cpp
     Source/Studio/StemAnalyzerProcessor.cpp
