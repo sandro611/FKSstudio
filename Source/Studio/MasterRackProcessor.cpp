@@ -288,18 +288,18 @@ void MasterRackAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPer
     kwShelfL.reset(); kwShelfR.reset(); kwRlbL.reset(); kwRlbR.reset();
 
     constexpr float kBwQ = 0.70710678f;
-    auto scCoeff = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, std::min(120.0, sr * 0.4), kBwQ);
+    auto scCoeff = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, static_cast<float>(std::min(120.0, sr * 0.4)), kBwQ);
     compScHpfL.coefficients = scCoeff;
     compScHpfR.coefficients = scCoeff;
 
-    auto enhCoeff = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, std::min(250.0, sr * 0.4), kBwQ);
+    auto enhCoeff = juce::dsp::IIR::Coefficients<float>::makeHighPass(sr, static_cast<float>(std::min(250.0, sr * 0.4)), kBwQ);
     sideEnhanceHpf.coefficients = enhCoeff;
 
-    auto deDetCoeff = juce::dsp::IIR::Coefficients<float>::makeBandPass(sr, std::min(7200.0, sr * 0.42), 1.4f);
+    auto deDetCoeff = juce::dsp::IIR::Coefficients<float>::makeBandPass(sr, static_cast<float>(std::min(7200.0, sr * 0.42)), 1.4f);
     deEssDetL.coefficients = deDetCoeff;
     deEssDetR.coefficients = deDetCoeff;
 
-    auto deDynCoeff = juce::dsp::IIR::Coefficients<float>::makePeakFilter(sr, std::min(7200.0, sr * 0.42), 1.8f, 1.0f);
+    auto deDynCoeff = juce::dsp::IIR::Coefficients<float>::makePeakFilter(sr, static_cast<float>(std::min(7200.0, sr * 0.42)), 1.8f, 1.0f);
     deEssDynL.coefficients = deDynCoeff;
     deEssDynR.coefficients = deDynCoeff;
 
@@ -461,20 +461,20 @@ void MasterRackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float corrAlpha = 1.0f - std::exp(-1.0f / static_cast<float>(sr * 0.25));
     const float abAlpha = 1.0f - std::exp(-1.0f / static_cast<float>(sr * 0.6));
     const float abGainAlpha = 1.0f - std::exp(-1.0f / static_cast<float>(sr * 0.08));
-    constexpr float kKneeDb = 6.0f;
     constexpr float kAbsGateMeanSq = 1.0e-7f;
     const float deFreq = static_cast<float>(std::min(7200.0, sr * 0.42));
 
     auto calcSoftKneeGr = [](float envDb, float threshDb, float ratio) noexcept -> float
     {
+        constexpr float kKneeDbLocal = 6.0f;
         const float over = envDb - threshDb;
         const float slope = 1.0f - 1.0f / ratio;
-        if (over >= kKneeDb * 0.5f)
+        if (over >= kKneeDbLocal * 0.5f)
             return over * slope;
-        if (over > -kKneeDb * 0.5f)
+        if (over > -kKneeDbLocal * 0.5f)
         {
-            const float t = (over + kKneeDb * 0.5f) / kKneeDb;
-            return (0.5f * kKneeDb * t * t) * slope;
+            const float t = (over + kKneeDbLocal * 0.5f) / kKneeDbLocal;
+            return (0.5f * kKneeDbLocal * t * t) * slope;
         }
         return 0.0f;
     };
