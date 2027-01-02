@@ -2474,6 +2474,8 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             menu.addItem(20, "Tempo Sync", true, slot->syncToTempo);
             menu.addItem(21, "Reverse", true, slot->reverse);
         }
+        if (lane->type == LaneType::midi || lane->type == LaneType::vst || lane->type == LaneType::tracker)
+            menu.addItem(75, "PG-Infusion (4 Iterations)");
         menu.addItem(60, "Rename Cell...");
         menu.addItem(30, "Duplicate Right", slotIdx + 1 < nScenes);
         menu.addItem(50, "Copy Cell (Ctrl+C)");
@@ -2503,6 +2505,32 @@ void SequencesView::showSlotContextMenu(int laneIdx, int slotIdx)
             selectSlot(laneIdx, slotIdx);
             engine.markDirty();
             repaint();
+            return;
+        }
+        if (r == 75)
+        {
+            const int bpb = juce::jmax(1, static_cast<int>(std::round(engine.getBeatsPerBar())));
+            if (l->type == LaneType::tracker && l->processor != nullptr)
+            {
+                if (auto slot = l->getSequenceSlot(slotIdx); slot != nullptr && slot->hasContent)
+                {
+                    engine.pushUndoSnapshot();
+                    engine.getPlasticGen().infuseTrackerCell(*l->processor, slot->pattern);
+                    engine.markDirty();
+                    repaint();
+                }
+            }
+            else if (auto slot = l->getSequenceSlot(slotIdx); slot != nullptr && slot->hasContent)
+            {
+                SequenceSlot updated = *slot;
+                if (engine.getPlasticGen().infuseSequenceSlot(updated, l->name, laneIdx, bpb))
+                {
+                    engine.pushUndoSnapshot();
+                    engine.setSequenceSlot(laneIdx, slotIdx, std::move(updated));
+                    engine.markDirty();
+                    repaint();
+                }
+            }
             return;
         }
         if (r == 1)

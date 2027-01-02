@@ -7,9 +7,13 @@
 
 #include "Loudness.h"
 
+class FrankensteinAudioProcessor;
+
 namespace studio
 {
 class StudioEngine;
+struct Clip;
+struct SequenceSlot;
 
 namespace plasticgen
 {
@@ -49,8 +53,9 @@ enum class ComposeTemplate : int
 
 enum class ComposeMode : int
 {
-    Arranger = 0,  // Arrange composition strictly from existing cells / SEQ slots
-    Writer         // Generate new cells using built-in pattern generators, then arrange
+    Arranger = 0,   // Arrange composition strictly from existing cells / SEQ slots
+    Writer,         // Generate new cells using built-in RandomGens, then arrange
+    TheoryWriter    // Write new cells using conventional music theory, then arrange
 };
 
 enum class ComposeSectionType : int
@@ -150,6 +155,8 @@ struct GenreBrain
     int defaultIntensity = 50;
     int defaultPatternVariation = 50;
     int defaultMood = -1; // -1 = unchanged
+    int defaultTheoryKey = 0;   // 0 = Auto, 1..12 = C..B
+    int defaultTheoryScale = 0; // 0 = Auto, 1..8 = scale
 
     bool hasTarget = false;
     float targetSubRatio = 0.32f;
@@ -213,6 +220,8 @@ juce::StringArray getMoodNames();
 PurposeTarget getPurposeTarget(UsePurpose p);
 juce::StringArray getPurposeNames();
 juce::StringArray getRoleNames();
+juce::StringArray getTheoryKeyNames();
+juce::StringArray getTheoryScaleNames();
 const char* getSectionName(ComposeSectionType t);
 
 //  Native in-process PlasticGen engine hooked directly into StudioEngine.
@@ -246,6 +255,14 @@ public:
 
     void setComposeMode(ComposeMode m) { composeMode.store(static_cast<int>(m)); }
     ComposeMode getComposeMode() const { return static_cast<ComposeMode>(composeMode.load()); }
+
+    // 0 = Auto (from genre/mood), 1..12 = C..B
+    void setTheoryKey(int keyIdx) { theoryKeyIndex.store(juce::jlimit(0, 12, keyIdx)); }
+    int getTheoryKey() const { return theoryKeyIndex.load(); }
+
+    // 0 = Auto (from genre/mood), 1..8 = Major, Nat Minor, Harm Minor, Dorian, Phrygian, Lydian, Mixolydian, Min Pent
+    void setTheoryScale(int scaleIdx) { theoryScaleIndex.store(juce::jlimit(0, 8, scaleIdx)); }
+    int getTheoryScale() const { return theoryScaleIndex.load(); }
 
     void setIntensity(int percent) { intensityPercent.store(juce::jlimit(0, 100, percent)); }
     int getIntensity() const { return intensityPercent.load(); }
@@ -296,6 +313,11 @@ public:
     //  Native Whole-Song Composer: uses multiple cells/SEQ slots, tracker iterations,
     //  BuildHPF automation sweeps, MIDI velocity ramps, and the editable blueprint.
     bool composeArrangement(StudioEngine& engine, Genre genre, ComposeTemplate tmpl);
+
+    //  PG-Infusion: generate 4 music-theory-guided iterations from a cell's main content.
+    bool infuseMidiClip(Clip& clip, const juce::String& laneName, int laneIndex, int bpb) const;
+    bool infuseSequenceSlot(SequenceSlot& slot, const juce::String& laneName, int laneIndex, int bpb) const;
+    bool infuseTrackerCell(FrankensteinAudioProcessor& tracker, int patternIndex) const;
 
 private:
     struct LaneSlot
@@ -370,6 +392,8 @@ private:
     std::atomic<int> targetDurationSec { 0 };
     std::atomic<int> selectedPurpose { static_cast<int>(UsePurpose::Streaming) };
     std::atomic<int> composeMode { static_cast<int>(ComposeMode::Arranger) };
+    std::atomic<int> theoryKeyIndex { 0 };
+    std::atomic<int> theoryScaleIndex { 0 };
     std::atomic<int> intensityPercent { 50 };
     std::atomic<int> patternVariationPercent { 50 };
     std::atomic<uint64_t> writerSeedCounter { 0 };

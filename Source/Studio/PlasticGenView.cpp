@@ -110,22 +110,84 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     composerLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     addAndMakeVisible(composerLabel);
 
-    composeModeBox.addItem("Arranger", 1);
-    composeModeBox.addItem("Writer", 2);
-    composeModeBox.setSelectedId(pg.getComposeMode() == plasticgen::ComposeMode::Writer ? 2 : 1,
-                                 juce::dontSendNotification);
-    composeModeBox.setTooltip("Arranger uses existing cells; Writer generates new cells");
-    composeModeBox.onChange = [this]
+    auto syncModeUi = [this](plasticgen::ComposeMode mode)
     {
-        const bool isWriter = (composeModeBox.getSelectedId() == 2);
-        engine.getPlasticGen().setComposeMode(
-            isWriter ? plasticgen::ComposeMode::Writer : plasticgen::ComposeMode::Arranger);
-        composeBtn.setButtonText(isWriter ? "WRITE TO ARRANGER" : "COMPOSE TO ARRANGER");
-        composeBtn.setTooltip(isWriter
-            ? "Generate new cells using built-in pattern generators & arrange"
-            : "Arrange lanes strictly from existing cells");
+        const bool isRandom = (mode == plasticgen::ComposeMode::Writer);
+        const bool isTheory = (mode == plasticgen::ComposeMode::TheoryWriter);
+        theoryKeyLabel.setEnabled(isTheory);
+        theoryKeyBox.setEnabled(isTheory);
+        theoryScaleLabel.setEnabled(isTheory);
+        theoryScaleBox.setEnabled(isTheory);
+        if (isTheory)
+        {
+            composeBtn.setButtonText("WRITE (THEORY)");
+            composeBtn.setTooltip("Write new cells using conventional music theory (scales, progressions, voice leading) & arrange");
+        }
+        else if (isRandom)
+        {
+            composeBtn.setButtonText("WRITE (RANDOMGEN)");
+            composeBtn.setTooltip("Generate new cells using built-in RandomGen pattern generators & arrange");
+        }
+        else
+        {
+            composeBtn.setButtonText("COMPOSE TO ARRANGER");
+            composeBtn.setTooltip("Arrange lanes strictly from existing cells");
+        }
+    };
+
+    composeModeBox.addItem("Arranger", 1);
+    composeModeBox.addItem("RandomGen", 2);
+    composeModeBox.addItem("Theory Writer", 3);
+    const auto initMode = pg.getComposeMode();
+    composeModeBox.setSelectedId(initMode == plasticgen::ComposeMode::TheoryWriter ? 3
+                               : initMode == plasticgen::ComposeMode::Writer       ? 2 : 1,
+                                 juce::dontSendNotification);
+    composeModeBox.setTooltip("Arranger: existing cells | RandomGen: built-in random pattern generators | Theory Writer: conventional music theory");
+    composeModeBox.onChange = [this, syncModeUi]
+    {
+        const int sel = composeModeBox.getSelectedId();
+        const auto mode = (sel == 3) ? plasticgen::ComposeMode::TheoryWriter
+                        : (sel == 2) ? plasticgen::ComposeMode::Writer
+                                     : plasticgen::ComposeMode::Arranger;
+        engine.getPlasticGen().setComposeMode(mode);
+        syncModeUi(mode);
     };
     addAndMakeVisible(composeModeBox);
+
+    theoryKeyLabel.setText("KEY", juce::dontSendNotification);
+    theoryKeyLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    addAndMakeVisible(theoryKeyLabel);
+
+    const auto keyNames = plasticgen::getTheoryKeyNames();
+    for (int i = 0; i < keyNames.size(); ++i)
+        theoryKeyBox.addItem(keyNames[i], i + 1);
+    theoryKeyBox.setSelectedId(pg.getTheoryKey() + 1, juce::dontSendNotification);
+    theoryKeyBox.setTooltip("Musical root key for Theory Writer (Auto picks from Genre & Mood)");
+    theoryKeyBox.onChange = [this]
+    {
+        const int id = theoryKeyBox.getSelectedId();
+        if (id > 0)
+            engine.getPlasticGen().setTheoryKey(id - 1);
+    };
+    addAndMakeVisible(theoryKeyBox);
+
+    theoryScaleLabel.setText("SCALE", juce::dontSendNotification);
+    theoryScaleLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    addAndMakeVisible(theoryScaleLabel);
+
+    const auto scaleNames = plasticgen::getTheoryScaleNames();
+    for (int i = 0; i < scaleNames.size(); ++i)
+        theoryScaleBox.addItem(scaleNames[i], i + 1);
+    theoryScaleBox.setSelectedId(pg.getTheoryScale() + 1, juce::dontSendNotification);
+    theoryScaleBox.setTooltip("Scale/mode for Theory Writer (Auto picks from Genre & Mood)");
+    theoryScaleBox.onChange = [this]
+    {
+        const int id = theoryScaleBox.getSelectedId();
+        if (id > 0)
+            engine.getPlasticGen().setTheoryScale(id - 1);
+    };
+    addAndMakeVisible(theoryScaleBox);
+    syncModeUi(initMode);
 
     moodLabel.setText("MOOD", juce::dontSendNotification);
     moodLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
@@ -180,33 +242,32 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
     templateBox.onChange = [this] { refreshBlueprint(); };
     addAndMakeVisible(templateBox);
 
-    const bool initWriter = (pg.getComposeMode() == plasticgen::ComposeMode::Writer);
-    composeBtn.setButtonText(initWriter ? "WRITE TO ARRANGER" : "COMPOSE TO ARRANGER");
-    composeBtn.setTooltip(initWriter
-        ? "Generate new cells using built-in pattern generators & arrange"
-        : "Arrange lanes strictly from existing cells");
     composeBtn.onClick = [this]
     {
         const auto genre = engine.getPlasticGen().getGenre();
         const auto tmpl = static_cast<plasticgen::ComposeTemplate>(
             juce::jlimit(0, 2, templateBox.getSelectedId() - 1));
-        const bool isWriter = (engine.getPlasticGen().getComposeMode() == plasticgen::ComposeMode::Writer);
+        const auto curMode = engine.getPlasticGen().getComposeMode();
+        const bool isTheory = (curMode == plasticgen::ComposeMode::TheoryWriter);
+        const bool isRandom = (curMode == plasticgen::ComposeMode::Writer);
         const bool ok = engine.getPlasticGen().composeArrangement(engine, genre, tmpl);
         if (ok)
         {
             rebuildLaneRows();
-            composerStatusLabel.setText(isWriter
-                ? "Wrote new cells & composed arrangement (Ctrl+Z to undo)."
-                : "Arranged from existing cells (Ctrl+Z to undo).",
+            composerStatusLabel.setText(isTheory
+                ? "Wrote music-theory cells & composed arrangement (Ctrl+Z to undo)."
+                : isRandom
+                    ? "Generated RandomGen cells & composed arrangement (Ctrl+Z to undo)."
+                    : "Arranged from existing cells (Ctrl+Z to undo).",
                 juce::dontSendNotification);
             if (onArrangementComposed)
                 onArrangementComposed();
         }
         else
         {
-            composerStatusLabel.setText(isWriter
+            composerStatusLabel.setText((isTheory || isRandom)
                 ? "No writable lanes found (add a MIDI/VST/Tracker lane)."
-                : "Add at least one cell on any lane or SEQ slot, or switch to Writer.",
+                : "Add at least one cell on any lane or SEQ slot, or switch to RandomGen / Theory Writer.",
                 juce::dontSendNotification);
         }
     };
@@ -286,9 +347,21 @@ PlasticGenView::PlasticGenView(StudioEngine& engineIn)
                 if (engine.getPlasticGen().loadBrainFromFile(f, err))
                 {
                     auto& pgLoaded = engine.getPlasticGen();
-                    const bool isW = (pgLoaded.getComposeMode() == plasticgen::ComposeMode::Writer);
-                    composeModeBox.setSelectedId(isW ? 2 : 1, juce::dontSendNotification);
-                    composeBtn.setButtonText(isW ? "WRITE TO ARRANGER" : "COMPOSE TO ARRANGER");
+                    const auto loadedMode = pgLoaded.getComposeMode();
+                    composeModeBox.setSelectedId(loadedMode == plasticgen::ComposeMode::TheoryWriter ? 3
+                                               : loadedMode == plasticgen::ComposeMode::Writer       ? 2 : 1,
+                                                 juce::dontSendNotification);
+                    const bool isTh = (loadedMode == plasticgen::ComposeMode::TheoryWriter);
+                    const bool isRn = (loadedMode == plasticgen::ComposeMode::Writer);
+                    theoryKeyLabel.setEnabled(isTh);
+                    theoryKeyBox.setSelectedId(pgLoaded.getTheoryKey() + 1, juce::dontSendNotification);
+                    theoryScaleBox.setSelectedId(pgLoaded.getTheoryScale() + 1, juce::dontSendNotification);
+                    theoryKeyBox.setEnabled(isTh);
+                    theoryScaleLabel.setEnabled(isTh);
+                    theoryScaleBox.setEnabled(isTh);
+                    composeBtn.setButtonText(isTh ? "WRITE (THEORY)"
+                                           : isRn ? "WRITE (RANDOMGEN)"
+                                                  : "COMPOSE TO ARRANGER");
                     intensitySlider.setValue(static_cast<double>(pgLoaded.getIntensity()), juce::sendNotificationSync);
                     variationSlider.setValue(static_cast<double>(pgLoaded.getPatternVariation()), juce::dontSendNotification);
                     cachedBlueprint = pgLoaded.getEditablePlan();
@@ -557,10 +630,10 @@ void PlasticGenView::setThemeColours(juce::Colour bg, juce::Colour pnl, juce::Co
 
     for (auto* lbl : { &titleLabel, &composerLabel })
         lbl->setColour(juce::Label::textColourId, textColour);
-    for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel, &intensityLabel, &variationLabel, &intensityHintLabel, &brainLabel, &brainStatusLabel })
+    for (auto* lbl : { &genreLabel, &purposeLabel, &moodLabel, &durationLabel, &composerStatusLabel, &intensityLabel, &variationLabel, &theoryKeyLabel, &theoryScaleLabel, &intensityHintLabel, &brainLabel, &brainStatusLabel })
         lbl->setColour(juce::Label::textColourId, dimColour);
 
-    for (auto* box : { &genreBox, &purposeBox, &composeModeBox, &moodBox, &durationBox, &templateBox })
+    for (auto* box : { &genreBox, &purposeBox, &composeModeBox, &moodBox, &durationBox, &templateBox, &theoryKeyBox, &theoryScaleBox })
     {
         box->setColour(juce::ComboBox::backgroundColourId, raisedColour);
         box->setColour(juce::ComboBox::textColourId, textColour);
@@ -972,7 +1045,7 @@ void PlasticGenView::resized()
     auto cbAll = composerBarRect.reduced(12, 8);
     auto cb = cbAll.removeFromTop(30);
     composerLabel.setBounds(cb.removeFromLeft(78));
-    composeModeBox.setBounds(cb.removeFromLeft(92));
+    composeModeBox.setBounds(cb.removeFromLeft(122));
     cb.removeFromLeft(8);
     moodLabel.setBounds(cb.removeFromLeft(42));
     moodBox.setBounds(cb.removeFromLeft(110));
@@ -988,12 +1061,18 @@ void PlasticGenView::resized()
 
     cbAll.removeFromTop(6);
     auto sb = cbAll.removeFromTop(24);
-    intensityLabel.setBounds(sb.removeFromLeft(78));
-    intensitySlider.setBounds(sb.removeFromLeft(180));
-    sb.removeFromLeft(16);
-    variationLabel.setBounds(sb.removeFromLeft(78));
-    variationSlider.setBounds(sb.removeFromLeft(180));
+    intensityLabel.setBounds(sb.removeFromLeft(72));
+    intensitySlider.setBounds(sb.removeFromLeft(142));
+    sb.removeFromLeft(12);
+    variationLabel.setBounds(sb.removeFromLeft(72));
+    variationSlider.setBounds(sb.removeFromLeft(142));
     sb.removeFromLeft(14);
+    theoryKeyLabel.setBounds(sb.removeFromLeft(28));
+    theoryKeyBox.setBounds(sb.removeFromLeft(94));
+    sb.removeFromLeft(10);
+    theoryScaleLabel.setBounds(sb.removeFromLeft(42));
+    theoryScaleBox.setBounds(sb.removeFromLeft(138));
+    sb.removeFromLeft(12);
     intensityHintLabel.setBounds(sb);
 
     cbAll.removeFromTop(6);

@@ -203,6 +203,461 @@ Clip buildStarterCell(TrackRole role, Genre genre, Mood mood, LaneType laneType,
     return c;
 }
 
+//  ---------------------------------------------------------------------------
+//  Conventional Music Theory Writer (scales, diatonic progressions, voice
+//  leading, bass/chord/melody counterpoint, and genre-authentic drum grooves).
+//  ---------------------------------------------------------------------------
+namespace theory
+{
+struct ScaleDef
+{
+    std::array<int, 7> degrees; // 7-degree semitone offsets (pentatonic maps to minor compat)
+    bool isMinorFamily;
+};
+
+static const std::array<ScaleDef, 8>& getScaleDefs()
+{
+    static const std::array<ScaleDef, 8> defs {{
+        { { 0, 2, 4, 5, 7, 9, 11 }, false }, // 0: Major (Ionian)
+        { { 0, 2, 3, 5, 7, 8, 10 }, true  }, // 1: Natural Minor (Aeolian)
+        { { 0, 2, 3, 5, 7, 8, 11 }, true  }, // 2: Harmonic Minor
+        { { 0, 2, 3, 5, 7, 9, 10 }, true  }, // 3: Dorian
+        { { 0, 1, 3, 5, 7, 8, 10 }, true  }, // 4: Phrygian
+        { { 0, 2, 4, 6, 7, 9, 11 }, false }, // 5: Lydian
+        { { 0, 2, 4, 5, 7, 9, 10 }, false }, // 6: Mixolydian
+        { { 0, 2, 3, 5, 7, 8, 10 }, true  }, // 7: Minor Pentatonic (chords use Nat Minor)
+    }};
+    return defs;
+}
+
+static inline uint64_t splitMix64(uint64_t& x) noexcept
+{
+    x += 0x9E3779B97F4A7C15ULL;
+    uint64_t z = x;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+static inline double rand01(uint64_t& state) noexcept
+{
+    return static_cast<double>(splitMix64(state) >> 11) * (1.0 / 9007199254740992.0);
+}
+
+static inline void resolveKeyAndScale(Genre genre, Mood mood, int keyOpt, int scaleOpt,
+                                      uint64_t progSeed, int& outRootPc, int& outScaleIdx)
+{
+    // Defaults driven by Mood/Genre when set to Auto (0)
+    int autoRoot = 9;  // A
+    int autoScale = 1; // Natural Minor
+    if (mood == Mood::Dark)            { autoRoot = 4; autoScale = 4; } // E Phrygian
+    else if (mood == Mood::Uplifting)  { autoRoot = 0; autoScale = 0; } // C Major
+    else if (mood == Mood::Aggressive) { autoRoot = 2; autoScale = 2; } // D Harmonic Minor
+    else if (mood == Mood::Minimal)    { autoRoot = 5; autoScale = 1; } // F Minor
+    else if (mood == Mood::Chill)      { autoRoot = 7; autoScale = 3; } // G Dorian
+    else if (genre == Genre::Pop || genre == Genre::Rock)
+                                       { autoRoot = 0; autoScale = 0; } // C Major
+    else if (genre == Genre::House || genre == Genre::RnB)
+                                       { autoRoot = 5; autoScale = 3; } // F Dorian
+    else if (genre == Genre::Techno || genre == Genre::Hardcore)
+                                       { autoRoot = 9; autoScale = 4; } // A Phrygian
+    else if (genre == Genre::Trance)   { autoRoot = 7; autoScale = 1; } // G Minor
+    else
+    {
+        static const int roots[] = { 0, 2, 4, 5, 7, 9, 11, 3, 8, 10 };
+        uint64_t s = progSeed ^ 0xCAFEBABE12345678ULL;
+        autoRoot = roots[static_cast<size_t>(splitMix64(s) % 10)];
+        autoScale = (genre == Genre::HipHop) ? 7 : 1;
+    }
+
+    outRootPc = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : autoRoot;
+    outScaleIdx = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : autoScale;
+}
+
+static inline int scaleDegreeMidi(int rootPc, int scaleIdx, int degree, int octave)
+{
+    const auto& defs = getScaleDefs();
+    const auto& def = defs[static_cast<size_t>(juce::jlimit(0, 7, scaleIdx))];
+    int octShift = 0;
+    int d = degree;
+    while (d < 0)  { d += 7; --octShift; }
+    while (d >= 7) { d -= 7; ++octShift; }
+    return (octave + 1 + octShift) * 12 + rootPc + def.degrees[static_cast<size_t>(d)];
+}
+
+static inline int snapToScale(int midiNote, int rootPc, int scaleIdx)
+{
+    const auto& def = getScaleDefs()[static_cast<size_t>(juce::jlimit(0, 7, scaleIdx))];
+    const bool pentatonic = (scaleIdx == 7);
+    int bestNote = midiNote;
+    int bestDist = 99;
+    for (int cand = midiNote - 3; cand <= midiNote + 3; ++cand)
+    {
+        const int pc = ((cand - rootPc) % 12 + 12) % 12;
+        bool ok = false;
+        if (pentatonic)
+        {
+            static const int pent[5] = { 0, 3, 5, 7, 10 };
+            for (int p : pent) if (p == pc) { ok = true; break; }
+        }
+        else
+        {
+            for (int deg : def.degrees) if (deg == pc) { ok = true; break; }
+        }
+        if (ok && std::abs(cand - midiNote) < bestDist)
+        {
+            bestDist = std::abs(cand - midiNote);
+            bestNote = cand;
+        }
+    }
+    return juce::jlimit(12, 115, bestNote);
+}
+
+static std::array<int, 4> pickProgression(Genre genre, Mood mood, int scaleIdx, uint64_t progSeed)
+{
+    const bool minor = getScaleDefs()[static_cast<size_t>(juce::jlimit(0, 7, scaleIdx))].isMinorFamily;
+    static const std::array<std::array<int, 4>, 8> minorProgs {{
+        { 0, 5, 2, 6 }, // i - VI - III - VII
+        { 0, 3, 6, 2 }, // i - iv - VII - III
+        { 0, 5, 3, 4 }, // i - VI - iv - v/V
+        { 0, 6, 5, 6 }, // i - VII - VI - VII
+        { 0, 3, 0, 4 }, // i - iv - i - v/V
+        { 0, 2, 6, 3 }, // i - III - VII - iv
+        { 0, 1, 0, 6 }, // i - II - i - VII (Phrygian / Dark)
+        { 0, 3, 5, 4 }, // i - iv - VI - v/V
+    }};
+    static const std::array<std::array<int, 4>, 6> majorProgs {{
+        { 0, 4, 5, 3 }, // I - V - vi - IV
+        { 5, 3, 0, 4 }, // vi - IV - I - V
+        { 0, 3, 4, 0 }, // I - IV - V - I
+        { 1, 4, 0, 5 }, // ii - V - I - vi
+        { 0, 2, 3, 4 }, // I - iii - IV - V
+        { 0, 5, 3, 4 }, // I - vi - IV - V
+    }};
+
+    uint64_t s = progSeed ^ 0x517CC1B727220A95ULL;
+    if (minor)
+    {
+        if (scaleIdx == 4 || mood == Mood::Dark) // Phrygian / Dark
+            return (splitMix64(s) % 2 == 0) ? minorProgs[6] : minorProgs[3];
+        if (genre == Genre::Techno || genre == Genre::Hardcore)
+            return (splitMix64(s) % 2 == 0) ? minorProgs[3] : minorProgs[4];
+        return minorProgs[static_cast<size_t>(splitMix64(s) % minorProgs.size())];
+    }
+    if (genre == Genre::RnB)
+        return majorProgs[3]; // ii - V - I - vi
+    return majorProgs[static_cast<size_t>(splitMix64(s) % majorProgs.size())];
+}
+
+static std::vector<int> buildVoicedChord(int rootPc, int scaleIdx, int degree,
+                                         bool useSevenths, const std::vector<int>& prevVoicing,
+                                         int targetCenterMidi)
+{
+    std::vector<int> chord;
+    const int baseOct = 3;
+    chord.push_back(scaleDegreeMidi(rootPc, scaleIdx, degree, baseOct));
+    chord.push_back(scaleDegreeMidi(rootPc, scaleIdx, degree + 2, baseOct));
+    chord.push_back(scaleDegreeMidi(rootPc, scaleIdx, degree + 4, baseOct));
+    if (useSevenths)
+        chord.push_back(scaleDegreeMidi(rootPc, scaleIdx, degree + 6, baseOct));
+
+    // Smooth voice leading: shift each tone by octaves to minimize distance to previous voicing
+    for (size_t i = 0; i < chord.size(); ++i)
+    {
+        const int ref = (!prevVoicing.empty())
+            ? prevVoicing[i % prevVoicing.size()]
+            : targetCenterMidi;
+        while (chord[i] - ref > 6)  chord[i] -= 12;
+        while (ref - chord[i] > 6)  chord[i] += 12;
+        while (chord[i] < 48)       chord[i] += 12;
+        while (chord[i] > 76)       chord[i] -= 12;
+    }
+    std::sort(chord.begin(), chord.end());
+    return chord;
+}
+
+static inline void addNote(Clip& c, int note, int vel, double startBeat, double lenBeats)
+{
+    if (lenBeats <= 0.01)
+        return;
+    MidiNote n;
+    n.id = c.nextNoteId++;
+    n.note = juce::jlimit(0, 127, note);
+    n.velocity = juce::jlimit(1, 127, vel);
+    n.startBeat = startBeat;
+    n.lengthBeats = lenBeats;
+    c.midiNotes.push_back(n);
+}
+} // namespace theory
+
+Clip buildTheoryCell(TrackRole role, Genre genre, Mood mood, LaneType laneType,
+                     int bpb, int variationIdx, float variation01, uint64_t seedNonce,
+                     int theoryKeyOpt, int theoryScaleOpt)
+{
+    const int safeBpb = juce::jmax(1, bpb);
+    const int totalBeats = safeBpb * 4;
+
+    Clip c;
+    c.id = 0;
+    c.startBeat = 0;
+    c.lengthBeats = totalBeats;
+    c.pattern = 0;
+    c.nextNoteId = 1;
+
+    if (laneType == LaneType::tracker || laneType == LaneType::audio)
+        return c;
+
+    // Shared progression seed so Bass, Chords, Lead, and Vocals/FX lock harmonically.
+    const uint64_t progSeed = 0x7468656F72795F31ULL
+                            ^ (static_cast<uint64_t>(static_cast<int>(genre)) * 0x9E3779B97F4A7C15ULL)
+                            ^ (static_cast<uint64_t>(static_cast<int>(mood)) * 0xBF58476D1CE4E5B9ULL)
+                            ^ (seedNonce * 0xA24BAED4963EE407ULL)
+                            ^ ((variation01 >= 0.55f ? static_cast<uint64_t>(variationIdx / 2) : 0ULL) * 0xD1B54A32D192ED03ULL);
+
+    uint64_t roleSeed = progSeed ^ (static_cast<uint64_t>(static_cast<int>(role)) * 0x94D049BB133111EBULL)
+                                 ^ (static_cast<uint64_t>(variationIdx + 1) * 0x5851F42D4C957F2DULL);
+
+    int rootPc = 9;
+    int scaleIdx = 1;
+    theory::resolveKeyAndScale(genre, mood, theoryKeyOpt, theoryScaleOpt, progSeed, rootPc, scaleIdx);
+    const auto prog = theory::pickProgression(genre, mood, scaleIdx, progSeed);
+
+    const bool useSevenths = (genre == Genre::House || genre == Genre::RnB
+                              || mood == Mood::Chill || (variation01 > 0.5f && genre == Genre::Pop));
+    const bool isFourOnFloor = (genre == Genre::House || genre == Genre::Techno
+                                || genre == Genre::Trance || genre == Genre::Hardcore);
+    const bool isBreakbeat = (genre == Genre::DrumAndBass || genre == Genre::Dubstep
+                              || genre == Genre::Electro);
+    const bool isHipHop = (genre == Genre::HipHop || genre == Genre::RnB);
+
+    if (role == TrackRole::KickDrums)
+    {
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            const double b0 = static_cast<double>(bar * safeBpb);
+            const bool isFillBar = (bar == 3) && (variationIdx > 0 || variation01 > 0.45f);
+            // Kick (36)
+            if (isFourOnFloor)
+            {
+                for (int beat = 0; beat < safeBpb; ++beat)
+                    theory::addNote(c, 36, 114 - (beat % 2) * 6, b0 + beat, 0.25);
+            }
+            else if (isBreakbeat)
+            {
+                theory::addNote(c, 36, 118, b0, 0.25);
+                if (safeBpb >= 4)
+                {
+                    theory::addNote(c, 36, 108, b0 + 2.5, 0.25);
+                    if (genre == Genre::DrumAndBass)
+                        theory::addNote(c, 36, 98, b0 + 1.5, 0.25);
+                }
+            }
+            else if (isHipHop)
+            {
+                theory::addNote(c, 36, 116, b0, 0.25);
+                if (safeBpb >= 4)
+                {
+                    theory::addNote(c, 36, 104, b0 + 1.75, 0.25);
+                    if (bar % 2 == 1)
+                        theory::addNote(c, 36, 100, b0 + 2.5, 0.25);
+                }
+            }
+            else // Rock / Pop
+            {
+                theory::addNote(c, 36, 114, b0, 0.25);
+                if (safeBpb >= 4)
+                    theory::addNote(c, 36, 106, b0 + 2.0, 0.25);
+                if (variationIdx % 2 == 1 && safeBpb >= 4)
+                    theory::addNote(c, 36, 92, b0 + 2.5, 0.25);
+            }
+
+            // Snare (38) / Clap (39) backbeat
+            if (safeBpb >= 2)
+            {
+                const int backbeatNote = (genre == Genre::House || genre == Genre::Techno) ? 39 : 38;
+                theory::addNote(c, backbeatNote, 106, b0 + 1.0, 0.25);
+                if (safeBpb >= 4)
+                    theory::addNote(c, backbeatNote, 110, b0 + 3.0, 0.25);
+                if (isFillBar && safeBpb >= 4)
+                {
+                    theory::addNote(c, 38, 86, b0 + 3.5, 0.20);
+                    theory::addNote(c, 38, 96, b0 + 3.75, 0.20);
+                }
+            }
+
+            // Hi-hat (42 closed / 46 open)
+            if (isFourOnFloor)
+            {
+                for (int beat = 0; beat < safeBpb; ++beat)
+                {
+                    theory::addNote(c, 46, 86, b0 + beat + 0.5, 0.25);
+                    if (variation01 > 0.3f)
+                        theory::addNote(c, 42, 62, b0 + beat + 0.25, 0.15);
+                }
+            }
+            else
+            {
+                const double step = (isHipHop && genre == Genre::HipHop && variation01 > 0.55f) ? 0.25 : 0.5;
+                for (double off = 0.0; off < static_cast<double>(safeBpb); off += step)
+                {
+                    const int vel = (std::fmod(off, 1.0) < 0.01) ? 80 : 58;
+                    theory::addNote(c, 42, vel, b0 + off, 0.18);
+                }
+            }
+        }
+        return c;
+    }
+
+    if (role == TrackRole::BassSub)
+    {
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            const int deg = prog[static_cast<size_t>(bar)];
+            const int nextDeg = prog[static_cast<size_t>((bar + 1) % 4)];
+            const int root = theory::scaleDegreeMidi(rootPc, scaleIdx, deg, 2);
+            const int fifth = theory::scaleDegreeMidi(rootPc, scaleIdx, deg + 4, 2);
+            const int nextRoot = theory::scaleDegreeMidi(rootPc, scaleIdx, nextDeg, 2);
+            const int passing = theory::snapToScale(root + ((nextRoot > root) ? 2 : -2), rootPc, scaleIdx);
+            const double b0 = static_cast<double>(bar * safeBpb);
+
+            if (isFourOnFloor)
+            {
+                for (int beat = 0; beat < safeBpb; ++beat)
+                {
+                    theory::addNote(c, root, 108, b0 + beat + 0.5, 0.38);
+                    if (beat == safeBpb - 1 && variationIdx % 2 == 1)
+                        theory::addNote(c, passing, 90, b0 + beat + 0.75, 0.22);
+                }
+            }
+            else if (isHipHop)
+            {
+                theory::addNote(c, root, 114, b0, 1.25);
+                if (safeBpb >= 4)
+                {
+                    theory::addNote(c, root, 102, b0 + 1.75, 0.6);
+                    theory::addNote(c, (variationIdx % 2 == 0) ? fifth : root + 12, 94, b0 + 2.5, 0.65);
+                    theory::addNote(c, passing, 86, b0 + 3.5, 0.45);
+                }
+            }
+            else
+            {
+                for (int beat = 0; beat < safeBpb; ++beat)
+                {
+                    int note = root;
+                    if (beat == 2 && safeBpb >= 4) note = fifth;
+                    else if (beat == 3 && safeBpb >= 4) note = (variationIdx % 2 == 0) ? root + 12 : passing;
+                    theory::addNote(c, note, beat == 0 ? 112 : 94, b0 + beat, 0.45);
+                    theory::addNote(c, root, 80, b0 + beat + 0.5, 0.40);
+                }
+            }
+        }
+        return c;
+    }
+
+    if (role == TrackRole::ChordsKeys)
+    {
+        std::vector<int> prevVoicing;
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            const auto voicing = theory::buildVoicedChord(rootPc, scaleIdx, prog[static_cast<size_t>(bar)],
+                                                          useSevenths, prevVoicing, 60);
+            prevVoicing = voicing;
+            const double b0 = static_cast<double>(bar * safeBpb);
+
+            if (variation01 > 0.6f && (variationIdx % 2 == 1))
+            {
+                // Broken chord / arpeggiated texture keeping exact voice-led tones
+                const int nTones = static_cast<int>(voicing.size());
+                for (int step = 0; step < safeBpb * 2; ++step)
+                {
+                    const int tone = voicing[static_cast<size_t>(step % nTones)];
+                    theory::addNote(c, tone, (step % 2 == 0) ? 92 : 76, b0 + step * 0.5, 0.45);
+                }
+            }
+            else if (isFourOnFloor && genre == Genre::House)
+            {
+                // Classic rhythmic house stabs
+                for (double off : { 0.0, 1.5, 3.0 })
+                {
+                    if (off >= static_cast<double>(safeBpb)) continue;
+                    for (int n : voicing)
+                        theory::addNote(c, n, 88, b0 + off, 0.45);
+                }
+            }
+            else
+            {
+                // Sustained voice-led chord pad/keys
+                for (int n : voicing)
+                    theory::addNote(c, n, 86, b0, static_cast<double>(safeBpb) - 0.1);
+            }
+        }
+        return c;
+    }
+
+    if (role == TrackRole::LeadSynth)
+    {
+        // Build a 2-bar motif (call), then repeat & resolve in bars 3-4 (response)
+        struct MotifEvent { double beatOffset; double len; int degreeDelta; int vel; };
+        std::vector<MotifEvent> motif;
+        const int motifBeats = safeBpb * 2;
+        double cur = 0.0;
+        int curDelta = 0;
+        while (cur < static_cast<double>(motifBeats))
+        {
+            const bool strongBeat = (std::fmod(cur, 1.0) < 0.01);
+            const double durPick = (theory::rand01(roleSeed) < 0.35) ? 0.5 : (theory::rand01(roleSeed) < 0.65 ? 1.0 : 0.25);
+            const double len = std::min(durPick, static_cast<double>(motifBeats) - cur);
+            if (strongBeat || theory::rand01(roleSeed) < 0.68)
+            {
+                static const int stepChoices[] = { -2, -1, 0, 1, 2 };
+                curDelta = juce::jlimit(-3, 7, curDelta + stepChoices[static_cast<size_t>(theory::splitMix64(roleSeed) % 5)]);
+                motif.push_back({ cur, len * 0.9, curDelta, strongBeat ? 104 : 88 });
+            }
+            cur += durPick;
+        }
+
+        const int leadOct = (mood == Mood::Dark) ? 4 : 5;
+        for (int phrase = 0; phrase < 2; ++phrase)
+        {
+            const double pStart = static_cast<double>(phrase * motifBeats);
+            for (const auto& ev : motif)
+            {
+                const double absBeat = pStart + ev.beatOffset;
+                const int barIdx = juce::jlimit(0, 3, static_cast<int>(absBeat) / safeBpb);
+                const int chordDeg = prog[static_cast<size_t>(barIdx)];
+                const bool strong = (std::fmod(ev.beatOffset, 1.0) < 0.01);
+                int deg = chordDeg + ev.degreeDelta;
+                if (strong)
+                {
+                    // Anchor strong beats onto chord tones (root, 3rd, 5th)
+                    const int rel = ((deg - chordDeg) % 7 + 7) % 7;
+                    if (rel == 1 || rel == 3 || rel == 5)
+                        deg += 1;
+                }
+                if (phrase == 1 && barIdx == 3 && ev.beatOffset > static_cast<double>(motifBeats) - 1.5)
+                    deg = 0; // Resolve cadence to tonic
+                int note = theory::scaleDegreeMidi(rootPc, scaleIdx, deg, leadOct);
+                note = juce::jlimit(55, 88, theory::snapToScale(note, rootPc, scaleIdx));
+                theory::addNote(c, note, ev.vel, absBeat, ev.len);
+            }
+        }
+        return c;
+    }
+
+    // Vocals / FXAmbience / Auto: sparse chord guide tones (root / 5th)
+    for (int bar = 0; bar < 4; ++bar)
+    {
+        const int deg = prog[static_cast<size_t>(bar)];
+        const double b0 = static_cast<double>(bar * safeBpb);
+        const int n1 = theory::scaleDegreeMidi(rootPc, scaleIdx, deg, 4);
+        const int n2 = theory::scaleDegreeMidi(rootPc, scaleIdx, deg + 4, 4);
+        theory::addNote(c, n1, 78, b0, static_cast<double>(safeBpb) * 0.85);
+        if (variationIdx % 2 == 1)
+            theory::addNote(c, n2, 68, b0 + safeBpb * 0.5, static_cast<double>(safeBpb) * 0.45);
+    }
+    return c;
+}
+
 bool pickExpressivePluginParam(const PluginRack& rack, int& outSlot, int& outParam, juce::String& outLabel)
 {
     const int numSlots = rack.getNumSlots();
@@ -306,6 +761,21 @@ juce::StringArray getRoleNames()
     return {
         "Auto", "Kick / Drums", "Bass / Sub", "Chords / Keys",
         "Lead / Synth", "Vocals", "FX / Ambience"
+    };
+}
+
+juce::StringArray getTheoryKeyNames()
+{
+    return {
+        "Auto Key", "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"
+    };
+}
+
+juce::StringArray getTheoryScaleNames()
+{
+    return {
+        "Auto Scale", "Major", "Natural Minor", "Harmonic Minor",
+        "Dorian", "Phrygian", "Lydian", "Mixolydian", "Minor Pentatonic"
     };
 }
 
@@ -1610,11 +2080,17 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
         {
             b.hasComposerDefaults = true;
             const juce::String modeStr = cd->getProperty("mode").toString().trim().toLowerCase();
-            b.defaultComposeMode = (modeStr == "writer") ? ComposeMode::Writer : ComposeMode::Arranger;
+            b.defaultComposeMode = (modeStr == "theory_writer") ? ComposeMode::TheoryWriter
+                                : (modeStr == "writer") ? ComposeMode::Writer
+                                                        : ComposeMode::Arranger;
             if (cd->hasProperty("intensity"))
                 b.defaultIntensity = juce::jlimit(0, 100, static_cast<int>(cd->getProperty("intensity")));
             if (cd->hasProperty("patternVariation"))
                 b.defaultPatternVariation = juce::jlimit(0, 100, static_cast<int>(cd->getProperty("patternVariation")));
+            if (cd->hasProperty("theoryKey"))
+                b.defaultTheoryKey = juce::jlimit(0, 12, static_cast<int>(cd->getProperty("theoryKey")));
+            if (cd->hasProperty("theoryScale"))
+                b.defaultTheoryScale = juce::jlimit(0, 8, static_cast<int>(cd->getProperty("theoryScale")));
             if (cd->hasProperty("moodIndex"))
                 b.defaultMood = juce::jlimit(0, 5, static_cast<int>(cd->getProperty("moodIndex")));
         }
@@ -1725,6 +2201,8 @@ bool PlasticGenEngine::loadBrainFromFile(const juce::File& file, juce::String& e
             patternVariationPercent.store(loadedBrain.defaultPatternVariation);
             if (loadedBrain.defaultMood >= 0)
                 setMood(static_cast<Mood>(loadedBrain.defaultMood));
+            theoryKeyIndex.store(juce::jlimit(0, 12, loadedBrain.defaultTheoryKey));
+            theoryScaleIndex.store(juce::jlimit(0, 8, loadedBrain.defaultTheoryScale));
         }
     }
     return true;
@@ -1774,10 +2252,15 @@ bool PlasticGenEngine::saveBrainFromProject(const StudioEngine& engine, const ju
     root->setProperty("bpmRange", bpmArr);
 
     auto cdObj = new juce::DynamicObject();
-    cdObj->setProperty("mode", getComposeMode() == ComposeMode::Writer ? "writer" : "arranger");
+    const auto curMode = getComposeMode();
+    cdObj->setProperty("mode", curMode == ComposeMode::TheoryWriter ? "theory_writer"
+                             : curMode == ComposeMode::Writer       ? "writer"
+                                                                    : "arranger");
     cdObj->setProperty("intensity", getIntensity());
     cdObj->setProperty("patternVariation", getPatternVariation());
     cdObj->setProperty("moodIndex", moodIdx);
+    cdObj->setProperty("theoryKey", getTheoryKey());
+    cdObj->setProperty("theoryScale", getTheoryScale());
     root->setProperty("composerDefaults", juce::var(cdObj));
 
     auto tgt = new juce::DynamicObject();
@@ -2065,8 +2548,12 @@ GenreBrain PlasticGenEngine::getLoadedBrain() const
 
 bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, ComposeTemplate tmpl)
 {
-    const bool isWriter = (getComposeMode() == ComposeMode::Writer);
+    const ComposeMode curComposeMode = getComposeMode();
+    const bool isTheory = (curComposeMode == ComposeMode::TheoryWriter);
+    const bool isWriter = (curComposeMode == ComposeMode::Writer || isTheory);
     const uint64_t seedNonce = isWriter ? (writerSeedCounter.fetch_add(1) + 1) : 0;
+    const int theoryKeyOpt = getTheoryKey();
+    const int theoryScaleOpt = getTheoryScale();
     const int intensity = getIntensity();
     const bool allowAutomation = (intensity > 50);
     const float autoScale = allowAutomation
@@ -2132,7 +2619,9 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                 : (variation01 < 0.20f ? 1 : (variation01 < 0.65f ? 2 : 4));
             for (int v = 0; v < numVars; ++v)
             {
-                Clip starter = buildStarterCell(role, genre, mood, lane->type, bpb, v, variation01, seedNonce);
+                Clip starter = isTheory
+                    ? buildTheoryCell(role, genre, mood, lane->type, bpb, v, variation01, seedNonce, theoryKeyOpt, theoryScaleOpt)
+                    : buildStarterCell(role, genre, mood, lane->type, bpb, v, variation01, seedNonce);
                 if (lane->type != LaneType::tracker && !starter.midiNotes.empty())
                 {
                     starter.selectedIteration = -1; // Main cell
@@ -2142,8 +2631,11 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
                     {
                         for (int it = 0; it < Clip::iterationCount; ++it)
                         {
-                            Clip iterCell = buildStarterCell(role, genre, mood, lane->type, bpb,
-                                                             v * 4 + it + 1, variation01, seedNonce + (it + 1) * 97);
+                            Clip iterCell = isTheory
+                                ? buildTheoryCell(role, genre, mood, lane->type, bpb,
+                                                  v * 4 + it + 1, variation01, seedNonce + (it + 1) * 97, theoryKeyOpt, theoryScaleOpt)
+                                : buildStarterCell(role, genre, mood, lane->type, bpb,
+                                                   v * 4 + it + 1, variation01, seedNonce + (it + 1) * 97);
                             if (!iterCell.midiNotes.empty())
                             {
                                 starter.iterationNotes[static_cast<size_t>(it)] = std::move(iterCell.midiNotes);
@@ -2479,6 +2971,267 @@ bool PlasticGenEngine::composeArrangement(StudioEngine& engine, Genre genre, Com
         engine.markDirty();
 
     return composedAny;
+}
+
+
+//  ---------------------------------------------------------------------------
+//  PG-Infusion: music-theory-guided 4-iteration generator for any cell.
+//  ---------------------------------------------------------------------------
+static bool generateInfusedIterations(const std::vector<MidiNote>& mainNotes,
+                                      double clipLenBeats,
+                                      int bpb,
+                                      TrackRole role,
+                                      int keyOpt,
+                                      int scaleOpt,
+                                      std::array<std::vector<MidiNote>, 4>& outIters,
+                                      int& ioNextNoteId)
+{
+    if (mainNotes.empty())
+        return false;
+
+    const int safeBpb = juce::jmax(1, bpb);
+    const double safeLen = std::max(static_cast<double>(safeBpb), clipLenBeats);
+
+    // Pitch-class histogram & drum heuristic
+    std::array<double, 12> pcHist {};
+    std::array<bool, 128> usedPitches {};
+    int drumRangeCount = 0;
+    int lowestNote = 127;
+    for (const auto& n : mainNotes)
+    {
+        if (n.muted) continue;
+        const int note = juce::jlimit(0, 127, n.note);
+        pcHist[static_cast<size_t>(note % 12)] += 1.0 + static_cast<double>(n.velocity) / 127.0;
+        usedPitches[static_cast<size_t>(note)] = true;
+        if (note >= 35 && note <= 51) ++drumRangeCount;
+        if (note < lowestNote) lowestNote = note;
+    }
+    int uniquePitches = 0;
+    for (bool b : usedPitches) if (b) ++uniquePitches;
+    const bool isDrumCell = (role == TrackRole::KickDrums)
+        || (drumRangeCount * 5 >= static_cast<int>(mainNotes.size()) * 3 && uniquePitches <= 6);
+
+    const auto& defs = theory::getScaleDefs();
+    int rootPc = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : 0;
+    int scaleIdx = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : 1;
+
+    if (!isDrumCell && (keyOpt <= 0 || scaleOpt <= 0))
+    {
+        double bestScore = -1.0e9;
+        const int rStart = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : 0;
+        const int rEnd   = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : 11;
+        const int sStart = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : 0;
+        const int sEnd   = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : 6;
+        for (int r = rStart; r <= rEnd; ++r)
+        {
+            for (int s = sStart; s <= sEnd; ++s)
+            {
+                double score = 0.0;
+                const auto& sc = defs[static_cast<size_t>(s)].degrees;
+                for (int pc = 0; pc < 12; ++pc)
+                {
+                    const int rel = (pc - r + 12) % 12;
+                    bool inScale = false;
+                    for (int deg : sc) if (deg == rel) { inScale = true; break; }
+                    score += inScale ? pcHist[static_cast<size_t>(pc)] * 1.2 : -pcHist[static_cast<size_t>(pc)] * 1.6;
+                }
+                score += pcHist[static_cast<size_t>(r)] * 0.35;
+                if (lowestNote % 12 == r) score += 0.4;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    rootPc = r;
+                    scaleIdx = s;
+                }
+            }
+        }
+    }
+
+    auto shiftDiatonic = [&](int midiNote, int stepDelta) -> int
+    {
+        const auto& sc = defs[static_cast<size_t>(juce::jlimit(0, 7, scaleIdx))].degrees;
+        const int rel = ((midiNote - rootPc) % 12 + 12) % 12;
+        int bestDeg = 0;
+        int bestD = 99;
+        for (int d = 0; d < 7; ++d)
+        {
+            const int dist = std::abs(sc[static_cast<size_t>(d)] - rel);
+            if (dist < bestD) { bestD = dist; bestDeg = d; }
+        }
+        int targetDeg = bestDeg + stepDelta;
+        int octDelta = 0;
+        while (targetDeg < 0)  { targetDeg += 7; --octDelta; }
+        while (targetDeg >= 7) { targetDeg -= 7; ++octDelta; }
+        const int semiDelta = (sc[static_cast<size_t>(targetDeg)] - sc[static_cast<size_t>(bestDeg)]) + octDelta * 12;
+        return juce::jlimit(12, 115, theory::snapToScale(midiNote + semiDelta, rootPc, scaleIdx));
+    };
+
+    const double fillStart = std::max(0.0, safeLen - static_cast<double>(safeBpb));
+    for (int iter = 0; iter < 4; ++iter)
+    {
+        auto& out = outIters[static_cast<size_t>(iter)];
+        out.clear();
+        out.reserve(mainNotes.size() * 2);
+
+        for (size_t i = 0; i < mainNotes.size(); ++i)
+        {
+            const auto& src = mainNotes[i];
+            MidiNote n = src;
+            n.id = ioNextNoteId++;
+
+            const double inBar = std::fmod(src.startBeat, static_cast<double>(safeBpb));
+            const bool isStrong = (std::fmod(inBar, 1.0) < 0.05);
+            const bool inFill = (src.startBeat >= fillStart);
+
+            if (iter == 0)
+            {
+                // Iteration 1: Groove dynamics + subtle scale-locked passing / ghost echoes.
+                n.velocity = juce::jlimit(1, 127, src.velocity + (isStrong ? 8 : -10));
+                out.push_back(n);
+
+                if (src.lengthBeats >= 0.5 && (i % 3 == 0))
+                {
+                    MidiNote ghost = src;
+                    ghost.id = ioNextNoteId++;
+                    ghost.startBeat = src.startBeat + 0.5;
+                    ghost.lengthBeats = std::min(0.42, src.lengthBeats * 0.5);
+                    if (ghost.startBeat + ghost.lengthBeats <= safeLen + 0.01)
+                    {
+                        ghost.note = isDrumCell ? src.note : shiftDiatonic(src.note, 1);
+                        ghost.velocity = juce::jlimit(24, 98, static_cast<int>(src.velocity * 0.65));
+                        out.push_back(ghost);
+                    }
+                }
+            }
+            else if (iter == 1)
+            {
+                // Iteration 2: Rhythmic time-division subdivision (split long notes into 8th/16th motion).
+                if (src.lengthBeats >= 0.9 && !isDrumCell && (i % 2 == 0))
+                {
+                    const double divLen = (src.lengthBeats >= 2.0) ? 0.5 : (src.lengthBeats * 0.5);
+                    const int parts = juce::jlimit(2, 4, static_cast<int>(std::round(src.lengthBeats / divLen)));
+                    for (int k = 0; k < parts; ++k)
+                    {
+                        MidiNote sub = src;
+                        sub.id = ioNextNoteId++;
+                        sub.startBeat = src.startBeat + static_cast<double>(k) * divLen;
+                        sub.lengthBeats = divLen * 0.9;
+                        sub.note = (k % 2 == 1 && src.note >= 48) ? shiftDiatonic(src.note, (k == 1 ? 2 : 4)) : src.note;
+                        sub.velocity = juce::jlimit(28, 120, src.velocity + (k == 0 ? 8 : -12));
+                        if (sub.startBeat < safeLen)
+                            out.push_back(sub);
+                    }
+                }
+                else
+                {
+                    n.velocity = juce::jlimit(1, 127, src.velocity + (isStrong ? 6 : -6));
+                    out.push_back(n);
+                    if (isDrumCell && (i % 2 == 1) && src.startBeat + 0.25 < safeLen)
+                    {
+                        MidiNote sub = src;
+                        sub.id = ioNextNoteId++;
+                        sub.startBeat = src.startBeat + 0.25;
+                        sub.lengthBeats = 0.20;
+                        sub.velocity = juce::jlimit(30, 96, static_cast<int>(src.velocity * 0.66));
+                        out.push_back(sub);
+                    }
+                }
+            }
+            else if (iter == 2)
+            {
+                // Iteration 3: Harmonic / octave lift strictly snapped to detected scale.
+                if (!isDrumCell)
+                {
+                    if (!isStrong && src.note >= 48)
+                        n.note = shiftDiatonic(src.note, ((i % 2 == 0) ? 2 : 4));
+                    else if (isStrong && src.note >= 50 && src.note <= 82 && (i % 3 == 1))
+                        n.note = juce::jlimit(12, 115, src.note + 12);
+                }
+                else if (src.note == 42 && (i % 2 == 1))
+                {
+                    n.note = 46; // Closed hat -> open hat accent
+                }
+                n.velocity = juce::jlimit(1, 127, src.velocity + (isStrong ? 10 : -4));
+                out.push_back(n);
+            }
+            else
+            {
+                // Iteration 4: Phrase turnaround & cadence resolving toward root/tonic (or drum fill).
+                if (inFill)
+                {
+                    if (isDrumCell)
+                    {
+                        const double step = (safeLen - src.startBeat <= 1.0) ? 0.25 : 0.5;
+                        n.velocity = juce::jlimit(48, 127, src.velocity + 10);
+                        out.push_back(n);
+                        if (src.startBeat + step < safeLen)
+                        {
+                            MidiNote hit = src;
+                            hit.id = ioNextNoteId++;
+                            hit.startBeat = src.startBeat + step;
+                            hit.lengthBeats = 0.20;
+                            hit.note = (src.note == 36) ? 38 : src.note; // End-of-bar snare pickup
+                            hit.velocity = juce::jlimit(44, 122, static_cast<int>(src.velocity * 0.88));
+                            out.push_back(hit);
+                        }
+                    }
+                    else
+                    {
+                        const int targetOct = juce::jlimit(2, 6, src.note / 12);
+                        const int tonic = targetOct * 12 + rootPc;
+                        n.note = (src.startBeat >= safeLen - 1.0) ? juce::jlimit(12, 115, tonic)
+                                                                  : shiftDiatonic(src.note, (i % 2 == 0) ? 1 : -1);
+                        n.velocity = juce::jlimit(40, 127, src.velocity + 10);
+                        out.push_back(n);
+                    }
+                }
+                else
+                {
+                    if (!isDrumCell && !isStrong && (i % 2 == 1) && src.note >= 48)
+                        n.note = shiftDiatonic(src.note, 2);
+                    out.push_back(n);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool PlasticGenEngine::infuseMidiClip(Clip& clip, const juce::String& laneName, int laneIndex, int bpb) const
+{
+    const TrackRole role = (laneIndex >= 0 && laneIndex < kMaxLanes)
+        ? inferRole(laneSlots[static_cast<size_t>(laneIndex)], laneName)
+        : TrackRole::Auto;
+    const bool ok = generateInfusedIterations(clip.midiNotes, static_cast<double>(clip.lengthBeats),
+                                              bpb, role, getTheoryKey(), getTheoryScale(),
+                                              clip.iterationNotes, clip.nextNoteId);
+    if (ok)
+    {
+        for (int i = 0; i < Clip::iterationCount; ++i)
+            clip.iterationCustom[static_cast<size_t>(i)] = true;
+    }
+    return ok;
+}
+
+bool PlasticGenEngine::infuseSequenceSlot(SequenceSlot& slot, const juce::String& laneName, int laneIndex, int bpb) const
+{
+    const TrackRole role = (laneIndex >= 0 && laneIndex < kMaxLanes)
+        ? inferRole(laneSlots[static_cast<size_t>(laneIndex)], laneName)
+        : TrackRole::Auto;
+    const bool ok = generateInfusedIterations(slot.midiNotes, slot.lengthBeats,
+                                              bpb, role, getTheoryKey(), getTheoryScale(),
+                                              slot.iterationNotes, slot.nextNoteId);
+    if (ok)
+    {
+        for (int i = 0; i < Clip::iterationCount; ++i)
+            slot.iterationCustom[static_cast<size_t>(i)] = true;
+    }
+    return ok;
+}
+
+bool PlasticGenEngine::infuseTrackerCell(FrankensteinAudioProcessor& tracker, int patternIndex) const
+{
+    return tracker.applyPgInfusionToPattern(patternIndex, getTheoryKey(), getTheoryScale());
 }
 
 } // namespace plasticgen

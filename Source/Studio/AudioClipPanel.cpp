@@ -1409,11 +1409,18 @@ void AudioClipPanel::requestBpmAnalysisIfNeeded(const Clip& clip)
     }
 
     const BpmCacheKey key { clip.audioData.get(), clip.audioData->getNumSamples(), clip.audioSampleRate };
+    if (analyzingBpm
+        && currentBpmKey.bufferPtr == key.bufferPtr
+        && currentBpmKey.numSamples == key.numSamples
+        && currentBpmKey.sampleRate == key.sampleRate)
+    {
+        return;
+    }
     currentBpmKey = key;
 
-    if (const auto it = bpmCache.find(key); it != bpmCache.end() && it->second > 1.0)
+    if (const auto it = bpmCache.find(key); it != bpmCache.end())
     {
-        lastDetectedBpm = it->second;
+        lastDetectedBpm = (it->second > 1.0) ? it->second : 0.0;
         analyzingBpm = false;
         return;
     }
@@ -1433,8 +1440,7 @@ void AudioClipPanel::requestBpmAnalysisIfNeeded(const Clip& clip)
         {
             if (safe == nullptr)
                 return;
-            if (bpm > 1.0)
-                safe->bpmCache[key] = bpm;
+            safe->bpmCache[key] = (bpm > 1.0) ? bpm : -1.0;
             if (safe->currentBpmKey.bufferPtr == key.bufferPtr
                 && safe->currentBpmKey.numSamples == key.numSamples
                 && safe->currentBpmKey.sampleRate == key.sampleRate)

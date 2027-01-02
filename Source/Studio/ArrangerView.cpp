@@ -1620,6 +1620,11 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
 
     juce::PopupMenu menu;
     menu.addSubMenu("Play cell", patterns);
+    if (auto* pgLane = engine.getLane(laneIndex); pgLane != nullptr
+        && (pgLane->type == LaneType::midi || pgLane->type == LaneType::vst || pgLane->type == LaneType::tracker))
+    {
+        menu.addItem(75, "PG-Infusion (4 Iterations)");
+    }
     menu.addItem(70, "Rename Cell...");
     menu.addItem(1, "Duplicate (to the right)");
     menu.addItem(50, "Copy Cell (Ctrl+C)");
@@ -1632,6 +1637,43 @@ void TimelineCanvas::showClipMenu(int laneIndex, int clipId)
     {
         if (safe == nullptr || result == 0)
             return;
+        if (result == 75)
+        {
+            auto* l = safe->engine.getLane(laneIndex);
+            if (l != nullptr)
+            {
+                const int bpb = juce::jmax(1, static_cast<int>(std::round(safe->engine.getBeatsPerBar())));
+                if (l->type == LaneType::tracker && l->processor != nullptr)
+                {
+                    int targetPat = 0;
+                    if (auto clips = l->getClips())
+                        for (const auto& c : *clips)
+                            if (c.id == clipId) { targetPat = c.pattern; break; }
+                    safe->engine.pushUndoSnapshot();
+                    safe->engine.getPlasticGen().infuseTrackerCell(*l->processor, targetPat);
+                    safe->engine.markDirty();
+                    safe->repaint();
+                }
+                else
+                {
+                    safe->engine.pushUndoSnapshot();
+                    safe->modifyClips(laneIndex, [safe, laneIndex, clipId, l, bpb](ClipList& list)
+                    {
+                        for (auto& c : list)
+                        {
+                            if (c.id == clipId)
+                            {
+                                safe->engine.getPlasticGen().infuseMidiClip(c, l->name, laneIndex, bpb);
+                                break;
+                            }
+                        }
+                    });
+                    safe->engine.markDirty();
+                    safe->repaint();
+                }
+            }
+            return;
+        }
         if (result == 50)
         {
             safe->engine.copyArrangerClipToClipboard(laneIndex, clipId);
@@ -1706,6 +1748,7 @@ void TimelineCanvas::showIterationMenu(int laneIndex, int clipId, int iterIndex)
     menu.addItem(1, "Edit iteration " + juce::String(iterIndex + 1) + " in Tracker");
     menu.addItem(2, "Edit main cell (" + patternText(mainPattern) + ") in Tracker");
     menu.addSeparator();
+    menu.addItem(4, "PG-Infusion (4 Iterations)");
     menu.addItem(3, "Reset to follow main cell", custom);
 
     juce::Component::SafePointer<TimelineCanvas> safe(this);
@@ -1729,6 +1772,19 @@ void TimelineCanvas::showIterationMenu(int laneIndex, int clipId, int iterIndex)
             if (auto* l = safe->engine.getLane(laneIndex))
                 if (l->processor != nullptr)
                     l->processor->resetClipIterationToMain(mainPattern, iterIndex);
+            safe->repaint();
+        }
+        else if (result == 4)
+        {
+            if (auto* l = safe->engine.getLane(laneIndex))
+            {
+                if (l->processor != nullptr)
+                {
+                    safe->engine.pushUndoSnapshot();
+                    safe->engine.getPlasticGen().infuseTrackerCell(*l->processor, mainPattern);
+                    safe->engine.markDirty();
+                }
+            }
             safe->repaint();
         }
     });

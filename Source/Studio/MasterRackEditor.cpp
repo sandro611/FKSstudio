@@ -172,27 +172,44 @@ void MasterRackAudioProcessorEditor::SpectrumEqGraph::paint(juce::Graphics& g)
         g.reduceClipRegion(plot.toNearestInt());
 
         juce::Path specPath;
-        bool started = false;
+        constexpr int kPlotPts = 256;
         const float nyquist = sr * 0.5f;
-        for (int k = 1; k < kBins; ++k)
+        const float hzToBin = static_cast<float>(kBins) / std::max(1.0f, nyquist);
+        auto sampleDbAt = [&](float hz) -> float
         {
-            const float hz = (static_cast<float>(k) * nyquist) / static_cast<float>(kBins);
-            if (hz < 20.0f || hz > 20000.0f)
-                continue;
-            const float x = freqToX(hz);
-            const float norm = juce::jlimit(0.0f, 1.0f, (spectrumDb[static_cast<size_t>(k)] + 72.0f) / 69.0f);
-            const float y = plot.getBottom() - norm * plot.getHeight();
-            if (!started)
+            const float fBin = juce::jlimit(1.0f, static_cast<float>(kBins - 1), hz * hzToBin);
+            const int i0 = juce::jlimit(1, kBins - 2, static_cast<int>(fBin));
+            const float frac = fBin - static_cast<float>(i0);
+            const float db0 = spectrumDb[static_cast<size_t>(i0)];
+            const float db1 = spectrumDb[static_cast<size_t>(i0 + 1)];
+            return db0 + frac * (db1 - db0);
+        };
+
+        specPath.startNewSubPath(plot.getX(), plot.getBottom());
+        for (int i = 0; i <= kPlotPts; ++i)
+        {
+            const float normX0 = static_cast<float>(std::max(0, i - 1)) / static_cast<float>(kPlotPts);
+            const float normX  = static_cast<float>(i) / static_cast<float>(kPlotPts);
+            const float hz0 = 20.0f * std::pow(10.0f, normX0 * 3.0f);
+            const float hz  = 20.0f * std::pow(10.0f, normX * 3.0f);
+
+            const int b0 = static_cast<int>(std::ceil(hz0 * hzToBin));
+            const int b1 = static_cast<int>(std::floor(hz * hzToBin));
+            float db = sampleDbAt(hz);
+            if (b1 > b0)
             {
-                specPath.startNewSubPath(x, plot.getBottom());
-                specPath.lineTo(x, y);
-                started = true;
+                const int lo = juce::jlimit(1, kBins - 1, b0);
+                const int hi = juce::jlimit(lo, kBins - 1, b1);
+                for (int k = lo; k <= hi; ++k)
+                    db = std::max(db, spectrumDb[static_cast<size_t>(k)]);
             }
-            else
-            {
-                specPath.lineTo(x, y);
-            }
+
+            const float x = plot.getX() + normX * plot.getWidth();
+            const float normY = juce::jlimit(0.0f, 1.0f, (db + 72.0f) / 69.0f);
+            const float y = plot.getBottom() - normY * plot.getHeight();
+            specPath.lineTo(x, y);
         }
+        const bool started = true;
         if (started)
         {
             juce::Path fillPath = specPath;

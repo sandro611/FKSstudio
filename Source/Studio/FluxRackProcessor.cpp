@@ -150,9 +150,9 @@ void FluxRackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     const float pitchRatio = std::pow(2.0f, (pitchOffset + local[0][0]) / 12.0f);
 
     double hostBpm = 120.0;
-    if (auto* playHead = getPlayHead())
+    if (auto* ph = getPlayHead())
     {
-        if (const auto position = playHead->getPosition())
+        if (const auto position = ph->getPosition())
         {
             if (const auto bpm = position->getBpm())
                 hostBpm = juce::jlimit(20.0, 400.0, *bpm);

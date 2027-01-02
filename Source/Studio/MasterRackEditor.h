@@ -26,7 +26,7 @@ private:
         void paint(juce::Graphics&) override;
 
     private:
-        static constexpr int kFftOrder = 10;
+        static constexpr int kFftOrder = 12;
         static constexpr int kFftSize = 1 << kFftOrder;
         static constexpr int kBins = kFftSize / 2;
 

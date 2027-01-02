@@ -9,7 +9,7 @@ namespace studio::masterrack
 class MasterRackAudioProcessor final : public juce::AudioPluginInstance
 {
 public:
-    static constexpr int kScopeSize = 1024;
+    static constexpr int kScopeSize = 4096;
     static constexpr int kNumBands = 3;
 
     MasterRackAudioProcessor();

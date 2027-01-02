@@ -92,6 +92,10 @@ private:
     juce::Slider intensitySlider;
     juce::Label variationLabel;
     juce::Slider variationSlider;
+    juce::Label theoryKeyLabel;
+    juce::ComboBox theoryKeyBox;
+    juce::Label theoryScaleLabel;
+    juce::ComboBox theoryScaleBox;
     juce::Label intensityHintLabel;
     juce::Label brainLabel;
     juce::TextButton loadBrainBtn { "LOAD BRAIN" };
