@@ -2747,6 +2747,227 @@ void FrankensteinAudioProcessor::resetClipIterationToMain(int clip, int iter)
     // Destroy oldPat outside patternLock.
 }
 
+bool FrankensteinAudioProcessor::applyPgInfusionToPattern(int clip, int keyOpt, int scaleOpt)
+{
+    if (clip < 0 || clip >= patternCount)
+        return false;
+
+    const int patLen = juce::jlimit(1, lineCount, getPatternLength());
+    Pattern mainCopy;
+    {
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        mainCopy = patternBank[static_cast<size_t>(clip)];
+    }
+
+    // Gather pitch-class histogram and verify the main cell has active notes.
+    std::array<double, 12> pcHist {};
+    int noteCount = 0;
+    int lowestNote = 127;
+    for (int ch = 0; ch < channelCount; ++ch)
+    {
+        for (int l = 0; l < patLen; ++l)
+        {
+            const auto& cell = mainCopy[static_cast<size_t>(ch)][static_cast<size_t>(l)];
+            if (cell.note >= 0 && cell.note <= 127)
+            {
+                const int pc = cell.note % 12;
+                pcHist[static_cast<size_t>(pc)] += 1.0 + (cell.velocity > 0 ? cell.velocity / 127.0 : 0.7);
+                if (cell.note < lowestNote) lowestNote = cell.note;
+                ++noteCount;
+            }
+        }
+    }
+    if (noteCount == 0)
+        return false;
+
+    // 7-degree diatonic scales matching PlasticGen Theory Writer.
+    static const std::array<std::array<int, 7>, 8> kScales {{
+        { 0, 2, 4, 5, 7, 9, 11 }, // 0: Major
+        { 0, 2, 3, 5, 7, 8, 10 }, // 1: Natural Minor
+        { 0, 2, 3, 5, 7, 8, 11 }, // 2: Harmonic Minor
+        { 0, 2, 3, 5, 7, 9, 10 }, // 3: Dorian
+        { 0, 1, 3, 5, 7, 8, 10 }, // 4: Phrygian
+        { 0, 2, 4, 6, 7, 9, 11 }, // 5: Lydian
+        { 0, 2, 4, 5, 7, 9, 10 }, // 6: Mixolydian
+        { 0, 2, 3, 5, 7, 8, 10 }, // 7: Minor Pentatonic (snap uses 5-note subset)
+    }};
+
+    // Auto-detect best-fitting root key and scale from pitch histogram.
+    int rootPc = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : 0;
+    int scaleIdx = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : 1;
+    if (keyOpt <= 0 || scaleOpt <= 0)
+    {
+        double bestScore = -1.0e9;
+        const int rStart = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : 0;
+        const int rEnd   = (keyOpt >= 1 && keyOpt <= 12) ? (keyOpt - 1) : 11;
+        const int sStart = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : 0;
+        const int sEnd   = (scaleOpt >= 1 && scaleOpt <= 8) ? (scaleOpt - 1) : 6;
+        for (int r = rStart; r <= rEnd; ++r)
+        {
+            for (int s = sStart; s <= sEnd; ++s)
+            {
+                double score = 0.0;
+                for (int pc = 0; pc < 12; ++pc)
+                {
+                    const int rel = (pc - r + 12) % 12;
+                    bool inScale = false;
+                    for (int deg : kScales[static_cast<size_t>(s)])
+                        if (deg == rel) { inScale = true; break; }
+                    score += inScale ? pcHist[static_cast<size_t>(pc)] * 1.2 : -pcHist[static_cast<size_t>(pc)] * 1.6;
+                }
+                score += pcHist[static_cast<size_t>(r)] * 0.35;
+                if (lowestNote % 12 == r) score += 0.4;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    rootPc = r;
+                    scaleIdx = s;
+                }
+            }
+        }
+    }
+
+    auto snapToScale = [&](int midiNote) -> int
+    {
+        int best = midiNote;
+        int bestDist = 99;
+        for (int cand = midiNote - 3; cand <= midiNote + 3; ++cand)
+        {
+            const int rel = ((cand - rootPc) % 12 + 12) % 12;
+            bool ok = false;
+            if (scaleIdx == 7)
+            {
+                static const int pent[5] = { 0, 3, 5, 7, 10 };
+                for (int p : pent) if (p == rel) { ok = true; break; }
+            }
+            else
+            {
+                for (int deg : kScales[static_cast<size_t>(scaleIdx)])
+                    if (deg == rel) { ok = true; break; }
+            }
+            if (ok && std::abs(cand - midiNote) < bestDist)
+            {
+                bestDist = std::abs(cand - midiNote);
+                best = cand;
+            }
+        }
+        return juce::jlimit(0, 127, best);
+    };
+
+    auto shiftDiatonic = [&](int midiNote, int stepDelta) -> int
+    {
+        const auto& sc = kScales[static_cast<size_t>(juce::jlimit(0, 7, scaleIdx))];
+        const int rel = ((midiNote - rootPc) % 12 + 12) % 12;
+        int bestDeg = 0;
+        int bestD = 99;
+        for (int d = 0; d < 7; ++d)
+        {
+            const int dist = std::abs(sc[static_cast<size_t>(d)] - rel);
+            if (dist < bestD) { bestD = dist; bestDeg = d; }
+        }
+        int targetDeg = bestDeg + stepDelta;
+        int octDelta = 0;
+        while (targetDeg < 0)  { targetDeg += 7; --octDelta; }
+        while (targetDeg >= 7) { targetDeg -= 7; ++octDelta; }
+        const int semitoneDelta = (sc[static_cast<size_t>(targetDeg)] - sc[static_cast<size_t>(bestDeg)]) + octDelta * 12;
+        return juce::jlimit(0, 127, snapToScale(midiNote + semitoneDelta));
+    };
+
+    std::array<std::unique_ptr<Pattern>, iterationCount> generated;
+    const int fillStart = juce::jmax(0, (patLen * 3) / 4);
+
+    for (int iter = 0; iter < iterationCount; ++iter)
+    {
+        auto pat = std::make_unique<Pattern>(mainCopy);
+        for (int ch = 0; ch < channelCount; ++ch)
+        {
+            for (int l = 0; l < patLen; ++l)
+            {
+                const auto& src = mainCopy[static_cast<size_t>(ch)][static_cast<size_t>(l)];
+                auto& dst = (*pat)[static_cast<size_t>(ch)][static_cast<size_t>(l)];
+                if (src.note < 0)
+                    continue;
+
+                const bool isStrong = (l % 4 == 0);
+                const int baseVel = src.velocity > 0 ? src.velocity : 100;
+
+                if (iter == 0)
+                {
+                    // Iteration 1: Groove velocity shaping + subtle scale-locked ghost/echo hits.
+                    dst.velocity = juce::jlimit(1, 127, baseVel + (isStrong ? 8 : -10));
+                    const int echoLine = l + 2;
+                    if (echoLine < patLen && mainCopy[static_cast<size_t>(ch)][static_cast<size_t>(echoLine)].note < 0
+                        && ((l + ch) % 8 == 0))
+                    {
+                        auto& g = (*pat)[static_cast<size_t>(ch)][static_cast<size_t>(echoLine)];
+                        g = src;
+                        g.note = (src.note >= 48) ? shiftDiatonic(src.note, 1) : src.note;
+                        g.velocity = juce::jlimit(24, 96, static_cast<int>(baseVel * 0.62));
+                    }
+                }
+                else if (iter == 1)
+                {
+                    // Iteration 2: Rhythmic time-division subdivision (double hits / offbeat syncopation).
+                    dst.velocity = juce::jlimit(1, 127, baseVel + (isStrong ? 6 : -4));
+                    const int subLine = l + 1;
+                    if (subLine < patLen && mainCopy[static_cast<size_t>(ch)][static_cast<size_t>(subLine)].note < 0
+                        && (l % 4 == 0 || l % 4 == 2))
+                    {
+                        auto& g = (*pat)[static_cast<size_t>(ch)][static_cast<size_t>(subLine)];
+                        g = src;
+                        g.note = (src.note >= 48) ? shiftDiatonic(src.note, (l % 8 == 0) ? 2 : -1) : src.note;
+                        g.velocity = juce::jlimit(28, 102, static_cast<int>(baseVel * 0.68));
+                    }
+                }
+                else if (iter == 2)
+                {
+                    // Iteration 3: Harmonic / octave lift guided by detected scale.
+                    if (!isStrong && src.note >= 45 && (l % 4 == 2))
+                        dst.note = shiftDiatonic(src.note, ((l / 4) % 2 == 0) ? 2 : 4);
+                    else if (isStrong && src.note >= 50 && src.note <= 84 && (l % 8 == 4))
+                        dst.note = juce::jlimit(0, 127, src.note + 12);
+                    dst.velocity = juce::jlimit(1, 127, baseVel + (isStrong ? 10 : -6));
+                }
+                else
+                {
+                    // Iteration 4: Turnaround phrase & cadence resolving toward root/tonic.
+                    if (l >= fillStart)
+                    {
+                        const int targetOct = juce::jlimit(1, 7, src.note / 12);
+                        const int tonic = targetOct * 12 + rootPc;
+                        dst.note = (l >= patLen - 2 && src.note >= 36) ? juce::jlimit(0, 127, tonic)
+                                                                       : shiftDiatonic(src.note, ((l % 2 == 0) ? 1 : -1));
+                        dst.velocity = juce::jlimit(36, 127, baseVel + 12);
+                        const int fillLine = l + 1;
+                        if (fillLine < patLen && mainCopy[static_cast<size_t>(ch)][static_cast<size_t>(fillLine)].note < 0)
+                        {
+                            auto& g = (*pat)[static_cast<size_t>(ch)][static_cast<size_t>(fillLine)];
+                            g = src;
+                            g.note = (src.note >= 36) ? juce::jlimit(0, 127, tonic) : src.note;
+                            g.velocity = juce::jlimit(40, 120, static_cast<int>(baseVel * 0.80));
+                        }
+                    }
+                    else if (l % 4 == 2 && src.note >= 48)
+                    {
+                        dst.note = shiftDiatonic(src.note, 2);
+                    }
+                }
+            }
+        }
+        generated[static_cast<size_t>(iter)] = std::move(pat);
+    }
+
+    std::array<std::unique_ptr<Pattern>, iterationCount> oldPats;
+    {
+        const juce::SpinLock::ScopedLockType lock(patternLock);
+        for (int iter = 0; iter < iterationCount; ++iter)
+            oldPats[static_cast<size_t>(iter)] = std::move(clipIterationPatterns[static_cast<size_t>(clip)][static_cast<size_t>(iter)]);
+        for (int iter = 0; iter < iterationCount; ++iter)
+            clipIterationPatterns[static_cast<size_t>(clip)][static_cast<size_t>(iter)] = std::move(generated[static_cast<size_t>(iter)]);
+    }
+    return true;
+}
+
 void FrankensteinAudioProcessor::setMuteMemoEnabled(bool enabled)
 {
     muteMemoEnabled.store(enabled);

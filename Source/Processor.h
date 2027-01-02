@@ -144,6 +144,9 @@ public:
     bool isClipIterationCustom(int clip, int iter) const;
     void forkClipIteration(int clip, int iter);
     void resetClipIterationToMain(int clip, int iter);
+    // PG-Infusion: generate 4 music-theory-guided iterations from the main cell pattern.
+    // keyOpt: 0=Auto, 1..12=C..B | scaleOpt: 0=Auto, 1..8=Major..Minor Pentatonic
+    bool applyPgInfusionToPattern(int clip, int keyOpt = 0, int scaleOpt = 0);
     int getActiveEditIteration() const { return activeEditIteration.load(std::memory_order_relaxed); }
     void setActiveEditIteration(int iter) { activeEditIteration.store(juce::jlimit(-1, iterationCount - 1, iter), std::memory_order_relaxed); }
     int getPlayingIteration() const { return playingIteration.load(std::memory_order_relaxed); }

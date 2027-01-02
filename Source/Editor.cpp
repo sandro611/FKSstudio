@@ -2860,6 +2860,7 @@ void FrankensteinAudioProcessorEditor::showClipIterationMenu(int clip, int iter)
     menu.addItem(1, "Edit iteration " + juce::String(iter + 1));
     menu.addItem(2, "Edit main cell (" + juce::String(clip + 1).paddedLeft('0', 2) + ")");
     menu.addSeparator();
+    menu.addItem(4, "PG-Infusion (4 Iterations)");
     menu.addItem(3, "Reset to follow main cell", custom);
 
     juce::Component::SafePointer<FrankensteinAudioProcessorEditor> safe(this);
@@ -2883,6 +2884,10 @@ void FrankensteinAudioProcessorEditor::showClipIterationMenu(int clip, int iter)
         else if (result == 3)
         {
             safe->processor.resetClipIterationToMain(clip, iter);
+        }
+        else if (result == 4)
+        {
+            safe->processor.applyPgInfusionToPattern(clip);
         }
 
         safe->grid.repaint();
