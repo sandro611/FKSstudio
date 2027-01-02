@@ -39,7 +39,7 @@ juce::StringArray makePatternNames()
 
 juce::StringArray makeLengthNames()
 {
-    return { "16 lines", "32 lines", "64 lines", "128 lines" };
+    return { "16", "32", "64", "128" };
 }
 
 juce::String parameterId(const juce::String& prefix, int index)
@@ -1301,7 +1301,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         addAndMakeVisible(label);
     };
 
-    setupLabel(patternLabel, "PATTERN");
+    setupLabel(patternLabel, "CELL");
     setupLabel(clipLabel, "CELL PAD");
 
     auto styleMemoBtn = [](juce::TextButton& b, const juce::String& tip)
@@ -1402,11 +1402,8 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     grid.onStatus = [this](const juce::String& text) { showFooterMessage(text); };
     grid.onEffectParamFocus = [this](int cmd, int fieldId) { setHighlightedEffectParam(cmd, fieldId); };
 
-    runButton.setClickingTogglesState(true);
-    runButton.setColour(juce::TextButton::buttonColourId, panelRaised);
-    runButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.55f));
-    runButton.setColour(juce::TextButton::textColourOffId, textColour);
-    runButton.setColour(juce::TextButton::textColourOnId, accent);
+    runButton.setTooltip("Run / Stop playback");
+    runButton.setColours(panelRaised, accent.darker(0.4f), textColour, accent);
     addAndMakeVisible(runButton);
 
     hostSyncButton.setColour(juce::ToggleButton::textColourId, textColour);
@@ -1422,8 +1419,24 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
     clipModeBox.setTooltip("Free: a cell change happens at once. Quantized: it waits until the cell that is playing has finished");
     addAndMakeVisible(clipModeBox);
     styleCombo(lengthBox);
+    lengthBox.setEditableText(true);
+    lengthBox.setJustificationType(juce::Justification::centred);
+    lengthBox.setTooltip("Type any pattern length (1-128) and press Enter, or pick a preset");
+    lengthBox.setText(juce::String(processor.getPatternLength()), juce::dontSendNotification);
     addAndMakeVisible(patternBox);
     addAndMakeVisible(lengthBox);
+
+    auto styleLenBtn = [&](juce::TextButton& b, const juce::String& tip)
+    {
+        b.setColour(juce::TextButton::buttonColourId, panelRaised);
+        b.setColour(juce::TextButton::buttonOnColourId, accent);
+        b.setColour(juce::TextButton::textColourOffId, textColour);
+        b.setColour(juce::TextButton::textColourOnId, juce::Colours::black);
+        b.setTooltip(tip);
+        addAndMakeVisible(b);
+    };
+    styleLenBtn(lengthMinusButton, "Remove 1 line (Shift+Click: -8)");
+    styleLenBtn(lengthPlusButton, "Add 1 line (Shift+Click: +8)");
 
     //  STRETCH algorithm selector
     setupLabel(stretchAlgoLabel, "STRETCH");
@@ -1752,7 +1765,7 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
              &clearButton, &writeCommandButton, &updateCommandButton,
              &clearTrimButton, &midiTargetRefreshBtn,
              &libraryRefreshButton, &saveChopsButton, &fitAutoButton,
-             &midiSendButton, &midiRecvButton })
+             &midiSendButton, &midiRecvButton, &runButton })
     {
         sb->setColours(panelRaised, accent.darker(0.4f), textColour, accent);
         addAndMakeVisible(*sb);
@@ -1869,7 +1882,16 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         processor.setTrackMidiTargetLane(grid.getSelectedTrack(), targetLane);
         grid.repaint();
     };
-    lengthAttachment = std::make_unique<ComboAttachment>(processor.parameters, "length", lengthBox);
+    lengthMinusButton.onClick = [this]
+    {
+        const int step = juce::ModifierKeys::currentModifiers.isShiftDown() ? 8 : 1;
+        applyLengthFromEditor(processor.getPatternLength() - step);
+    };
+    lengthPlusButton.onClick = [this]
+    {
+        const int step = juce::ModifierKeys::currentModifiers.isShiftDown() ? 8 : 1;
+        applyLengthFromEditor(processor.getPatternLength() + step);
+    };
     runAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "run", runButton);
     syncAttachment = std::make_unique<ButtonAttachment>(processor.parameters, "hostSync", hostSyncButton);
 
@@ -2093,7 +2115,12 @@ FrankensteinAudioProcessorEditor::FrankensteinAudioProcessorEditor(FrankensteinA
         refreshClipButtons();
         refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack());
     };
-    lengthBox.onChange = [this] { if (updatingFromModel) return; grid.repaint(); refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack()); };
+    lengthBox.onChange = [this]
+    {
+        if (updatingFromModel) return;
+        const int parsed = lengthBox.getText().trim().getIntValue();
+        applyLengthFromEditor(parsed > 0 ? parsed : processor.getPatternLength());
+    };
     selectedTrackBox.onChange = [this]
     {
         if (updatingFromModel) return;
@@ -2375,7 +2402,7 @@ void FrankensteinAudioProcessorEditor::remapColours()
              &clearButton, &writeCommandButton, &updateCommandButton,
              &clearTrimButton, &midiTargetRefreshBtn,
              &libraryRefreshButton, &saveChopsButton, &fitAutoButton,
-             &midiSendButton, &midiRecvButton })
+             &midiSendButton, &midiRecvButton, &runButton })
     {
         sb->setColours(panelRaised, activeBg, textColour, themeAccent);
     }
@@ -2431,14 +2458,26 @@ void FrankensteinAudioProcessorEditor::refreshEverythingFromProcessor()
     refreshSampleControls();
     if (auto* patternParam = processor.parameters.getParameter("pattern"))
         patternBox.setSelectedId(juce::roundToInt(patternParam->getValue() * (FrankensteinAudioProcessor::patternCount - 1)) + 1, juce::dontSendNotification);
-    if (auto* lengthParam = processor.parameters.getParameter("length"))
-        lengthBox.setSelectedId(juce::roundToInt(lengthParam->getValue() * 3.0f) + 1, juce::dontSendNotification);
+    if (!lengthBox.isBeingEdited())
+        lengthBox.setText(juce::String(processor.getPatternLength()), juce::dontSendNotification);
     refreshClipButtons();
     refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack());
     refreshCommandPanel();
     refreshLibraryList();
     updatingFromModel = false;
     grid.repaint(); repaint();
+}
+
+void FrankensteinAudioProcessorEditor::applyLengthFromEditor(int lines)
+{
+    const int clamped = juce::jlimit(1, FrankensteinAudioProcessor::lineCount, lines);
+    processor.setPatternLength(clamped);
+    updatingFromModel = true;
+    lengthBox.setText(juce::String(clamped), juce::dontSendNotification);
+    updatingFromModel = false;
+    grid.repaint();
+    refreshCellSelection(juce::jmin(grid.getSelectedLine(), clamped - 1), grid.getSelectedTrack());
+    updateTimeControls();
 }
 
 void FrankensteinAudioProcessorEditor::commitCommand()
@@ -3150,13 +3189,15 @@ void FrankensteinAudioProcessorEditor::resized()
     pinButton.setBounds(getWidth() - 126, 10, 74, 24);
     logoImage.setBounds(39, 13, 36, 36);
     subtitleLabel.setBounds(82, 24, 120, 14);
-    runButton.setBounds(left, 74, 70, 30);
+    runButton.setBounds(left, 78, 36, 28);
     hostSyncButton.setBounds(100, 74, 100, 30);
     const int syncGap = hostSyncButton.isVisible() ? 0 : 106;
     patternLabel.setBounds(214 - syncGap, 64, 84, 12);
     patternBox.setBounds(214 - syncGap, 78, 84, 28);
     lengthLabel.setBounds(306 - syncGap, 64, 104, 12);
-    lengthBox.setBounds(306 - syncGap, 78, 104, 28);
+    lengthMinusButton.setBounds(306 - syncGap, 78, 22, 28);
+    lengthBox.setBounds(330 - syncGap, 78, 56, 28);
+    lengthPlusButton.setBounds(388 - syncGap, 78, 22, 28);
     tempoLabel.setBounds(420 - syncGap, 64, 150, 12);
     tempoSlider.setBounds(420 - syncGap, 80, 170, 24);
     masterLabel.setBounds(602 - syncGap, 64, 130, 12);
@@ -3348,7 +3389,7 @@ void FrankensteinAudioProcessorEditor::showManual()
         "  RUN / Host Sync     Starts/stops playback or syncs to the DAW/Studio playhead.\n"
         "  CELL CHANGE         Free (immediate) or quantized switching between cells.\n"
         "  TIME SIG / STRETCH  Choose time signature and master time-stretch algorithm (Warper default, Paulstretch, WSOLA, Signalsmith, Paulstretch+, Granular, ESOLA).\n"
-        "  PATTERN / LINES     Select pattern 01-16 and pattern length (up to 64 lines).\n"
+        "  PATTERN / LINES     Select pattern 01-16 and pattern length (1-128 lines; type or use -/+).\n"
         "  TEMPO / MASTER      Project BPM and master output gain.\n"
         "  UNDO / REDO         15-step undo/redo (Ctrl+Z / Ctrl+Y).\n"
         "  ?                   Opens this FKStracker Manual.\n"

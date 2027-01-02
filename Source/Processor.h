@@ -196,6 +196,7 @@ public:
     bool canRedo() const { return !redoSteps.empty(); }
     int getCurrentPattern() const;
     int getPatternLength() const;
+    void setPatternLength(int lines);
     int getPlayingLine() const { return playingLine.load(std::memory_order_relaxed); }
     int getPlayingPattern() const { return playingPattern.load(std::memory_order_relaxed); }
     bool isRunEnabled() const { return parameterPointers.run != nullptr && parameterPointers.run->load() > 0.5f; }

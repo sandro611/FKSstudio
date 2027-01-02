@@ -555,7 +555,7 @@ private:
     std::unique_ptr<juce::FileChooser> patternLoadChooser;
     std::unique_ptr<LibraryListModel> libraryModel;
 
-    juce::TextButton runButton { "RUN" };
+    SymbolButton runButton { "RUN", SymbolButton::Symbol::playStop, true };
     juce::ToggleButton hostSyncButton { "HOST SYNC" };
     juce::ComboBox patternBox;
     std::array<juce::TextButton, FrankensteinAudioProcessor::patternCount> clipButtons;
@@ -582,6 +582,9 @@ private:
     juce::ComboBox cellectionModeBox;
     int previousClipForMemo = 0;
     juce::ComboBox lengthBox;
+    juce::TextButton lengthMinusButton { "-" };
+    juce::TextButton lengthPlusButton  { "+" };
+    void applyLengthFromEditor(int lines);
     juce::ComboBox selectedTrackBox;
     juce::ComboBox sliceBox;
     juce::ComboBox noteInputBox;
@@ -708,7 +711,7 @@ private:
     std::array<juce::TextButton, FrankensteinAudioProcessor::channelCount> trackPlayButtons;
     std::array<juce::TextButton, FrankensteinAudioProcessor::channelCount> trackStopButtons;
     std::unique_ptr<ComboAttachment> patternAttachment;
-    std::unique_ptr<ComboAttachment> lengthAttachment;
+    // Manual pattern length (1-128) is bound directly via editable lengthBox and -/+ buttons.
     std::unique_ptr<ComboAttachment> clipModeAttachment;
     std::unique_ptr<ComboAttachment> stretchAlgoAttachment;
     std::unique_ptr<ButtonAttachment> runAttachment;

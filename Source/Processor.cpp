@@ -159,7 +159,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FrankensteinAudioProcessor::
     std::vector<std::unique_ptr<RangedAudioParameter>> layout;
 
     layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "pattern", 1 }, "Pattern", makePatternNames(), 0));
-    layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "length", 1 }, "Pattern length", makeLengthNames(), 2));
+    layout.push_back(std::make_unique<AudioParameterInt>(ParameterID { "length", 1 }, "Pattern length", 1, lineCount, 64));
     layout.push_back(std::make_unique<AudioParameterChoice>(ParameterID { "clipMode", 1 }, "Cell change",
                                                             StringArray { "Free: any time", "Quantized: at cell end" }, 0));
     layout.push_back(std::make_unique<AudioParameterFloat>(ParameterID { "tempo", 1 }, "Tempo", NormalisableRange<float>(40.0f, 240.0f, 0.1f), 120.0f));
@@ -1029,9 +1029,19 @@ int FrankensteinAudioProcessor::getCurrentPattern() const
 
 int FrankensteinAudioProcessor::getPatternLength() const
 {
-    static constexpr int lengths[] { 16, 32, 64, 128 };
-    const auto choice = juce::jlimit(0, 3, juce::roundToInt(parameterPointers.length->load()));
-    return lengths[choice];
+    if (parameterPointers.length == nullptr)
+        return 64;
+    return juce::jlimit(1, lineCount, juce::roundToInt(parameterPointers.length->load()));
+}
+
+void FrankensteinAudioProcessor::setPatternLength(int lines)
+{
+    const int clamped = juce::jlimit(1, lineCount, lines);
+    if (auto* p = parameters.getParameter("length"))
+    {
+        const float norm = static_cast<float>(clamped - 1) / static_cast<float>(juce::jmax(1, lineCount - 1));
+        p->setValueNotifyingHost(norm);
+    }
 }
 
 FrankensteinAudioProcessor::Cell FrankensteinAudioProcessor::getCell(int pattern, int channel, int line) const
@@ -1903,13 +1913,7 @@ bool FrankensteinAudioProcessor::loadPatternFromFile(const juce::File& file, juc
                                      / static_cast<float>(patternCount - 1));
 
     if (savedLength > 0)
-        if (auto* p = parameters.getParameter("length"))
-        {
-            static constexpr int lengths[] { 16, 32, 64, 128 };
-            for (int i = 0; i < 4; ++i)
-                if (lengths[i] == savedLength)
-                    p->setValueNotifyingHost(static_cast<float>(i) / 3.0f);
-        }
+        setPatternLength(savedLength);
 
     errorMessage.clear();
     return true;
