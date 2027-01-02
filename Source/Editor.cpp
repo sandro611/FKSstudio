@@ -2458,7 +2458,7 @@ void FrankensteinAudioProcessorEditor::refreshEverythingFromProcessor()
     refreshSampleControls();
     if (auto* patternParam = processor.parameters.getParameter("pattern"))
         patternBox.setSelectedId(juce::roundToInt(patternParam->getValue() * (FrankensteinAudioProcessor::patternCount - 1)) + 1, juce::dontSendNotification);
-    if (!lengthBox.isBeingEdited())
+    if (!lengthBox.hasKeyboardFocus(true))
         lengthBox.setText(juce::String(processor.getPatternLength()), juce::dontSendNotification);
     refreshClipButtons();
     refreshCellSelection(grid.getSelectedLine(), grid.getSelectedTrack());
